@@ -29,6 +29,20 @@ func _ready() -> void:
 		btn.pressed.connect(_on_color_selected.bind(i))
 		vbox.add_child(btn)
 
+	# Elevation control (simple UI -> GDScript).
+	var elev_label := Label.new()
+	elev_label.text = "Elevation: 0"
+	vbox.add_child(elev_label)
+
+	var elev_slider := HSlider.new()
+	elev_slider.min_value = 0
+	elev_slider.max_value = 6
+	elev_slider.step = 1
+	elev_slider.value = 0
+	elev_slider.custom_minimum_size = Vector2(120, 16)
+	elev_slider.value_changed.connect(_on_elevation_changed.bind(elev_label))
+	vbox.add_child(elev_slider)
+
 
 func _make_label() -> Label:
 	var label := Label.new()
@@ -39,3 +53,9 @@ func _make_label() -> Label:
 func _on_color_selected(index: int) -> void:
 	if _editor != null:
 		_editor.SetPaintColor(colors[index])
+
+
+func _on_elevation_changed(value: float, label: Label) -> void:
+	label.text = "Elevation: %d" % int(value)
+	if _editor != null:
+		_editor.SetElevation(value)

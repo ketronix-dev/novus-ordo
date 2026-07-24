@@ -13,7 +13,32 @@ public partial class HexCell : Node3D
 
     private readonly HexCell[] _neighbors = new HexCell[6];
 
+    private int _elevation;
+
     private Label3D _label;
+
+    /// <summary>Discrete elevation level; setting it raises the whole cell node.</summary>
+    public int Elevation
+    {
+        get => _elevation;
+        set
+        {
+            _elevation = value;
+            Vector3 p = Position;
+            p.Y = value * HexMetrics.ElevationStep;
+            Position = p;
+        }
+    }
+
+    public HexEdgeType GetEdgeType(HexDirection direction)
+    {
+        return HexMetrics.GetEdgeType(_elevation, _neighbors[(int)direction].Elevation);
+    }
+
+    public HexEdgeType GetEdgeType(HexCell otherCell)
+    {
+        return HexMetrics.GetEdgeType(_elevation, otherCell._elevation);
+    }
 
     public HexCell GetNeighbor(HexDirection direction)
     {

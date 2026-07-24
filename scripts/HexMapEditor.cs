@@ -14,6 +14,7 @@ public partial class HexMapEditor : Node
     [Export] public NodePath HexGridPath = "../HexGrid";
 
     private Color _activeColor = Godot.Colors.White;
+    private int _activeElevation;
 
     public override void _Ready()
     {
@@ -59,13 +60,29 @@ public partial class HexMapEditor : Node
         if (hit.Count > 0)
         {
             var point = (Vector3)hit["position"];
-            HexGrid.ColorCell(point, _activeColor);
+            EditCell(HexGrid.GetCell(point));
         }
+    }
+
+    private void EditCell(HexCell cell)
+    {
+        if (cell == null)
+        {
+            return;
+        }
+        cell.Color = _activeColor;
+        cell.Elevation = _activeElevation;
+        HexGrid.Refresh();
     }
 
     public void SetPaintColor(Color color)
     {
         _activeColor = color;
+    }
+
+    public void SetElevation(float elevation)
+    {
+        _activeElevation = (int)elevation;
     }
 
     private bool IsPointerOverGui()
