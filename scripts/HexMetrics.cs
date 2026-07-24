@@ -32,6 +32,49 @@ public static class HexMetrics
     // A chunk is a fixed-size block of cells with its own mesh.
     public const int ChunkSizeX = 5, ChunkSizeZ = 5;
 
+    // Hash grid for reproducible, non-coherent feature placement/rotation.
+    public const int HashGridSize = 256;
+    public const float HashGridScale = 0.25f;
+    private static HexHash[] _hashGrid;
+
+    // Per-density thresholds for mixing prefab variants (high-to-low).
+    private static readonly float[][] FeatureThresholds =
+    {
+        new[] { 0.0f, 0.0f, 0.4f },
+        new[] { 0.0f, 0.4f, 0.6f },
+        new[] { 0.4f, 0.6f, 0.8f },
+    };
+
+    public static void InitializeHashGrid(int seed)
+    {
+        _hashGrid = new HexHash[HashGridSize * HashGridSize];
+        var rng = new RandomNumberGenerator { Seed = (ulong)seed };
+        for (int i = 0; i < _hashGrid.Length; i++)
+        {
+            _hashGrid[i] = HexHash.Create(rng);
+        }
+    }
+
+    public static HexHash SampleHashGrid(Vector3 position)
+    {
+        int x = (int)(position.X * HashGridScale) % HashGridSize;
+        if (x < 0)
+        {
+            x += HashGridSize;
+        }
+        int z = (int)(position.Z * HashGridScale) % HashGridSize;
+        if (z < 0)
+        {
+            z += HashGridSize;
+        }
+        return _hashGrid[x + z * HashGridSize];
+    }
+
+    public static float[] GetFeatureThresholds(int level)
+    {
+        return FeatureThresholds[level];
+    }
+
     // River channel depth and water surface, expressed as elevation offsets.
     public const float StreamBedElevationOffset = -1.75f;
     public const float WaterElevationOffset = -0.5f;

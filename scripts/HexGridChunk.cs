@@ -16,6 +16,7 @@ public partial class HexGridChunk : Node3D
     private HexMesh _water;
     private HexMesh _waterShore;
     private HexMesh _estuaries;
+    private HexFeatureManager _features;
     private bool _dirty;
 
     private static StandardMaterial3D _terrainMaterial;
@@ -54,6 +55,9 @@ public partial class HexGridChunk : Node3D
         _estuaries = new HexMesh { UseCollider = false, UseColors = false, UseUv = true, UseUv2 = true };
         AddChild(_estuaries);
         _estuaries.MaterialOverride = _estuaryMaterial;
+
+        _features = new HexFeatureManager();
+        AddChild(_features);
 
         SetProcess(false);
     }
@@ -151,6 +155,7 @@ public partial class HexGridChunk : Node3D
         _water.Clear();
         _waterShore.Clear();
         _estuaries.Clear();
+        _features.Clear();
         foreach (HexCell cell in _cells)
         {
             Triangulate(cell);
@@ -161,6 +166,7 @@ public partial class HexGridChunk : Node3D
         _water.Apply();
         _waterShore.Apply();
         _estuaries.Apply();
+        _features.Apply();
     }
 
     private void Triangulate(HexCell cell)
@@ -168,6 +174,11 @@ public partial class HexGridChunk : Node3D
         for (HexDirection d = HexDirection.NE; d <= HexDirection.NW; d++)
         {
             Triangulate(d, cell);
+        }
+
+        if (!cell.IsUnderwater && !cell.HasRiver && !cell.HasRoads)
+        {
+            _features.AddFeature(cell, cell.Position);
         }
     }
 
@@ -200,6 +211,11 @@ public partial class HexGridChunk : Node3D
         else
         {
             TriangulateWithoutRiver(direction, cell, center, e);
+
+            if (!cell.IsUnderwater && !cell.HasRoadThroughEdge(direction))
+            {
+                _features.AddFeature(cell, (center + e.V1 + e.V5) * (1f / 3f));
+            }
         }
 
         if (direction <= HexDirection.SE)
@@ -490,6 +506,11 @@ public partial class HexGridChunk : Node3D
 
         TriangulateEdgeStrip(m, cell.Color, e, cell.Color);
         TriangulateEdgeFan(center, m, cell.Color);
+
+        if (!cell.IsUnderwater && !cell.HasRoadThroughEdge(direction))
+        {
+            _features.AddFeature(cell, (center + e.V1 + e.V5) * (1f / 3f));
+        }
     }
 
     private void TriangulateRoadAdjacentToRiver(HexDirection direction, HexCell cell, Vector3 center, EdgeVertices e)

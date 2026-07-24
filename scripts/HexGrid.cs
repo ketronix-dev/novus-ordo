@@ -12,6 +12,7 @@ public partial class HexGrid : Node3D
     [Export] public int ChunkCountZ = 3;
 
     [Export] public Color DefaultColor = Colors.White;
+    [Export] public int Seed = 1234;
 
     private int _cellCountX;
     private int _cellCountZ;
@@ -22,6 +23,7 @@ public partial class HexGrid : Node3D
     public override void _Ready()
     {
         HexMetrics.InitializeNoise();
+        HexMetrics.InitializeHashGrid(Seed);
 
         _cellCountX = ChunkCountX * HexMetrics.ChunkSizeX;
         _cellCountZ = ChunkCountZ * HexMetrics.ChunkSizeZ;

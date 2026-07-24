@@ -89,6 +89,11 @@ func _ready() -> void:
 		rb.pressed.connect(_on_river_mode.bind(i))
 		river_row.add_child(rb)
 
+	# Feature density (urban / farm / plant).
+	_add_feature_control(vbox, "Urban", "SetApplyUrbanLevel", "SetUrbanLevel")
+	_add_feature_control(vbox, "Farm", "SetApplyFarmLevel", "SetFarmLevel")
+	_add_feature_control(vbox, "Plant", "SetApplyPlantLevel", "SetPlantLevel")
+
 	# Road mode.
 	vbox.add_child(_label("Road"))
 	var road_row := HBoxContainer.new()
@@ -111,6 +116,31 @@ func _ready() -> void:
 	labels_toggle.button_pressed = false
 	labels_toggle.toggled.connect(_on_show_labels)
 	vbox.add_child(labels_toggle)
+
+
+func _add_feature_control(vbox: VBoxContainer, name: String, apply_method: String, level_method: String) -> void:
+	var toggle := CheckBox.new()
+	toggle.text = "Apply %s" % name.to_lower()
+	toggle.button_pressed = false
+	toggle.toggled.connect(_on_feature_apply.bind(apply_method))
+	vbox.add_child(toggle)
+
+	var lbl := _label("%s: 0" % name)
+	vbox.add_child(lbl)
+	var slider := _slider(0, 3, 1, 0)
+	slider.value_changed.connect(_on_feature_level.bind(lbl, name, level_method))
+	vbox.add_child(slider)
+
+
+func _on_feature_apply(pressed: bool, method: String) -> void:
+	if _editor != null:
+		_editor.call(method, pressed)
+
+
+func _on_feature_level(value: float, label: Label, name: String, method: String) -> void:
+	label.text = "%s: %d" % [name, int(value)]
+	if _editor != null:
+		_editor.call(method, value)
 
 
 func _label(text: String) -> Label:

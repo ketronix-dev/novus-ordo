@@ -26,7 +26,48 @@ public partial class HexCell : Node3D
 
     private readonly bool[] _roads = new bool[6];
 
+    private int _urbanLevel, _farmLevel, _plantLevel;
+
     private Label3D _label;
+
+    public int UrbanLevel
+    {
+        get => _urbanLevel;
+        set
+        {
+            if (_urbanLevel != value)
+            {
+                _urbanLevel = value;
+                RefreshSelfOnly();
+            }
+        }
+    }
+
+    public int FarmLevel
+    {
+        get => _farmLevel;
+        set
+        {
+            if (_farmLevel != value)
+            {
+                _farmLevel = value;
+                RefreshSelfOnly();
+            }
+        }
+    }
+
+    public int PlantLevel
+    {
+        get => _plantLevel;
+        set
+        {
+            if (_plantLevel != value)
+            {
+                _plantLevel = value;
+                RefreshSelfOnly();
+            }
+        }
+    }
 
     public bool HasIncomingRiver => _hasIncomingRiver;
     public bool HasOutgoingRiver => _hasOutgoingRiver;
