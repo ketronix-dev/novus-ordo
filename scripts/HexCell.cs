@@ -11,7 +11,20 @@ public partial class HexCell : Node3D
     public HexCoordinates Coordinates;
     public Color Color = Colors.White;
 
+    private readonly HexCell[] _neighbors = new HexCell[6];
+
     private Label3D _label;
+
+    public HexCell GetNeighbor(HexDirection direction)
+    {
+        return _neighbors[(int)direction];
+    }
+
+    public void SetNeighbor(HexDirection direction, HexCell cell)
+    {
+        _neighbors[(int)direction] = cell;
+        cell._neighbors[(int)direction.Opposite()] = this;
+    }
 
     public void SetLabel(string text)
     {
