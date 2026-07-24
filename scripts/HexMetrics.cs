@@ -315,6 +315,61 @@ public static class HexMetrics
         return value < 0f ? value + 1f : value;
     }
 
+    private static Texture2DArray _terrainTextures;
+
+    /// <summary>
+    /// A texture array of procedural terrain patterns (sand/grass/mud/stone/snow),
+    /// generated once. Each layer is a tinted low-contrast noise so the abstract
+    /// polygonal terrain reads as a terrain type without clashing.
+    /// </summary>
+    public static Texture2DArray GetTerrainTextures()
+    {
+        if (_terrainTextures != null)
+        {
+            return _terrainTextures;
+        }
+
+        var tints = new[]
+        {
+            new Color(0.85f, 0.78f, 0.5f),  // 0 sand
+            new Color(0.32f, 0.6f, 0.3f),   // 1 grass
+            new Color(0.5f, 0.38f, 0.26f),  // 2 mud
+            new Color(0.55f, 0.55f, 0.58f), // 3 stone
+            new Color(0.9f, 0.92f, 0.96f),  // 4 snow
+        };
+
+        const int texSize = 128;
+        var images = new Godot.Collections.Array<Image>();
+        for (int t = 0; t < tints.Length; t++)
+        {
+            var gen = new FastNoiseLite
+            {
+                NoiseType = FastNoiseLite.NoiseTypeEnum.SimplexSmooth,
+                Seed = 500 + t * 97,
+                Frequency = 0.06f,
+                FractalType = FastNoiseLite.FractalTypeEnum.Fbm,
+                FractalOctaves = 3,
+            };
+            var img = Image.CreateEmpty(texSize, texSize, true, Image.Format.Rgb8);
+            for (int y = 0; y < texSize; y++)
+            {
+                for (int x = 0; x < texSize; x++)
+                {
+                    float n = gen.GetNoise2D(x, y) * 0.5f + 0.5f;
+                    float shade = 0.78f + 0.32f * n;
+                    img.SetPixel(x, y, new Color(
+                        tints[t].R * shade, tints[t].G * shade, tints[t].B * shade));
+                }
+            }
+            img.GenerateMipmaps();
+            images.Add(img);
+        }
+
+        _terrainTextures = new Texture2DArray();
+        _terrainTextures.CreateFromImages(images);
+        return _terrainTextures;
+    }
+
     private static ImageTexture _noiseTexture;
 
     /// <summary>A GPU texture of the noise, for shaders (e.g. flowing water).</summary>
