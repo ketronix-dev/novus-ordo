@@ -18,9 +18,15 @@ public partial class HexMapEditor : Node
     private Color _activeColor = Godot.Colors.White;
     private int _activeElevation;
     private int _activeWaterLevel;
+    private int _activeUrbanLevel;
+    private int _activeFarmLevel;
+    private int _activePlantLevel;
     private bool _applyColor = true;
     private bool _applyElevation = true;
     private bool _applyWaterLevel = true;
+    private bool _applyUrbanLevel;
+    private bool _applyFarmLevel;
+    private bool _applyPlantLevel;
     private int _brushSize;
 
     private OptionalToggle _riverMode = OptionalToggle.Ignore;
@@ -158,6 +164,18 @@ public partial class HexMapEditor : Node
         {
             cell.WaterLevel = _activeWaterLevel;
         }
+        if (_applyUrbanLevel)
+        {
+            cell.UrbanLevel = _activeUrbanLevel;
+        }
+        if (_applyFarmLevel)
+        {
+            cell.FarmLevel = _activeFarmLevel;
+        }
+        if (_applyPlantLevel)
+        {
+            cell.PlantLevel = _activePlantLevel;
+        }
         if (_riverMode == OptionalToggle.No)
         {
             cell.RemoveRiver();
@@ -218,6 +236,13 @@ public partial class HexMapEditor : Node
     {
         _activeWaterLevel = (int)level;
     }
+
+    public void SetApplyUrbanLevel(bool apply) => _applyUrbanLevel = apply;
+    public void SetUrbanLevel(float level) => _activeUrbanLevel = (int)level;
+    public void SetApplyFarmLevel(bool apply) => _applyFarmLevel = apply;
+    public void SetFarmLevel(float level) => _activeFarmLevel = (int)level;
+    public void SetApplyPlantLevel(bool apply) => _applyPlantLevel = apply;
+    public void SetPlantLevel(float level) => _activePlantLevel = (int)level;
 
     public void SetApplyElevation(bool apply)
     {
