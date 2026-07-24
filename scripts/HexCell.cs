@@ -27,9 +27,27 @@ public partial class HexCell : Node3D
     private readonly bool[] _roads = new bool[6];
 
     private int _urbanLevel, _farmLevel, _plantLevel;
+    private int _specialIndex;
     private bool _walled;
 
     private Label3D _label;
+
+    /// <summary>Which large special feature (castle/ziggurat/megaflora) this cell has, if any.</summary>
+    public int SpecialIndex
+    {
+        get => _specialIndex;
+        set
+        {
+            if (_specialIndex != value && !HasRiver)
+            {
+                _specialIndex = value;
+                RemoveRoads();
+                RefreshSelfOnly();
+            }
+        }
+    }
+
+    public bool IsSpecial => _specialIndex > 0;
 
     public bool Walled
     {
@@ -152,6 +170,7 @@ public partial class HexCell : Node3D
     {
         if (!_roads[(int)direction] &&
             !HasRiverThroughEdge(direction) &&
+            !IsSpecial && !GetNeighbor(direction).IsSpecial &&
             GetElevationDifference(direction) <= 1)
         {
             SetRoad((int)direction, true);
@@ -297,10 +316,12 @@ public partial class HexCell : Node3D
 
         _hasOutgoingRiver = true;
         _outgoingRiver = direction;
+        _specialIndex = 0;
 
         neighbor.RemoveIncomingRiver();
         neighbor._hasIncomingRiver = true;
         neighbor._incomingRiver = direction.Opposite();
+        neighbor._specialIndex = 0;
 
         // A river washes away any road along its channel; SetRoad refreshes both.
         SetRoad((int)direction, false);

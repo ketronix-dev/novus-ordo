@@ -93,6 +93,7 @@ func _ready() -> void:
 	_add_feature_control(vbox, "Urban", "SetApplyUrbanLevel", "SetUrbanLevel")
 	_add_feature_control(vbox, "Farm", "SetApplyFarmLevel", "SetFarmLevel")
 	_add_feature_control(vbox, "Plant", "SetApplyPlantLevel", "SetPlantLevel")
+	_add_feature_control(vbox, "Special", "SetApplySpecialIndex", "SetSpecialIndex")
 
 	# Road mode.
 	vbox.add_child(_label("Road"))

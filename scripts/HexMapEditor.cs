@@ -21,12 +21,14 @@ public partial class HexMapEditor : Node
     private int _activeUrbanLevel;
     private int _activeFarmLevel;
     private int _activePlantLevel;
+    private int _activeSpecialIndex;
     private bool _applyColor = true;
     private bool _applyElevation = true;
     private bool _applyWaterLevel = true;
     private bool _applyUrbanLevel;
     private bool _applyFarmLevel;
     private bool _applyPlantLevel;
+    private bool _applySpecialIndex;
     private int _brushSize;
 
     private OptionalToggle _riverMode = OptionalToggle.Ignore;
@@ -177,6 +179,10 @@ public partial class HexMapEditor : Node
         {
             cell.PlantLevel = _activePlantLevel;
         }
+        if (_applySpecialIndex)
+        {
+            cell.SpecialIndex = _activeSpecialIndex;
+        }
         if (_riverMode == OptionalToggle.No)
         {
             cell.RemoveRiver();
@@ -253,6 +259,8 @@ public partial class HexMapEditor : Node
     public void SetFarmLevel(float level) => _activeFarmLevel = (int)level;
     public void SetApplyPlantLevel(bool apply) => _applyPlantLevel = apply;
     public void SetPlantLevel(float level) => _activePlantLevel = (int)level;
+    public void SetApplySpecialIndex(bool apply) => _applySpecialIndex = apply;
+    public void SetSpecialIndex(float index) => _activeSpecialIndex = (int)index;
 
     public void SetApplyElevation(bool apply)
     {

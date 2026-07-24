@@ -42,6 +42,11 @@ public partial class HexFeatureManager : Node3D
 
     public void AddFeature(HexCell cell, Vector3 position)
     {
+        if (cell.IsSpecial)
+        {
+            return;
+        }
+
         HexHash hash = HexMetrics.SampleHashGrid(position);
 
         (Mesh mesh, StandardMaterial3D material) = PickPrefab(0, cell.UrbanLevel, hash.A, hash.D);
@@ -232,7 +237,9 @@ public partial class HexFeatureManager : Node3D
         }
     }
 
-    private void AddWallSegment(Vector3 nearLeft, Vector3 farLeft, Vector3 nearRight, Vector3 farRight)
+    private void AddWallSegment(
+        Vector3 nearLeft, Vector3 farLeft, Vector3 nearRight, Vector3 farRight,
+        bool addTower = false)
     {
         // Position with perturbed vertices, then add unperturbed quads for even thickness.
         nearLeft = HexMetrics.Perturb(nearLeft);
@@ -265,6 +272,17 @@ public partial class HexFeatureManager : Node3D
         _walls.AddQuadUnperturbed(v2, v1, v4, v3);
 
         _walls.AddQuadUnperturbed(t1, t2, v3, v4);
+
+        if (addTower)
+        {
+            Node3D tower = BuildTower();
+            tower.Position = (left + right) * 0.5f;
+            Vector3 rightDirection = right - left;
+            rightDirection.Y = 0f;
+            // Align tower's local +X (right) with the wall direction.
+            tower.Basis = AlignRight(rightDirection);
+            _container.AddChild(tower);
+        }
     }
 
     private void AddWallSegment(
@@ -286,7 +304,13 @@ public partial class HexFeatureManager : Node3D
         {
             if (hasRightWall)
             {
-                AddWallSegment(pivot, left, pivot, right);
+                bool hasTower = false;
+                if (leftCell.Elevation == rightCell.Elevation)
+                {
+                    HexHash hash = HexMetrics.SampleHashGrid((pivot + left + right) * (1f / 3f));
+                    hasTower = hash.E < HexMetrics.WallTowerThreshold;
+                }
+                AddWallSegment(pivot, left, pivot, right, hasTower);
             }
             else if (leftCell.Elevation < rightCell.Elevation)
             {
@@ -323,6 +347,99 @@ public partial class HexFeatureManager : Node3D
         v2 = v4 = center + thickness;
         v3.Y = v4.Y = center.Y + HexMetrics.WallHeight;
         _walls.AddQuadUnperturbed(v1, v2, v3, v4);
+    }
+
+    // --- Bridges & special features ----------------------------------------
+
+    public void AddBridge(Vector3 roadCenter1, Vector3 roadCenter2)
+    {
+        roadCenter1 = HexMetrics.Perturb(roadCenter1);
+        roadCenter2 = HexMetrics.Perturb(roadCenter2);
+
+        Node3D bridge = BuildBridge();
+        bridge.Position = (roadCenter1 + roadCenter2) * 0.5f;
+
+        Vector3 forward = roadCenter2 - roadCenter1;
+        float length = forward.Length();
+        bridge.Basis = AlignForward(forward) * Basis.FromScale(new Vector3(1f, 1f, length / HexMetrics.BridgeDesignLength));
+        _container.AddChild(bridge);
+    }
+
+    public void AddSpecialFeature(HexCell cell, Vector3 position)
+    {
+        Node3D instance = BuildSpecial(cell.SpecialIndex - 1);
+        Vector3 p = HexMetrics.Perturb(position);
+        instance.Position = p;
+        HexHash hash = HexMetrics.SampleHashGrid(position);
+        instance.RotationDegrees = new Vector3(0f, 360f * hash.E, 0f);
+        _container.AddChild(instance);
+    }
+
+    // --- Procedural prefab builders -----------------------------------------
+
+    private static Basis AlignRight(Vector3 right)
+    {
+        // Build an orthonormal basis whose +X points along `right` (on the XZ plane).
+        Vector3 x = right.Normalized();
+        Vector3 z = x.Cross(Vector3.Up).Normalized();
+        return new Basis(x, Vector3.Up, z);
+    }
+
+    private static Basis AlignForward(Vector3 forward)
+    {
+        // Godot's -Z is forward; build a basis whose -Z points along `forward`.
+        Vector3 z = (-forward).Normalized();
+        Vector3 x = Vector3.Up.Cross(z).Normalized();
+        return new Basis(x, Vector3.Up, z);
+    }
+
+    private static MeshInstance3D Part(Mesh mesh, StandardMaterial3D mat, Vector3 pos)
+    {
+        return new MeshInstance3D { Mesh = mesh, MaterialOverride = mat, Position = pos };
+    }
+
+    private Node3D BuildTower()
+    {
+        var root = new Node3D();
+        root.AddChild(Part(Box(2f, 5f, 2f), _urbanMaterial, new Vector3(0f, 2.5f, 0f)));
+        root.AddChild(Part(Box(2.6f, 1f, 2.6f), _urbanMaterial, new Vector3(0f, 5.5f, 0f)));
+        return root;
+    }
+
+    private Node3D BuildBridge()
+    {
+        // A crude arch bridge: a flat deck plus a raised middle span.
+        var root = new Node3D();
+        root.AddChild(Part(Box(3f, 0.6f, 7f), _urbanMaterial, new Vector3(0f, 0.3f, 0f)));
+        root.AddChild(Part(Box(3.4f, 0.4f, 2.4f), _urbanMaterial, new Vector3(0f, 0.9f, 0f)));
+        return root;
+    }
+
+    private Node3D BuildSpecial(int index)
+    {
+        var root = new Node3D();
+        switch (index)
+        {
+            case 0: // castle
+                root.AddChild(Part(Box(6f, 4f, 6f), _urbanMaterial, new Vector3(0f, 2f, 0f)));
+                foreach (Vector3 c in new[] { new Vector3(3f, 0f, 3f), new Vector3(-3f, 0f, 3f), new Vector3(3f, 0f, -3f), new Vector3(-3f, 0f, -3f) })
+                {
+                    root.AddChild(Part(Box(2f, 6f, 2f), _urbanMaterial, new Vector3(c.X, 3f, c.Z)));
+                }
+                break;
+            case 1: // ziggurat: three stacked shrinking cubes
+                root.AddChild(Part(Box(8f, 2.5f, 8f), _urbanMaterial, new Vector3(0f, 1.25f, 0f)));
+                root.AddChild(Part(Box(5.5f, 2.5f, 5.5f), _urbanMaterial, new Vector3(0f, 3.75f, 0f)));
+                root.AddChild(Part(Box(3f, 2.5f, 3f), _urbanMaterial, new Vector3(0f, 6.25f, 0f)));
+                break;
+            default: // megaflora: a cluster of tall trees
+                foreach (var t in new[] { (0f, 10f, 0f, 2f), (2.5f, 7f, 1.5f, 1.5f), (-2f, 8f, -2f, 1.75f), (1.5f, 6f, -2.5f, 1.25f) })
+                {
+                    root.AddChild(Part(Box(t.Item4, t.Item2, t.Item4), _plantMaterial, new Vector3(t.Item1, t.Item2 * 0.5f, t.Item3)));
+                }
+                break;
+        }
+        return root;
     }
 
     private void AddWallWedge(Vector3 near, Vector3 far, Vector3 point)
