@@ -219,6 +219,25 @@ public partial class HexMesh : MeshInstance3D
         _uvs.Add(new Vector2(uMax, vMax));
     }
 
+    // Terrain type indices per vertex (index1,index2 in UV, index3 in UV2.x).
+    public void AddTriangleTerrainTypes(Vector3 types)
+    {
+        for (int i = 0; i < 3; i++)
+        {
+            _uvs.Add(new Vector2(types.X, types.Y));
+            _uv2s.Add(new Vector2(types.Z, 0f));
+        }
+    }
+
+    public void AddQuadTerrainTypes(Vector3 types)
+    {
+        for (int i = 0; i < 4; i++)
+        {
+            _uvs.Add(new Vector2(types.X, types.Y));
+            _uv2s.Add(new Vector2(types.Z, 0f));
+        }
+    }
+
     public void AddTriangleUV2(Vector2 uv1, Vector2 uv2, Vector2 uv3)
     {
         _uv2s.Add(uv1);
