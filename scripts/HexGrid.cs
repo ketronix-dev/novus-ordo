@@ -82,21 +82,22 @@ public partial class HexGrid : Node3D
         cell.SetLabel(cell.Coordinates.ToStringOnSeparateLines());
     }
 
-    /// <summary>
-    /// Paint the cell under the given world-space position with a color and
-    /// re-triangulate the whole mesh (brute force; optimized later).
-    /// </summary>
-    public void ColorCell(Vector3 position, Color color)
+    /// <summary>Return the cell under the given world-space position, or null.</summary>
+    public HexCell GetCell(Vector3 position)
     {
         Vector3 local = ToLocal(position);
         HexCoordinates coordinates = HexCoordinates.FromPosition(local);
         int index = coordinates.X + coordinates.Z * Width + coordinates.Z / 2;
         if (index < 0 || index >= _cells.Length)
         {
-            return;
+            return null;
         }
-        HexCell cell = _cells[index];
-        cell.Color = color;
+        return _cells[index];
+    }
+
+    /// <summary>Re-triangulate the whole mesh (brute force; optimized later).</summary>
+    public void Refresh()
+    {
         _hexMesh.Triangulate(_cells);
     }
 }
