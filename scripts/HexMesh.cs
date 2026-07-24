@@ -11,9 +11,11 @@ namespace NovusOrdo;
 /// </summary>
 public partial class HexMesh : MeshInstance3D
 {
-    private readonly List<Vector3> _vertices = new();
-    private readonly List<Color> _colors = new();
-    private readonly List<int> _triangles = new();
+    // Shared temporary buffers: chunks triangulate one at a time (single
+    // threaded), so a single set of lists is reused for all meshes.
+    private static readonly List<Vector3> _vertices = new();
+    private static readonly List<Color> _colors = new();
+    private static readonly List<int> _triangles = new();
 
     private StaticBody3D _body;
     private CollisionShape3D _collisionShape;

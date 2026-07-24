@@ -26,6 +26,9 @@ public static class HexMetrics
     public const float CellPerturbStrength = 4f;
     public const float ElevationPerturbStrength = 1.5f;
 
+    // A chunk is a fixed-size block of cells with its own mesh.
+    public const int ChunkSizeX = 5, ChunkSizeZ = 5;
+
     // Terracing: each slope is split into flat terraces separated by short risers.
     public const int TerracesPerSlope = 2;
     public const int TerraceSteps = TerracesPerSlope * 2 + 1;
