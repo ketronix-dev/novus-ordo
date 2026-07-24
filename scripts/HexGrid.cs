@@ -11,7 +11,6 @@ public partial class HexGrid : Node3D
     [Export] public int ChunkCountX = 4;
     [Export] public int ChunkCountZ = 3;
 
-    [Export] public Color DefaultColor = Colors.White;
     [Export] public int Seed = 1234;
 
     private int _cellCountX;
@@ -103,7 +102,6 @@ public partial class HexGrid : Node3D
         AddCellToChunk(x, z, cell);
         cell.SetLabel(cell.Coordinates.ToStringOnSeparateLines());
 
-        cell.Color = DefaultColor;
         cell.Elevation = 0;
     }
 
@@ -147,6 +145,28 @@ public partial class HexGrid : Node3D
         foreach (HexGridChunk chunk in _chunks)
         {
             chunk.ShowUI(visible);
+        }
+    }
+
+    // --- Serialization ------------------------------------------------------
+
+    public void Save(System.IO.BinaryWriter writer)
+    {
+        foreach (HexCell cell in _cells)
+        {
+            cell.Save(writer);
+        }
+    }
+
+    public void Load(System.IO.BinaryReader reader)
+    {
+        foreach (HexCell cell in _cells)
+        {
+            cell.Load(reader);
+        }
+        foreach (HexGridChunk chunk in _chunks)
+        {
+            chunk.Refresh();
         }
     }
 }

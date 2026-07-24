@@ -18,7 +18,7 @@ public partial class HexCell : Node3D
     // Start at a value that will never be used so the first real assignment
     // always triggers a refresh.
     private int _elevation = int.MinValue;
-    private Color _color;
+    private int _terrainTypeIndex;
     private int _waterLevel;
 
     private bool _hasIncomingRiver, _hasOutgoingRiver;
@@ -197,17 +197,19 @@ public partial class HexCell : Node3D
         RefreshSelfOnly();
     }
 
-    public Color Color
+    /// <summary>Color derived from the terrain type index (palette lives in HexMetrics).</summary>
+    public Color Color => HexMetrics.Colors[_terrainTypeIndex];
+
+    public int TerrainTypeIndex
     {
-        get => _color;
+        get => _terrainTypeIndex;
         set
         {
-            if (_color == value)
+            if (_terrainTypeIndex != value)
             {
-                return;
+                _terrainTypeIndex = value;
+                Refresh();
             }
-            _color = value;
-            Refresh();
         }
     }
 
@@ -222,10 +224,7 @@ public partial class HexCell : Node3D
                 return;
             }
             _elevation = value;
-            Vector3 p = Position;
-            p.Y = value * HexMetrics.ElevationStep;
-            p.Y += (HexMetrics.SampleNoise(p).Y * 2f - 1f) * HexMetrics.ElevationPerturbStrength;
-            Position = p;
+            RefreshPosition();
 
             ValidateRivers();
 
@@ -240,6 +239,15 @@ public partial class HexCell : Node3D
 
             Refresh();
         }
+    }
+
+    /// <summary>Recompute the cell's vertical position from its elevation (+ noise).</summary>
+    private void RefreshPosition()
+    {
+        Vector3 p = Position;
+        p.Y = _elevation * HexMetrics.ElevationStep;
+        p.Y += (HexMetrics.SampleNoise(p).Y * 2f - 1f) * HexMetrics.ElevationPerturbStrength;
+        Position = p;
     }
 
     /// <summary>A river may flow to a lower/equal neighbor, or out onto a lake surface.</summary>
@@ -377,6 +385,62 @@ public partial class HexCell : Node3D
         if (_label != null)
         {
             _label.Visible = visible;
+        }
+    }
+
+    // --- Serialization (compact binary) -------------------------------------
+
+    public void Save(System.IO.BinaryWriter writer)
+    {
+        writer.Write((byte)_terrainTypeIndex);
+        writer.Write((byte)_elevation);
+        writer.Write((byte)_waterLevel);
+        writer.Write((byte)_urbanLevel);
+        writer.Write((byte)_farmLevel);
+        writer.Write((byte)_plantLevel);
+        writer.Write((byte)_specialIndex);
+        writer.Write(_walled);
+
+        // River: high bit flags existence, low 3 bits store the direction.
+        writer.Write(_hasIncomingRiver ? (byte)(_incomingRiver + 128) : (byte)0);
+        writer.Write(_hasOutgoingRiver ? (byte)(_outgoingRiver + 128) : (byte)0);
+
+        // Roads: one bit per direction.
+        int roadFlags = 0;
+        for (int i = 0; i < _roads.Length; i++)
+        {
+            if (_roads[i])
+            {
+                roadFlags |= 1 << i;
+            }
+        }
+        writer.Write((byte)roadFlags);
+    }
+
+    public void Load(System.IO.BinaryReader reader)
+    {
+        _terrainTypeIndex = reader.ReadByte();
+        _elevation = reader.ReadByte();
+        RefreshPosition();
+        _waterLevel = reader.ReadByte();
+        _urbanLevel = reader.ReadByte();
+        _farmLevel = reader.ReadByte();
+        _plantLevel = reader.ReadByte();
+        _specialIndex = reader.ReadByte();
+        _walled = reader.ReadBoolean();
+
+        byte riverData = reader.ReadByte();
+        _hasIncomingRiver = riverData >= 128;
+        _incomingRiver = (HexDirection)(riverData & 127);
+
+        riverData = reader.ReadByte();
+        _hasOutgoingRiver = riverData >= 128;
+        _outgoingRiver = (HexDirection)(riverData & 127);
+
+        int roadFlags = reader.ReadByte();
+        for (int i = 0; i < _roads.Length; i++)
+        {
+            _roads[i] = (roadFlags & (1 << i)) != 0;
         }
     }
 
