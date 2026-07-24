@@ -91,8 +91,13 @@ public static class HexMetrics
 
     // Walls placed between cells of different "walled" state.
     public const float WallHeight = 4f;
+    public const float WallYOffset = -1f;
     public const float WallThickness = 0.75f;
     public const float WallElevationOffset = VerticalTerraceStepSize;
+    public const float WallTowerThreshold = 0.5f;
+
+    // Design length of the bridge prefab, used to scale it to fit.
+    public const float BridgeDesignLength = 7f;
 
     // The six corners relative to the cell center, clockwise from the top (+Z).
     // The first corner is duplicated so corner[i + 1] never goes out of bounds.
@@ -173,7 +178,7 @@ public static class HexMetrics
         near.X += (far.X - near.X) * 0.5f;
         near.Z += (far.Z - near.Z) * 0.5f;
         float v = near.Y < far.Y ? WallElevationOffset : (1f - WallElevationOffset);
-        near.Y += (far.Y - near.Y) * v;
+        near.Y += (far.Y - near.Y) * v + WallYOffset;
         return near;
     }
 
