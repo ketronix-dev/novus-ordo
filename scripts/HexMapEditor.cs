@@ -15,6 +15,9 @@ public partial class HexMapEditor : Node
 
     private Color _activeColor = Godot.Colors.White;
     private int _activeElevation;
+    private bool _applyColor = true;
+    private bool _applyElevation = true;
+    private int _brushSize;
 
     public override void _Ready()
     {
@@ -60,7 +63,33 @@ public partial class HexMapEditor : Node
         if (hit.Count > 0)
         {
             var point = (Vector3)hit["position"];
-            EditCell(HexGrid.GetCell(point));
+            HexCell center = HexGrid.GetCell(point);
+            if (center != null)
+            {
+                EditCells(center);
+            }
+        }
+    }
+
+    /// <summary>Edit all cells within the current brush radius around the center.</summary>
+    private void EditCells(HexCell center)
+    {
+        int centerX = center.Coordinates.X;
+        int centerZ = center.Coordinates.Z;
+
+        for (int r = 0, z = centerZ - _brushSize; z <= centerZ; z++, r++)
+        {
+            for (int x = centerX - r; x <= centerX + _brushSize; x++)
+            {
+                EditCell(HexGrid.GetCell(new HexCoordinates(x, z)));
+            }
+        }
+        for (int r = 0, z = centerZ + _brushSize; z > centerZ; z--, r++)
+        {
+            for (int x = centerX - _brushSize; x <= centerX + r; x++)
+            {
+                EditCell(HexGrid.GetCell(new HexCoordinates(x, z)));
+            }
         }
     }
 
@@ -70,19 +99,45 @@ public partial class HexMapEditor : Node
         {
             return;
         }
-        cell.Color = _activeColor;
-        cell.Elevation = _activeElevation;
-        HexGrid.Refresh();
+        if (_applyColor)
+        {
+            cell.Color = _activeColor;
+        }
+        if (_applyElevation)
+        {
+            cell.Elevation = _activeElevation;
+        }
     }
 
     public void SetPaintColor(Color color)
     {
         _activeColor = color;
+        _applyColor = true;
+    }
+
+    public void SetApplyColor(bool apply)
+    {
+        _applyColor = apply;
     }
 
     public void SetElevation(float elevation)
     {
         _activeElevation = (int)elevation;
+    }
+
+    public void SetApplyElevation(bool apply)
+    {
+        _applyElevation = apply;
+    }
+
+    public void SetBrushSize(float size)
+    {
+        _brushSize = (int)size;
+    }
+
+    public void ShowUI(bool visible)
+    {
+        HexGrid?.ShowUI(visible);
     }
 
     private bool IsPointerOverGui()

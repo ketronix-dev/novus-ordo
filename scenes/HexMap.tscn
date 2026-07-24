@@ -1,21 +1,14 @@
 [gd_scene format=3 uid="uid://bvpqwpbrxyprp"]
 
 [ext_resource type="Script" uid="uid://bxuc2y1l2m7tb" path="res://scripts/HexGrid.cs" id="1_ukavp"]
-[ext_resource type="Script" uid="uid://bme4uddal2y7o" path="res://scripts/HexMesh.cs" id="2_y0hd4"]
 [ext_resource type="Script" uid="uid://c87n1xumlidjm" path="res://scripts/HexMapEditor.cs" id="3_d7rj5"]
 [ext_resource type="Script" uid="uid://cv1nyav1y2af0" path="res://scripts/ui/ColorPalette.gd" id="4_8vi7k"]
+[ext_resource type="Script" uid="uid://b75nnfpoypwsp" path="res://scripts/HexMapCamera.cs" id="4_ukavp"]
 
 [node name="HexMap" type="Node3D" unique_id=2046321642]
 
 [node name="HexGrid" type="Node3D" parent="." unique_id=1681550808]
 script = ExtResource("1_ukavp")
-
-[node name="HexMesh" type="MeshInstance3D" parent="HexGrid" unique_id=687291161]
-script = ExtResource("2_y0hd4")
-
-[node name="Camera3D" type="Camera3D" parent="." unique_id=84342247]
-transform = Transform3D(1, 0, 0, 0, 0.7431448, 0.6691306, 0, -0.6691306, 0.7431448, 52, 95, 135)
-current = true
 
 [node name="DirectionalLight3D" type="DirectionalLight3D" parent="." unique_id=602893812]
 transform = Transform3D(0.81915206, 0.43938506, -0.36868784, 0, 0.64278764, 0.76604444, 0.57357645, -0.62750685, 0.5265408, 0, 0, 0)
@@ -29,3 +22,13 @@ script = ExtResource("3_d7rj5")
 [node name="ColorPalette" type="PanelContainer" parent="UI" unique_id=1145963428]
 script = ExtResource("4_8vi7k")
 editor_path = NodePath("../../HexMapEditor")
+
+[node name="HexMapCamera" type="Node3D" parent="." unique_id=1322474936]
+script = ExtResource("4_ukavp")
+
+[node name="Swivel" type="Node3D" parent="HexMapCamera" unique_id=1361194574]
+
+[node name="Stick" type="Node3D" parent="HexMapCamera/Swivel" unique_id=662546229]
+
+[node name="Camera3D" type="Camera3D" parent="HexMapCamera/Swivel/Stick" unique_id=217383301]
+current = true

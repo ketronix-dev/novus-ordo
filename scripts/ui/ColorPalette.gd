@@ -1,10 +1,11 @@
 extends PanelContainer
-## Simple color-picker palette. Builds one button per color and forwards the
-## selected index to the C# HexMapEditor. UI glue lives in GDScript by design.
+## Map editor UI: color palette (with a "none" option), elevation slider + toggle,
+## brush size, and label visibility. UI glue lives in GDScript by design; it calls
+## into the C# HexMapEditor.
 
 @export var editor_path: NodePath
 @export var colors: PackedColorArray = PackedColorArray([
-	Color.WHITE, Color(1, 1, 0), Color(0, 1, 0), Color(0, 0.6, 1),
+	Color.WHITE, Color(0.9, 0.8, 0.3), Color(0.3, 0.7, 0.3), Color(0.3, 0.55, 0.9),
 ])
 
 var _editor: Node
@@ -13,15 +14,16 @@ var _editor: Node
 func _ready() -> void:
 	_editor = get_node_or_null(editor_path)
 	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 4)
 	add_child(vbox)
-	vbox.add_child(_make_label())
 
+	vbox.add_child(_label("Paint color"))
 	var group := ButtonGroup.new()
 	for i in colors.size():
 		var btn := Button.new()
 		btn.toggle_mode = true
 		btn.button_group = group
-		btn.custom_minimum_size = Vector2(120, 28)
+		btn.custom_minimum_size = Vector2(130, 26)
 		btn.text = "Color %d" % (i + 1)
 		btn.add_theme_color_override("font_color", colors[i])
 		if i == 0:
@@ -29,25 +31,56 @@ func _ready() -> void:
 		btn.pressed.connect(_on_color_selected.bind(i))
 		vbox.add_child(btn)
 
-	# Elevation control (simple UI -> GDScript).
-	var elev_label := Label.new()
-	elev_label.text = "Elevation: 0"
-	vbox.add_child(elev_label)
+	var none_btn := Button.new()
+	none_btn.toggle_mode = true
+	none_btn.button_group = group
+	none_btn.custom_minimum_size = Vector2(130, 26)
+	none_btn.text = "--- (no color)"
+	none_btn.pressed.connect(_on_no_color)
+	vbox.add_child(none_btn)
 
-	var elev_slider := HSlider.new()
-	elev_slider.min_value = 0
-	elev_slider.max_value = 6
-	elev_slider.step = 1
-	elev_slider.value = 0
-	elev_slider.custom_minimum_size = Vector2(120, 16)
+	# Elevation.
+	var elev_toggle := CheckBox.new()
+	elev_toggle.text = "Apply elevation"
+	elev_toggle.button_pressed = true
+	elev_toggle.toggled.connect(_on_apply_elevation)
+	vbox.add_child(elev_toggle)
+
+	var elev_label := _label("Elevation: 0")
+	vbox.add_child(elev_label)
+	var elev_slider := _slider(0, 6, 1, 0)
 	elev_slider.value_changed.connect(_on_elevation_changed.bind(elev_label))
 	vbox.add_child(elev_slider)
 
+	# Brush size.
+	var brush_label := _label("Brush: 0")
+	vbox.add_child(brush_label)
+	var brush_slider := _slider(0, 4, 1, 0)
+	brush_slider.value_changed.connect(_on_brush_changed.bind(brush_label))
+	vbox.add_child(brush_slider)
 
-func _make_label() -> Label:
-	var label := Label.new()
-	label.text = "Paint color"
-	return label
+	# Labels.
+	var labels_toggle := CheckBox.new()
+	labels_toggle.text = "Show labels"
+	labels_toggle.button_pressed = false
+	labels_toggle.toggled.connect(_on_show_labels)
+	vbox.add_child(labels_toggle)
+
+
+func _label(text: String) -> Label:
+	var l := Label.new()
+	l.text = text
+	return l
+
+
+func _slider(min_v: float, max_v: float, step: float, value: float) -> HSlider:
+	var s := HSlider.new()
+	s.min_value = min_v
+	s.max_value = max_v
+	s.step = step
+	s.value = value
+	s.custom_minimum_size = Vector2(130, 16)
+	return s
 
 
 func _on_color_selected(index: int) -> void:
@@ -55,7 +88,28 @@ func _on_color_selected(index: int) -> void:
 		_editor.SetPaintColor(colors[index])
 
 
+func _on_no_color() -> void:
+	if _editor != null:
+		_editor.SetApplyColor(false)
+
+
+func _on_apply_elevation(pressed: bool) -> void:
+	if _editor != null:
+		_editor.SetApplyElevation(pressed)
+
+
 func _on_elevation_changed(value: float, label: Label) -> void:
 	label.text = "Elevation: %d" % int(value)
 	if _editor != null:
 		_editor.SetElevation(value)
+
+
+func _on_brush_changed(value: float, label: Label) -> void:
+	label.text = "Brush: %d" % int(value)
+	if _editor != null:
+		_editor.SetBrushSize(value)
+
+
+func _on_show_labels(pressed: bool) -> void:
+	if _editor != null:
+		_editor.ShowUI(pressed)
