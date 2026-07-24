@@ -247,6 +247,23 @@ public partial class HexGrid : Node3D
         _currentPathFrom = _currentPathTo = null;
     }
 
+    public System.Collections.Generic.List<HexCell> GetPath()
+    {
+        if (!_currentPathExists)
+        {
+            return null;
+        }
+
+        var path = ListPool<HexCell>.Get();
+        for (HexCell c = _currentPathTo; c != _currentPathFrom; c = c.PathFrom)
+        {
+            path.Add(c);
+        }
+        path.Add(_currentPathFrom);
+        path.Reverse();
+        return path;
+    }
+
     public HexUnit InstantiateUnit()
     {
         if (UnitPrefab != null)
@@ -259,6 +276,11 @@ public partial class HexGrid : Node3D
 
     public void AddUnit(HexUnit unit, HexCell location, float orientation)
     {
+        if (unit == null || location == null)
+        {
+            unit?.QueueFree();
+            return;
+        }
         _units.Add(unit);
         AddChild(unit);
         unit.Location = location;
@@ -313,7 +335,10 @@ public partial class HexGrid : Node3D
             for (HexDirection d = HexDirection.NE; d <= HexDirection.NW; d++)
             {
                 HexCell neighbor = current.GetNeighbor(d);
-                if (neighbor == null || neighbor.SearchPhase > _searchFrontierPhase || neighbor.IsUnderwater || neighbor.Unit != null)
+                // Skip cells that don't exist, have already left the frontier, or
+                // are underwater. Unit occupancy is validated at the destination
+                // (IsValidDestination), not here, so paths may pass through cells.
+                if (neighbor == null || neighbor.SearchPhase > _searchFrontierPhase || neighbor.IsUnderwater)
                 {
                     continue;
                 }
