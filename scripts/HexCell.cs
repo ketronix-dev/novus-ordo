@@ -26,6 +26,36 @@ public partial class HexCell : Node3D
 
     public HexUnit Unit { get; set; }
 
+    /// <summary>Flat index into the map's cell list; also this cell's pixel in the shader data texture.</summary>
+    public int Index { get; set; }
+
+    /// <summary>Per-cell shader data (terrain type + visibility) texture manager.</summary>
+    public HexCellShaderData ShaderData { get; set; }
+
+    private int _visibility;
+
+    public bool IsVisible => _visibility > 0;
+
+    /// <summary>An entity gained sight of this cell; first viewer flips it visible.</summary>
+    public void IncreaseVisibility()
+    {
+        _visibility += 1;
+        if (_visibility == 1)
+        {
+            ShaderData?.RefreshVisibility(this);
+        }
+    }
+
+    /// <summary>An entity lost sight of this cell; last viewer flips it hidden.</summary>
+    public void DecreaseVisibility()
+    {
+        _visibility -= 1;
+        if (_visibility == 0)
+        {
+            ShaderData?.RefreshVisibility(this);
+        }
+    }
+
     /// <summary>The chunk this cell belongs to; refreshes route through it.</summary>
     public HexGridChunk Chunk;
 
@@ -252,7 +282,9 @@ public partial class HexCell : Node3D
             if (_terrainTypeIndex != value)
             {
                 _terrainTypeIndex = value;
-                Refresh();
+                // Terrain type now lives in the shader data texture, so changing
+                // it only re-uploads a pixel — no re-triangulation needed.
+                ShaderData?.RefreshTerrain(this);
             }
         }
     }
@@ -472,6 +504,7 @@ public partial class HexCell : Node3D
     public void Load(System.IO.BinaryReader reader)
     {
         _terrainTypeIndex = reader.ReadByte();
+        ShaderData?.RefreshTerrain(this);
         _elevation = reader.ReadByte();
         RefreshPosition();
         _waterLevel = reader.ReadByte();

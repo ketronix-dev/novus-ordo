@@ -27,6 +27,8 @@ public partial class HexGrid : Node3D
     private int _cellCountX;
     private int _cellCountZ;
 
+    private HexCellShaderData _cellShaderData;
+
     private int _searchFrontierPhase;
     private HexCellPriorityQueue _searchFrontier;
     
@@ -42,6 +44,9 @@ public partial class HexGrid : Node3D
     {
         HexMetrics.InitializeNoise();
         HexMetrics.InitializeHashGrid(Seed);
+
+        _cellShaderData = new HexCellShaderData();
+        AddChild(_cellShaderData);
 
         CreateMap(CellCountX, CellCountZ);
 
@@ -77,6 +82,7 @@ public partial class HexGrid : Node3D
         _chunkCountZ = _cellCountZ / HexMetrics.ChunkSizeZ;
 
         CreateChunks();
+        _cellShaderData.Initialize(_cellCountX, _cellCountZ);
         CreateCells();
         return true;
     }
@@ -118,6 +124,8 @@ public partial class HexGrid : Node3D
         {
             Position = position,
             Coordinates = HexCoordinates.FromOffsetCoordinates(x, z),
+            Index = i,
+            ShaderData = _cellShaderData,
         };
         _cells[i] = cell;
 
@@ -282,6 +290,7 @@ public partial class HexGrid : Node3D
             return;
         }
         _units.Add(unit);
+        unit.Grid = this;
         AddChild(unit);
         unit.Location = location;
         unit.Orientation = orientation;
@@ -391,6 +400,85 @@ public partial class HexGrid : Node3D
             }
         }
         return false;
+    }
+
+    // --- Visibility ---------------------------------------------------------
+
+    public void IncreaseVisibility(HexCell fromCell, int range)
+    {
+        List<HexCell> cells = GetVisibleCells(fromCell, range);
+        for (int i = 0; i < cells.Count; i++)
+        {
+            cells[i].IncreaseVisibility();
+        }
+        ListPool<HexCell>.Add(cells);
+    }
+
+    public void DecreaseVisibility(HexCell fromCell, int range)
+    {
+        List<HexCell> cells = GetVisibleCells(fromCell, range);
+        for (int i = 0; i < cells.Count; i++)
+        {
+            cells[i].DecreaseVisibility();
+        }
+        ListPool<HexCell>.Add(cells);
+    }
+
+    /// <summary>All cells within <paramref name="range"/> steps of <paramref name="fromCell"/> (Dijkstra flood).</summary>
+    private List<HexCell> GetVisibleCells(HexCell fromCell, int range)
+    {
+        List<HexCell> visibleCells = ListPool<HexCell>.Get();
+
+        _searchFrontierPhase += 2;
+        if (_searchFrontier == null)
+        {
+            _searchFrontier = new HexCellPriorityQueue();
+        }
+        else
+        {
+            _searchFrontier.Clear();
+        }
+
+        fromCell.SearchPhase = _searchFrontierPhase;
+        fromCell.Distance = 0;
+        _searchFrontier.Enqueue(fromCell);
+
+        while (_searchFrontier.Count > 0)
+        {
+            HexCell current = _searchFrontier.Dequeue();
+            current.SearchPhase += 1;
+            visibleCells.Add(current);
+
+            for (HexDirection d = HexDirection.NE; d <= HexDirection.NW; d++)
+            {
+                HexCell neighbor = current.GetNeighbor(d);
+                if (neighbor == null || neighbor.SearchPhase > _searchFrontierPhase)
+                {
+                    continue;
+                }
+
+                int distance = current.Distance + 1;
+                if (distance > range)
+                {
+                    continue;
+                }
+
+                if (neighbor.SearchPhase < _searchFrontierPhase)
+                {
+                    neighbor.SearchPhase = _searchFrontierPhase;
+                    neighbor.Distance = distance;
+                    neighbor.SearchHeuristic = 0;
+                    _searchFrontier.Enqueue(neighbor);
+                }
+                else if (distance < neighbor.Distance)
+                {
+                    int oldPriority = neighbor.SearchPriority;
+                    neighbor.Distance = distance;
+                    _searchFrontier.Change(neighbor, oldPriority);
+                }
+            }
+        }
+        return visibleCells;
     }
 
     // --- Serialization ------------------------------------------------------

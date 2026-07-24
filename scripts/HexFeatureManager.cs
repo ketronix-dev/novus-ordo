@@ -14,14 +14,55 @@ public partial class HexFeatureManager : Node3D
 
     // Prefab meshes indexed [type][densityLevel][variant]. Types: urban, farm, plant.
     private static Mesh[][][] _prefabs;
-    private static StandardMaterial3D _urbanMaterial;
-    private static StandardMaterial3D _farmMaterial;
-    private static StandardMaterial3D _plantMaterial;
-    private static StandardMaterial3D _wallMaterial;
+    private static ShaderMaterial _urbanMaterial;
+    private static ShaderMaterial _farmMaterial;
+    private static ShaderMaterial _plantMaterial;
+    private static ShaderMaterial _wallMaterial;
+
+    // Cell-data texture + texel size, published by HexGridChunk. The Feature
+    // shader samples these (plus the grid-coordinates texture) for fog of war.
+    private static Texture2D _cellDataTexture;
+    private static Vector4 _cellDataTexel;
+
+    public static void SetCellData(Texture2D texture, Vector4 texel)
+    {
+        _cellDataTexture = texture;
+        _cellDataTexel = texel;
+        ApplyFeatureCellData();
+    }
+
+    private static void ApplyFeatureCellData()
+    {
+        if (_cellDataTexture == null)
+        {
+            return;
+        }
+        Texture2D gridCoords = HexMetrics.GetGridCoordinatesTexture();
+        foreach (ShaderMaterial m in new[]
+        {
+            _urbanMaterial, _farmMaterial, _plantMaterial, _wallMaterial,
+        })
+        {
+            if (m != null)
+            {
+                m.SetShaderParameter("hex_cell_data", _cellDataTexture);
+                m.SetShaderParameter("hex_cell_data_texel_size", _cellDataTexel);
+                m.SetShaderParameter("grid_coordinates", gridCoords);
+            }
+        }
+    }
+
+    private static ShaderMaterial FeatureMaterial(Color color, float roughness = 0.9f)
+    {
+        var m = new ShaderMaterial { Shader = GD.Load<Shader>("res://shaders/Feature.gdshader") };
+        m.SetShaderParameter("albedo_color", color);
+        m.SetShaderParameter("roughness", roughness);
+        return m;
+    }
 
     public override void _Ready()
     {
-        _walls = new HexMesh { UseCollider = false, UseColors = false, UseUv = false };
+        _walls = new HexMesh { UseCollider = false, UseUv = false };
         AddChild(_walls);
     }
 
@@ -49,8 +90,8 @@ public partial class HexFeatureManager : Node3D
 
         HexHash hash = HexMetrics.SampleHashGrid(position);
 
-        (Mesh mesh, StandardMaterial3D material) = PickPrefab(0, cell.UrbanLevel, hash.A, hash.D);
-        (Mesh otherMesh, StandardMaterial3D otherMat) = PickPrefab(1, cell.FarmLevel, hash.B, hash.D);
+        (Mesh mesh, ShaderMaterial material) = PickPrefab(0, cell.UrbanLevel, hash.A, hash.D);
+        (Mesh otherMesh, ShaderMaterial otherMat) = PickPrefab(1, cell.FarmLevel, hash.B, hash.D);
         float usedHash = hash.A;
 
         if (mesh != null)
@@ -69,7 +110,7 @@ public partial class HexFeatureManager : Node3D
             usedHash = hash.B;
         }
 
-        (Mesh plantMesh, StandardMaterial3D plantMat) = PickPrefab(2, cell.PlantLevel, hash.C, hash.D);
+        (Mesh plantMesh, ShaderMaterial plantMat) = PickPrefab(2, cell.PlantLevel, hash.C, hash.D);
         if (mesh != null)
         {
             if (plantMesh != null && hash.C < usedHash)
@@ -97,7 +138,7 @@ public partial class HexFeatureManager : Node3D
     }
 
     /// <summary>Choose a prefab mesh for a feature type by density level + hashes.</summary>
-    private static (Mesh, StandardMaterial3D) PickPrefab(int type, int level, float hash, float choice)
+    private static (Mesh, ShaderMaterial) PickPrefab(int type, int level, float hash, float choice)
     {
         if (level > 0)
         {
@@ -115,7 +156,7 @@ public partial class HexFeatureManager : Node3D
         return (null, null);
     }
 
-    private static StandardMaterial3D MaterialFor(int type)
+    private static ShaderMaterial MaterialFor(int type)
     {
         return type switch
         {
@@ -132,15 +173,11 @@ public partial class HexFeatureManager : Node3D
             return;
         }
 
-        _urbanMaterial = new StandardMaterial3D { AlbedoColor = new Color(0.75f, 0.35f, 0.3f), Roughness = 0.8f };
-        _farmMaterial = new StandardMaterial3D { AlbedoColor = new Color(0.55f, 0.75f, 0.35f), Roughness = 0.9f };
-        _plantMaterial = new StandardMaterial3D { AlbedoColor = new Color(0.15f, 0.45f, 0.2f), Roughness = 0.9f };
-        _wallMaterial = new StandardMaterial3D
-        {
-            AlbedoColor = new Color(0.55f, 0.45f, 0.4f),
-            Roughness = 0.95f,
-            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
-        };
+        _urbanMaterial = FeatureMaterial(new Color(0.75f, 0.35f, 0.3f), 0.8f);
+        _farmMaterial = FeatureMaterial(new Color(0.55f, 0.75f, 0.35f), 0.9f);
+        _plantMaterial = FeatureMaterial(new Color(0.15f, 0.45f, 0.2f), 0.9f);
+        _wallMaterial = FeatureMaterial(new Color(0.55f, 0.45f, 0.4f), 0.95f);
+        ApplyFeatureCellData();
 
         // [type][level 0..2 low->high][variants]. Buildings grow taller with level;
         // farms are flat plots; plants are tall boxes suggesting trees/shrubs.
@@ -393,7 +430,7 @@ public partial class HexFeatureManager : Node3D
         return new Basis(x, Vector3.Up, z);
     }
 
-    private static MeshInstance3D Part(Mesh mesh, StandardMaterial3D mat, Vector3 pos)
+    private static MeshInstance3D Part(Mesh mesh, ShaderMaterial mat, Vector3 pos)
     {
         return new MeshInstance3D { Mesh = mesh, MaterialOverride = mat, Position = pos };
     }

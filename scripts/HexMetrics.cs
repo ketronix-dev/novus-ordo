@@ -392,4 +392,46 @@ public static class HexMetrics
         }
         return _noiseTexture;
     }
+
+    private static ImageTexture _gridCoordinatesTexture;
+
+    /// <summary>
+    /// A tiling texture that, for any position inside a 2×2-cell patch, encodes
+    /// the containing cell's offset within that patch: red = x-offset*0.5,
+    /// green = z-offset*0.5. Generated from the real <see cref="HexCoordinates.FromPosition"/>
+    /// math so it aligns exactly with the grid. Feature shaders use it to look up
+    /// per-cell visibility without cell indices in their mesh.
+    /// </summary>
+    public static Texture2D GetGridCoordinatesTexture()
+    {
+        if (_gridCoordinatesTexture == null)
+        {
+            const int size = 256;
+            float tileX = 4f * InnerRadius;       // one grid-texture tile spans 2 cells in X
+            float tileZ = 2f * (1.5f * OuterRadius); // and 2 rows in Z
+            var data = new byte[size * size * 4];
+            for (int py = 0; py < size; py++)
+            {
+                for (int px = 0; px < size; px++)
+                {
+                    float u = (px + 0.5f) / size;
+                    float v = (py + 0.5f) / size;
+                    var pos = new Vector3(u * tileX, 0f, v * tileZ);
+                    HexCoordinates c = HexCoordinates.FromPosition(pos);
+                    int offsetX = c.X + c.Z / 2; // inverse of FromOffsetCoordinates
+                    int offsetZ = c.Z;
+                    int r = ((offsetX % 2) + 2) % 2; // positive modulo
+                    int g = ((offsetZ % 2) + 2) % 2;
+                    int i = (py * size + px) * 4;
+                    data[i + 0] = (byte)(r * 128);   // 0 or 0.5 (*255 -> ~128)
+                    data[i + 1] = (byte)(g * 128);
+                    data[i + 2] = 0;
+                    data[i + 3] = 255;
+                }
+            }
+            Image img = Image.CreateFromData(size, size, false, Image.Format.Rgba8, data);
+            _gridCoordinatesTexture = ImageTexture.CreateFromImage(img);
+        }
+        return _gridCoordinatesTexture;
+    }
 }

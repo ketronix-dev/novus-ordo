@@ -1,0 +1,30 @@
+// Shared access to the per-cell data texture (terrain type + visibility).
+// One pixel per cell, indexed by HexCell.Index. Sampled in the vertex stage,
+// so use textureLod (mipmap 0). Point-filtered, non-wrapping, linear (raw) data.
+
+uniform sampler2D hex_cell_data : filter_nearest, repeat_disable;
+uniform vec4 hex_cell_data_texel_size; // (1/w, 1/h, w, h)
+
+// Fetch one cell's data given the three indices carried in a vertex (CUSTOM0.xyz)
+// and which of the three to read. Returns raw RGBA; .a is scaled back to the
+// 0-255 terrain-type value, .r is visibility (0 or 1).
+vec4 hex_get_cell_data(vec3 cell_indices, int index) {
+	float idx = cell_indices[index];
+	vec2 uv;
+	uv.x = (idx + 0.5) * hex_cell_data_texel_size.x;
+	float row = floor(uv.x);
+	uv.x -= row;
+	uv.y = (row + 0.5) * hex_cell_data_texel_size.y;
+	vec4 data = textureLod(hex_cell_data, uv, 0.0);
+	data.w *= 255.0;
+	return data;
+}
+
+// Fetch cell data directly from XZ cell grid coordinates (used by features,
+// which have no cell indices in their mesh).
+vec4 hex_get_cell_data_coord(vec2 cell_data_coordinates) {
+	vec2 uv = cell_data_coordinates + 0.5;
+	uv.x *= hex_cell_data_texel_size.x;
+	uv.y *= hex_cell_data_texel_size.y;
+	return textureLod(hex_cell_data, uv, 0.0);
+}

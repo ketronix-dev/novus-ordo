@@ -31,33 +31,67 @@ public partial class HexGridChunk : Node3D
     private static ShaderMaterial _waterShoreMaterial;
     private static ShaderMaterial _estuaryMaterial;
 
+    // The shared per-cell data texture (terrain type + visibility), published by
+    // HexCellShaderData. Stored statically so materials created later can pick it up.
+    private static Texture2D _cellDataTexture;
+    private static Vector4 _cellDataTexel;
+
+    /// <summary>Publish the cell-data texture to every terrain/water material.</summary>
+    public static void SetCellData(Texture2D texture, Vector4 texel)
+    {
+        _cellDataTexture = texture;
+        _cellDataTexel = texel;
+        ApplyCellDataToMaterials();
+    }
+
+    private static void ApplyCellDataToMaterials()
+    {
+        if (_cellDataTexture == null)
+        {
+            return;
+        }
+        foreach (ShaderMaterial m in new[]
+        {
+            _terrainMaterial, _riverMaterial, _roadMaterial,
+            _waterMaterial, _waterShoreMaterial, _estuaryMaterial,
+        })
+        {
+            if (m != null)
+            {
+                m.SetShaderParameter("hex_cell_data", _cellDataTexture);
+                m.SetShaderParameter("hex_cell_data_texel_size", _cellDataTexel);
+            }
+        }
+        HexFeatureManager.SetCellData(_cellDataTexture, _cellDataTexel);
+    }
+
     public override void _Ready()
     {
         _cells = new HexCell[HexMetrics.ChunkSizeX * HexMetrics.ChunkSizeZ];
 
         EnsureMaterials();
 
-        _terrain = new HexMesh { UseCollider = true, UseColors = true, UseUv = true, UseUv2 = true };
+        _terrain = new HexMesh { UseCollider = true, UseCellData = true };
         AddChild(_terrain);
         _terrain.MaterialOverride = _terrainMaterial;
 
-        _rivers = new HexMesh { UseCollider = false, UseColors = false, UseUv = true };
+        _rivers = new HexMesh { UseCollider = false, UseCellData = true, UseUv = true };
         AddChild(_rivers);
         _rivers.MaterialOverride = _riverMaterial;
 
-        _roads = new HexMesh { UseCollider = false, UseColors = false, UseUv = true };
+        _roads = new HexMesh { UseCollider = false, UseCellData = true, UseUv = true };
         AddChild(_roads);
         _roads.MaterialOverride = _roadMaterial;
 
-        _water = new HexMesh { UseCollider = false, UseColors = false, UseUv = false };
+        _water = new HexMesh { UseCollider = false, UseCellData = true, UseUv = false };
         AddChild(_water);
         _water.MaterialOverride = _waterMaterial;
 
-        _waterShore = new HexMesh { UseCollider = false, UseColors = false, UseUv = true };
+        _waterShore = new HexMesh { UseCollider = false, UseCellData = true, UseUv = true };
         AddChild(_waterShore);
         _waterShore.MaterialOverride = _waterShoreMaterial;
 
-        _estuaries = new HexMesh { UseCollider = false, UseColors = false, UseUv = true, UseUv2 = true };
+        _estuaries = new HexMesh { UseCollider = false, UseCellData = true, UseUv = true, UseUv2 = true };
         AddChild(_estuaries);
         _estuaries.MaterialOverride = _estuaryMaterial;
 
@@ -118,6 +152,9 @@ public partial class HexGridChunk : Node3D
 
         // Rivers should draw on top of the water surface (for waterfalls).
         _riverMaterial.RenderPriority = 2;
+
+        // Materials may be created after the cell-data texture was published.
+        ApplyCellDataToMaterials();
     }
 
     public static void SetShowGrid(bool show)
@@ -270,6 +307,8 @@ public partial class HexGridChunk : Node3D
         Vector3 c2 = center + HexMetrics.GetSecondWaterCorner(direction);
 
         _water.AddTriangle(center, c1, c2);
+        var indices = new Vector3(cell.Index, cell.Index, cell.Index);
+        _water.AddTriangleCellData(indices, Color1);
 
         if (direction <= HexDirection.SE && neighbor != null)
         {
@@ -277,6 +316,8 @@ public partial class HexGridChunk : Node3D
             Vector3 e1 = c1 + bridge;
             Vector3 e2 = c2 + bridge;
             _water.AddQuad(c1, c2, e1, e2);
+            indices.Y = neighbor.Index;
+            _water.AddQuadCellData(indices, Color1, Color2);
 
             if (direction <= HexDirection.E)
             {
@@ -286,6 +327,8 @@ public partial class HexGridChunk : Node3D
                     return;
                 }
                 _water.AddTriangle(c2, e2, c2 + HexMetrics.GetWaterBridge(direction.Next()));
+                indices.Z = nextNeighbor.Index;
+                _water.AddTriangleCellData(indices, Color1, Color2, Color3);
             }
         }
     }
@@ -300,6 +343,11 @@ public partial class HexGridChunk : Node3D
         _water.AddTriangle(center, e1.V2, e1.V3);
         _water.AddTriangle(center, e1.V3, e1.V4);
         _water.AddTriangle(center, e1.V4, e1.V5);
+        var indices = new Vector3(cell.Index, neighbor.Index, cell.Index);
+        _water.AddTriangleCellData(indices, Color1);
+        _water.AddTriangleCellData(indices, Color1);
+        _water.AddTriangleCellData(indices, Color1);
+        _water.AddTriangleCellData(indices, Color1);
 
         // Build the far edge from the neighbor's solid edge so land meets water cleanly.
         Vector3 center2 = neighbor.Position;
@@ -310,7 +358,7 @@ public partial class HexGridChunk : Node3D
 
         if (cell.HasRiverThroughEdge(direction))
         {
-            TriangulateEstuary(e1, e2, cell.IncomingRiver == direction);
+            TriangulateEstuary(e1, e2, cell.IncomingRiver == direction, indices);
         }
         else
         {
@@ -322,6 +370,10 @@ public partial class HexGridChunk : Node3D
             _waterShore.AddQuadUV(0f, 0f, 0f, 1f);
             _waterShore.AddQuadUV(0f, 0f, 0f, 1f);
             _waterShore.AddQuadUV(0f, 0f, 0f, 1f);
+            _waterShore.AddQuadCellData(indices, Color1, Color2);
+            _waterShore.AddQuadCellData(indices, Color1, Color2);
+            _waterShore.AddQuadCellData(indices, Color1, Color2);
+            _waterShore.AddQuadCellData(indices, Color1, Color2);
         }
 
         HexCell nextNeighbor = cell.GetNeighbor(direction.Next());
@@ -336,15 +388,19 @@ public partial class HexGridChunk : Node3D
                 new Vector2(0f, 0f),
                 new Vector2(0f, 1f),
                 new Vector2(0f, nextNeighbor.IsUnderwater ? 0f : 1f));
+            indices.Z = nextNeighbor.Index;
+            _waterShore.AddTriangleCellData(indices, Color1, Color2, Color3);
         }
     }
 
-    private void TriangulateEstuary(EdgeVertices e1, EdgeVertices e2, bool incomingRiver)
+    private void TriangulateEstuary(EdgeVertices e1, EdgeVertices e2, bool incomingRiver, Vector3 indices)
     {
         _waterShore.AddTriangle(e2.V1, e1.V2, e1.V1);
         _waterShore.AddTriangle(e2.V5, e1.V5, e1.V4);
         _waterShore.AddTriangleUV(new Vector2(0f, 1f), new Vector2(0f, 0f), new Vector2(0f, 0f));
         _waterShore.AddTriangleUV(new Vector2(0f, 1f), new Vector2(0f, 0f), new Vector2(0f, 0f));
+        _waterShore.AddTriangleCellData(indices, Color2, Color1, Color1);
+        _waterShore.AddTriangleCellData(indices, Color2, Color1, Color1);
 
         _estuaries.AddQuad(e2.V1, e1.V2, e2.V2, e1.V3);
         _estuaries.AddTriangle(e1.V3, e2.V2, e2.V4);
@@ -353,6 +409,10 @@ public partial class HexGridChunk : Node3D
         _estuaries.AddQuadUV(new Vector2(0f, 1f), new Vector2(0f, 0f), new Vector2(1f, 1f), new Vector2(0f, 0f));
         _estuaries.AddTriangleUV(new Vector2(0f, 0f), new Vector2(1f, 1f), new Vector2(1f, 1f));
         _estuaries.AddQuadUV(new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(1f, 1f), new Vector2(0f, 1f));
+
+        _estuaries.AddQuadCellData(indices, Color2, Color1, Color2, Color1);
+        _estuaries.AddTriangleCellData(indices, Color1, Color2, Color2);
+        _estuaries.AddQuadCellData(indices, Color1, Color2);
 
         if (incomingRiver)
         {
@@ -380,7 +440,7 @@ public partial class HexGridChunk : Node3D
 
     private void TriangulateWithoutRiver(HexDirection direction, HexCell cell, Vector3 center, EdgeVertices e)
     {
-        TriangulateEdgeFan(center, e, cell.TerrainTypeIndex);
+        TriangulateEdgeFan(center, e, cell.Index);
 
         if (cell.HasRoads)
         {
@@ -390,7 +450,8 @@ public partial class HexGridChunk : Node3D
                 center.Lerp(e.V1, interpolators.X),
                 center.Lerp(e.V5, interpolators.Y),
                 e,
-                cell.HasRoadThroughEdge(direction));
+                cell.HasRoadThroughEdge(direction),
+                cell.Index);
         }
     }
 
@@ -445,28 +506,23 @@ public partial class HexGridChunk : Node3D
             1f / 6f);
         m.V3.Y = center.Y = e.V3.Y;
 
-        TriangulateEdgeStrip(m, Color1, cell.TerrainTypeIndex, e, Color1, cell.TerrainTypeIndex);
+        var indices = new Vector3(cell.Index, cell.Index, cell.Index);
+        TriangulateEdgeStrip(m, Color1, cell.Index, e, Color1, cell.Index);
 
         _terrain.AddTriangle(centerL, m.V1, m.V2);
         _terrain.AddQuad(centerL, center, m.V2, m.V3);
         _terrain.AddQuad(center, centerR, m.V3, m.V4);
         _terrain.AddTriangle(centerR, m.V4, m.V5);
-        _terrain.AddTriangleColor(Color1);
-        _terrain.AddQuadColor(Color1);
-        _terrain.AddQuadColor(Color1);
-        _terrain.AddTriangleColor(Color1);
-
-        var riverTypes = new Vector3(cell.TerrainTypeIndex, cell.TerrainTypeIndex, cell.TerrainTypeIndex);
-        _terrain.AddTriangleTerrainTypes(riverTypes);
-        _terrain.AddQuadTerrainTypes(riverTypes);
-        _terrain.AddQuadTerrainTypes(riverTypes);
-        _terrain.AddTriangleTerrainTypes(riverTypes);
+        _terrain.AddTriangleCellData(indices, Color1);
+        _terrain.AddQuadCellData(indices, Color1);
+        _terrain.AddQuadCellData(indices, Color1);
+        _terrain.AddTriangleCellData(indices, Color1);
 
         if (!cell.IsUnderwater)
         {
             bool reversed = cell.IncomingRiver == direction;
-            TriangulateRiverQuad(centerL, centerR, m.V2, m.V4, cell.RiverSurfaceY, 0.4f, reversed);
-            TriangulateRiverQuad(m.V2, m.V4, e.V2, e.V4, cell.RiverSurfaceY, 0.6f, reversed);
+            TriangulateRiverQuad(centerL, centerR, m.V2, m.V4, cell.RiverSurfaceY, 0.4f, reversed, indices);
+            TriangulateRiverQuad(m.V2, m.V4, e.V2, e.V4, cell.RiverSurfaceY, 0.6f, reversed, indices);
         }
     }
 
@@ -477,13 +533,14 @@ public partial class HexGridChunk : Node3D
             center.Lerp(e.V5, 0.5f));
         m.V3.Y = e.V3.Y;
 
-        TriangulateEdgeStrip(m, Color1, cell.TerrainTypeIndex, e, Color1, cell.TerrainTypeIndex);
-        TriangulateEdgeFan(center, m, cell.TerrainTypeIndex);
+        TriangulateEdgeStrip(m, Color1, cell.Index, e, Color1, cell.Index);
+        TriangulateEdgeFan(center, m, cell.Index);
 
         if (!cell.IsUnderwater)
         {
             bool reversed = cell.HasIncomingRiver;
-            TriangulateRiverQuad(m.V2, m.V4, e.V2, e.V4, cell.RiverSurfaceY, 0.6f, reversed);
+            var indices = new Vector3(cell.Index, cell.Index, cell.Index);
+            TriangulateRiverQuad(m.V2, m.V4, e.V2, e.V4, cell.RiverSurfaceY, 0.6f, reversed, indices);
 
             center.Y = m.V2.Y = m.V4.Y = cell.RiverSurfaceY;
             _rivers.AddTriangle(center, m.V2, m.V4);
@@ -528,8 +585,8 @@ public partial class HexGridChunk : Node3D
             center.Lerp(e.V1, 0.5f),
             center.Lerp(e.V5, 0.5f));
 
-        TriangulateEdgeStrip(m, Color1, cell.TerrainTypeIndex, e, Color1, cell.TerrainTypeIndex);
-        TriangulateEdgeFan(center, m, cell.TerrainTypeIndex);
+        TriangulateEdgeStrip(m, Color1, cell.Index, e, Color1, cell.Index);
+        TriangulateEdgeFan(center, m, cell.Index);
 
         if (!cell.IsUnderwater && !cell.HasRoadThroughEdge(direction))
         {
@@ -628,15 +685,15 @@ public partial class HexGridChunk : Node3D
 
         Vector3 mL = roadCenter.Lerp(e.V1, interpolators.X);
         Vector3 mR = roadCenter.Lerp(e.V5, interpolators.Y);
-        TriangulateRoad(roadCenter, mL, mR, e, hasRoadThroughEdge);
+        TriangulateRoad(roadCenter, mL, mR, e, hasRoadThroughEdge, cell.Index);
 
         if (previousHasRiver)
         {
-            TriangulateRoadEdge(roadCenter, center, mL);
+            TriangulateRoadEdge(roadCenter, center, mL, cell.Index);
         }
         if (nextHasRiver)
         {
-            TriangulateRoadEdge(roadCenter, mR, center);
+            TriangulateRoadEdge(roadCenter, mR, center, cell.Index);
         }
     }
 
@@ -658,6 +715,7 @@ public partial class HexGridChunk : Node3D
         if (hasRiver)
         {
             e2.V3.Y = neighbor.StreamBedY;
+            var riverIndices = new Vector3(cell.Index, neighbor.Index, cell.Index);
 
             if (!cell.IsUnderwater)
             {
@@ -666,20 +724,23 @@ public partial class HexGridChunk : Node3D
                     TriangulateRiverQuad(
                         e1.V2, e1.V4, e2.V2, e2.V4,
                         cell.RiverSurfaceY, neighbor.RiverSurfaceY, 0.8f,
-                        cell.HasIncomingRiver && cell.IncomingRiver == direction);
+                        cell.HasIncomingRiver && cell.IncomingRiver == direction,
+                        riverIndices);
                 }
                 else if (cell.Elevation > neighbor.WaterLevel)
                 {
                     TriangulateWaterfallInWater(
                         e1.V2, e1.V4, e2.V2, e2.V4,
-                        cell.RiverSurfaceY, neighbor.RiverSurfaceY, neighbor.WaterSurfaceY);
+                        cell.RiverSurfaceY, neighbor.RiverSurfaceY, neighbor.WaterSurfaceY,
+                        riverIndices);
                 }
             }
             else if (!neighbor.IsUnderwater && neighbor.Elevation > cell.WaterLevel)
             {
                 TriangulateWaterfallInWater(
                     e2.V4, e2.V2, e1.V4, e1.V2,
-                    neighbor.RiverSurfaceY, cell.RiverSurfaceY, cell.WaterSurfaceY);
+                    neighbor.RiverSurfaceY, cell.RiverSurfaceY, cell.WaterSurfaceY,
+                    riverIndices);
             }
         }
 
@@ -690,8 +751,8 @@ public partial class HexGridChunk : Node3D
         else
         {
             TriangulateEdgeStrip(
-                e1, Color1, cell.TerrainTypeIndex,
-                e2, Color2, neighbor.TerrainTypeIndex, hasRoad);
+                e1, Color1, cell.Index,
+                e2, Color2, neighbor.Index, hasRoad);
         }
 
         _features.AddWall(e1, cell, e2, neighbor, hasRiver, hasRoad);
@@ -729,10 +790,10 @@ public partial class HexGridChunk : Node3D
     {
         EdgeVertices e2 = EdgeVertices.TerraceLerp(begin, end, 1);
         Color c2 = HexMetrics.TerraceLerp(Color1, Color2, 1);
-        float t1 = beginCell.TerrainTypeIndex;
-        float t2 = endCell.TerrainTypeIndex;
+        float i1 = beginCell.Index;
+        float i2 = endCell.Index;
 
-        TriangulateEdgeStrip(begin, Color1, t1, e2, c2, t2, hasRoad);
+        TriangulateEdgeStrip(begin, Color1, i1, e2, c2, i2, hasRoad);
 
         for (int i = 2; i < HexMetrics.TerraceSteps; i++)
         {
@@ -740,10 +801,10 @@ public partial class HexGridChunk : Node3D
             Color c1 = c2;
             e2 = EdgeVertices.TerraceLerp(begin, end, i);
             c2 = HexMetrics.TerraceLerp(Color1, Color2, i);
-            TriangulateEdgeStrip(e1, c1, t1, e2, c2, t2, hasRoad);
+            TriangulateEdgeStrip(e1, c1, i1, e2, c2, i2, hasRoad);
         }
 
-        TriangulateEdgeStrip(e2, c2, t1, end, Color2, t2, hasRoad);
+        TriangulateEdgeStrip(e2, c2, i1, end, Color2, i2, hasRoad);
     }
 
     private void TriangulateCorner(
@@ -794,9 +855,8 @@ public partial class HexGridChunk : Node3D
         else
         {
             _terrain.AddTriangle(bottom, left, right);
-            _terrain.AddTriangleColor(Color1, Color2, Color3);
-            _terrain.AddTriangleTerrainTypes(new Vector3(
-                bottomCell.TerrainTypeIndex, leftCell.TerrainTypeIndex, rightCell.TerrainTypeIndex));
+            var indices = new Vector3(bottomCell.Index, leftCell.Index, rightCell.Index);
+            _terrain.AddTriangleCellData(indices, Color1, Color2, Color3);
         }
 
         _features.AddWall(bottom, bottomCell, left, leftCell, right, rightCell);
@@ -811,12 +871,10 @@ public partial class HexGridChunk : Node3D
         Vector3 v4 = HexMetrics.TerraceLerp(begin, right, 1);
         Color c3 = HexMetrics.TerraceLerp(Color1, Color2, 1);
         Color c4 = HexMetrics.TerraceLerp(Color1, Color3, 1);
-        var types = new Vector3(
-            beginCell.TerrainTypeIndex, leftCell.TerrainTypeIndex, rightCell.TerrainTypeIndex);
+        var indices = new Vector3(beginCell.Index, leftCell.Index, rightCell.Index);
 
         _terrain.AddTriangle(begin, v3, v4);
-        _terrain.AddTriangleColor(Color1, c3, c4);
-        _terrain.AddTriangleTerrainTypes(types);
+        _terrain.AddTriangleCellData(indices, Color1, c3, c4);
 
         for (int i = 2; i < HexMetrics.TerraceSteps; i++)
         {
@@ -829,13 +887,11 @@ public partial class HexGridChunk : Node3D
             c3 = HexMetrics.TerraceLerp(Color1, Color2, i);
             c4 = HexMetrics.TerraceLerp(Color1, Color3, i);
             _terrain.AddQuad(v1, v2, v3, v4);
-            _terrain.AddQuadColor(c1, c2, c3, c4);
-            _terrain.AddQuadTerrainTypes(types);
+            _terrain.AddQuadCellData(indices, c1, c2, c3, c4);
         }
 
         _terrain.AddQuad(v3, v4, left, right);
-        _terrain.AddQuadColor(c3, c4, Color2, Color3);
-        _terrain.AddQuadTerrainTypes(types);
+        _terrain.AddQuadCellData(indices, c3, c4, Color2, Color3);
     }
 
     private void TriangulateCornerTerracesCliff(
@@ -850,20 +906,18 @@ public partial class HexGridChunk : Node3D
         }
         Vector3 boundary = HexMetrics.Perturb(begin).Lerp(HexMetrics.Perturb(right), b);
         Color boundaryColor = Color1.Lerp(Color3, b);
-        var types = new Vector3(
-            beginCell.TerrainTypeIndex, leftCell.TerrainTypeIndex, rightCell.TerrainTypeIndex);
+        var indices = new Vector3(beginCell.Index, leftCell.Index, rightCell.Index);
 
-        TriangulateBoundaryTriangle(begin, Color1, left, Color2, boundary, boundaryColor, types);
+        TriangulateBoundaryTriangle(begin, Color1, left, Color2, boundary, boundaryColor, indices);
 
         if (leftCell.GetEdgeType(rightCell) == HexEdgeType.Slope)
         {
-            TriangulateBoundaryTriangle(left, Color2, right, Color3, boundary, boundaryColor, types);
+            TriangulateBoundaryTriangle(left, Color2, right, Color3, boundary, boundaryColor, indices);
         }
         else
         {
             _terrain.AddTriangleUnperturbed(HexMetrics.Perturb(left), HexMetrics.Perturb(right), boundary);
-            _terrain.AddTriangleColor(Color2, Color3, boundaryColor);
-            _terrain.AddTriangleTerrainTypes(types);
+            _terrain.AddTriangleCellData(indices, Color2, Color3, boundaryColor);
         }
     }
 
@@ -879,91 +933,78 @@ public partial class HexGridChunk : Node3D
         }
         Vector3 boundary = HexMetrics.Perturb(begin).Lerp(HexMetrics.Perturb(left), b);
         Color boundaryColor = Color1.Lerp(Color2, b);
-        var types = new Vector3(
-            beginCell.TerrainTypeIndex, leftCell.TerrainTypeIndex, rightCell.TerrainTypeIndex);
+        var indices = new Vector3(beginCell.Index, leftCell.Index, rightCell.Index);
 
-        TriangulateBoundaryTriangle(right, Color3, begin, Color1, boundary, boundaryColor, types);
+        TriangulateBoundaryTriangle(right, Color3, begin, Color1, boundary, boundaryColor, indices);
 
         if (leftCell.GetEdgeType(rightCell) == HexEdgeType.Slope)
         {
-            TriangulateBoundaryTriangle(left, Color2, right, Color3, boundary, boundaryColor, types);
+            TriangulateBoundaryTriangle(left, Color2, right, Color3, boundary, boundaryColor, indices);
         }
         else
         {
             _terrain.AddTriangleUnperturbed(HexMetrics.Perturb(left), HexMetrics.Perturb(right), boundary);
-            _terrain.AddTriangleColor(Color2, Color3, boundaryColor);
-            _terrain.AddTriangleTerrainTypes(types);
+            _terrain.AddTriangleCellData(indices, Color2, Color3, boundaryColor);
         }
     }
 
     private void TriangulateBoundaryTriangle(
-        Vector3 begin, Color beginColor,
-        Vector3 left, Color leftColor,
-        Vector3 boundary, Color boundaryColor, Vector3 types)
+        Vector3 begin, Color beginWeights,
+        Vector3 left, Color leftWeights,
+        Vector3 boundary, Color boundaryWeights, Vector3 indices)
     {
         Vector3 v2 = HexMetrics.Perturb(HexMetrics.TerraceLerp(begin, left, 1));
-        Color c2 = HexMetrics.TerraceLerp(beginColor, leftColor, 1);
+        Color w2 = HexMetrics.TerraceLerp(beginWeights, leftWeights, 1);
 
         _terrain.AddTriangleUnperturbed(HexMetrics.Perturb(begin), v2, boundary);
-        _terrain.AddTriangleColor(beginColor, c2, boundaryColor);
-        _terrain.AddTriangleTerrainTypes(types);
+        _terrain.AddTriangleCellData(indices, beginWeights, w2, boundaryWeights);
 
         for (int i = 2; i < HexMetrics.TerraceSteps; i++)
         {
             Vector3 v1 = v2;
-            Color c1 = c2;
+            Color w1 = w2;
             v2 = HexMetrics.Perturb(HexMetrics.TerraceLerp(begin, left, i));
-            c2 = HexMetrics.TerraceLerp(beginColor, leftColor, i);
+            w2 = HexMetrics.TerraceLerp(beginWeights, leftWeights, i);
             _terrain.AddTriangleUnperturbed(v1, v2, boundary);
-            _terrain.AddTriangleColor(c1, c2, boundaryColor);
-            _terrain.AddTriangleTerrainTypes(types);
+            _terrain.AddTriangleCellData(indices, w1, w2, boundaryWeights);
         }
 
         _terrain.AddTriangleUnperturbed(v2, HexMetrics.Perturb(left), boundary);
-        _terrain.AddTriangleColor(c2, leftColor, boundaryColor);
-        _terrain.AddTriangleTerrainTypes(types);
+        _terrain.AddTriangleCellData(indices, w2, leftWeights, boundaryWeights);
     }
 
-    private void TriangulateEdgeFan(Vector3 center, EdgeVertices edge, float type)
+    private void TriangulateEdgeFan(Vector3 center, EdgeVertices edge, float index)
     {
         _terrain.AddTriangle(center, edge.V1, edge.V2);
-        _terrain.AddTriangleColor(Color1);
         _terrain.AddTriangle(center, edge.V2, edge.V3);
-        _terrain.AddTriangleColor(Color1);
         _terrain.AddTriangle(center, edge.V3, edge.V4);
-        _terrain.AddTriangleColor(Color1);
         _terrain.AddTriangle(center, edge.V4, edge.V5);
-        _terrain.AddTriangleColor(Color1);
 
-        var types = new Vector3(type, type, type);
-        _terrain.AddTriangleTerrainTypes(types);
-        _terrain.AddTriangleTerrainTypes(types);
-        _terrain.AddTriangleTerrainTypes(types);
-        _terrain.AddTriangleTerrainTypes(types);
+        var indices = new Vector3(index, index, index);
+        _terrain.AddTriangleCellData(indices, Color1);
+        _terrain.AddTriangleCellData(indices, Color1);
+        _terrain.AddTriangleCellData(indices, Color1);
+        _terrain.AddTriangleCellData(indices, Color1);
     }
 
     private void TriangulateEdgeStrip(
-        EdgeVertices e1, Color c1, float type1,
-        EdgeVertices e2, Color c2, float type2, bool hasRoad = false)
+        EdgeVertices e1, Color w1, float index1,
+        EdgeVertices e2, Color w2, float index2, bool hasRoad = false)
     {
         _terrain.AddQuad(e1.V1, e1.V2, e2.V1, e2.V2);
-        _terrain.AddQuadColor(c1, c2);
         _terrain.AddQuad(e1.V2, e1.V3, e2.V2, e2.V3);
-        _terrain.AddQuadColor(c1, c2);
         _terrain.AddQuad(e1.V3, e1.V4, e2.V3, e2.V4);
-        _terrain.AddQuadColor(c1, c2);
         _terrain.AddQuad(e1.V4, e1.V5, e2.V4, e2.V5);
-        _terrain.AddQuadColor(c1, c2);
 
-        var types = new Vector3(type1, type2, type1);
-        _terrain.AddQuadTerrainTypes(types);
-        _terrain.AddQuadTerrainTypes(types);
-        _terrain.AddQuadTerrainTypes(types);
-        _terrain.AddQuadTerrainTypes(types);
+        var indices = new Vector3(index1, index2, index1);
+        _terrain.AddQuadCellData(indices, w1, w2);
+        _terrain.AddQuadCellData(indices, w1, w2);
+        _terrain.AddQuadCellData(indices, w1, w2);
+        _terrain.AddQuadCellData(indices, w1, w2);
 
         if (hasRoad)
         {
-            TriangulateRoadSegment(e1.V2, e1.V3, e1.V4, e2.V2, e2.V3, e2.V4);
+            TriangulateRoadSegment(e1.V2, e1.V3, e1.V4, e2.V2, e2.V3, e2.V4, w1, w2, indices);
         }
     }
 
@@ -971,50 +1012,58 @@ public partial class HexGridChunk : Node3D
 
     private void TriangulateRoadSegment(
         Vector3 v1, Vector3 v2, Vector3 v3,
-        Vector3 v4, Vector3 v5, Vector3 v6)
+        Vector3 v4, Vector3 v5, Vector3 v6,
+        Color w1, Color w2, Vector3 indices)
     {
         _roads.AddQuad(v1, v2, v4, v5);
         _roads.AddQuad(v2, v3, v5, v6);
         _roads.AddQuadUV(0f, 1f, 0f, 0f);
         _roads.AddQuadUV(1f, 0f, 0f, 0f);
+        _roads.AddQuadCellData(indices, w1, w2);
+        _roads.AddQuadCellData(indices, w1, w2);
     }
 
     private void TriangulateRoad(
-        Vector3 center, Vector3 mL, Vector3 mR, EdgeVertices e, bool hasRoadThroughCellEdge)
+        Vector3 center, Vector3 mL, Vector3 mR, EdgeVertices e, bool hasRoadThroughCellEdge, float index)
     {
         if (hasRoadThroughCellEdge)
         {
+            var indices = new Vector3(index, index, index);
             Vector3 mC = mL.Lerp(mR, 0.5f);
-            TriangulateRoadSegment(mL, mC, mR, e.V2, e.V3, e.V4);
+            TriangulateRoadSegment(mL, mC, mR, e.V2, e.V3, e.V4, Color1, Color1, indices);
             _roads.AddTriangle(center, mL, mC);
             _roads.AddTriangle(center, mC, mR);
             _roads.AddTriangleUV(new Vector2(1f, 0f), new Vector2(0f, 0f), new Vector2(1f, 0f));
             _roads.AddTriangleUV(new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(0f, 0f));
+            _roads.AddTriangleCellData(indices, Color1);
+            _roads.AddTriangleCellData(indices, Color1);
         }
         else
         {
-            TriangulateRoadEdge(center, mL, mR);
+            TriangulateRoadEdge(center, mL, mR, index);
         }
     }
 
-    private void TriangulateRoadEdge(Vector3 center, Vector3 mL, Vector3 mR)
+    private void TriangulateRoadEdge(Vector3 center, Vector3 mL, Vector3 mR, float index)
     {
         _roads.AddTriangle(center, mL, mR);
         _roads.AddTriangleUV(new Vector2(1f, 0f), new Vector2(0f, 0f), new Vector2(0f, 0f));
+        var indices = new Vector3(index, index, index);
+        _roads.AddTriangleCellData(indices, Color1);
     }
 
     // --- River water --------------------------------------------------------
 
     private void TriangulateRiverQuad(
         Vector3 v1, Vector3 v2, Vector3 v3, Vector3 v4,
-        float y, float v, bool reversed)
+        float y, float v, bool reversed, Vector3 indices)
     {
-        TriangulateRiverQuad(v1, v2, v3, v4, y, y, v, reversed);
+        TriangulateRiverQuad(v1, v2, v3, v4, y, y, v, reversed, indices);
     }
 
     private void TriangulateRiverQuad(
         Vector3 v1, Vector3 v2, Vector3 v3, Vector3 v4,
-        float y1, float y2, float v, bool reversed)
+        float y1, float y2, float v, bool reversed, Vector3 indices)
     {
         v1.Y = v2.Y = y1;
         v3.Y = v4.Y = y2;
@@ -1027,12 +1076,13 @@ public partial class HexGridChunk : Node3D
         {
             _rivers.AddQuadUV(0f, 1f, v, v + 0.2f);
         }
+        _rivers.AddQuadCellData(indices, Color1, Color2);
     }
 
     /// <summary>A waterfall clipped to end exactly at the water surface it drops into.</summary>
     private void TriangulateWaterfallInWater(
         Vector3 v1, Vector3 v2, Vector3 v3, Vector3 v4,
-        float y1, float y2, float waterY)
+        float y1, float y2, float waterY, Vector3 indices)
     {
         v1.Y = v2.Y = y1;
         v3.Y = v4.Y = y2;
@@ -1045,5 +1095,6 @@ public partial class HexGridChunk : Node3D
         v4 = v4.Lerp(v2, t);
         _rivers.AddQuadUnperturbed(v1, v2, v3, v4);
         _rivers.AddQuadUV(0f, 1f, 0.8f, 1f);
+        _rivers.AddQuadCellData(indices, Color1, Color2);
     }
 }
