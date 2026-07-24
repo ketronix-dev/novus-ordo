@@ -89,6 +89,11 @@ public static class HexMetrics
     public const float HorizontalTerraceStepSize = 1f / TerraceSteps;
     public const float VerticalTerraceStepSize = 1f / (TerracesPerSlope + 1);
 
+    // Walls placed between cells of different "walled" state.
+    public const float WallHeight = 4f;
+    public const float WallThickness = 0.75f;
+    public const float WallElevationOffset = VerticalTerraceStepSize;
+
     // The six corners relative to the cell center, clockwise from the top (+Z).
     // The first corner is duplicated so corner[i + 1] never goes out of bounds.
     private static readonly Vector3[] Corners =
@@ -150,6 +155,26 @@ public static class HexMetrics
     public static Vector3 GetWaterBridge(HexDirection direction)
     {
         return (Corners[(int)direction] + Corners[(int)direction + 1]) * WaterBlendFactor;
+    }
+
+    /// <summary>Horizontal offset (thickness/2) to pull wall faces apart, top kept flat.</summary>
+    public static Vector3 WallThicknessOffset(Vector3 near, Vector3 far)
+    {
+        Vector3 offset;
+        offset.X = far.X - near.X;
+        offset.Y = 0f;
+        offset.Z = far.Z - near.Z;
+        return offset.Normalized() * (WallThickness * 0.5f);
+    }
+
+    /// <summary>Midpoint of a wall segment, lowered so it sits on the ground.</summary>
+    public static Vector3 WallLerp(Vector3 near, Vector3 far)
+    {
+        near.X += (far.X - near.X) * 0.5f;
+        near.Z += (far.Z - near.Z) * 0.5f;
+        float v = near.Y < far.Y ? WallElevationOffset : (1f - WallElevationOffset);
+        near.Y += (far.Y - near.Y) * v;
+        return near;
     }
 
     /// <summary>Perturb a point in the XZ plane using the noise source.</summary>

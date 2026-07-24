@@ -10,12 +10,20 @@ namespace NovusOrdo;
 public partial class HexFeatureManager : Node3D
 {
     private Node3D _container;
+    private HexMesh _walls;
 
     // Prefab meshes indexed [type][densityLevel][variant]. Types: urban, farm, plant.
     private static Mesh[][][] _prefabs;
     private static StandardMaterial3D _urbanMaterial;
     private static StandardMaterial3D _farmMaterial;
     private static StandardMaterial3D _plantMaterial;
+    private static StandardMaterial3D _wallMaterial;
+
+    public override void _Ready()
+    {
+        _walls = new HexMesh { UseCollider = false, UseColors = false, UseUv = false };
+        AddChild(_walls);
+    }
 
     public void Clear()
     {
@@ -23,10 +31,13 @@ public partial class HexFeatureManager : Node3D
         _container = new Node3D();
         AddChild(_container);
         EnsurePrefabs();
+        _walls.MaterialOverride ??= _wallMaterial;
+        _walls.Clear();
     }
 
     public void Apply()
     {
+        _walls.Apply();
     }
 
     public void AddFeature(HexCell cell, Vector3 position)
@@ -119,6 +130,12 @@ public partial class HexFeatureManager : Node3D
         _urbanMaterial = new StandardMaterial3D { AlbedoColor = new Color(0.75f, 0.35f, 0.3f), Roughness = 0.8f };
         _farmMaterial = new StandardMaterial3D { AlbedoColor = new Color(0.55f, 0.75f, 0.35f), Roughness = 0.9f };
         _plantMaterial = new StandardMaterial3D { AlbedoColor = new Color(0.15f, 0.45f, 0.2f), Roughness = 0.9f };
+        _wallMaterial = new StandardMaterial3D
+        {
+            AlbedoColor = new Color(0.55f, 0.45f, 0.4f),
+            Roughness = 0.95f,
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+        };
 
         // [type][level 0..2 low->high][variants]. Buildings grow taller with level;
         // farms are flat plots; plants are tall boxes suggesting trees/shrubs.
@@ -148,5 +165,186 @@ public partial class HexFeatureManager : Node3D
     private static BoxMesh Box(float x, float y, float z)
     {
         return new BoxMesh { Size = new Vector3(x, y, z) };
+    }
+
+    // --- Walls --------------------------------------------------------------
+
+    /// <summary>Add a wall along an edge between two cells of different walled state.</summary>
+    public void AddWall(EdgeVertices near, HexCell nearCell, EdgeVertices far, HexCell farCell, bool hasRiver, bool hasRoad)
+    {
+        if (nearCell.Walled != farCell.Walled &&
+            !nearCell.IsUnderwater && !farCell.IsUnderwater &&
+            nearCell.GetEdgeType(farCell) != HexEdgeType.Cliff)
+        {
+            AddWallSegment(near.V1, far.V1, near.V2, far.V2);
+            if (hasRiver || hasRoad)
+            {
+                AddWallCap(near.V2, far.V2);
+                AddWallCap(far.V4, near.V4);
+            }
+            else
+            {
+                AddWallSegment(near.V2, far.V2, near.V3, far.V3);
+                AddWallSegment(near.V3, far.V3, near.V4, far.V4);
+            }
+            AddWallSegment(near.V4, far.V4, near.V5, far.V5);
+        }
+    }
+
+    /// <summary>Add a wall at a corner where three cells meet; find the pivot cell.</summary>
+    public void AddWall(
+        Vector3 c1, HexCell cell1,
+        Vector3 c2, HexCell cell2,
+        Vector3 c3, HexCell cell3)
+    {
+        if (cell1.Walled)
+        {
+            if (cell2.Walled)
+            {
+                if (!cell3.Walled)
+                {
+                    AddWallSegment(c3, cell3, c1, cell1, c2, cell2);
+                }
+            }
+            else if (cell3.Walled)
+            {
+                AddWallSegment(c2, cell2, c3, cell3, c1, cell1);
+            }
+            else
+            {
+                AddWallSegment(c1, cell1, c2, cell2, c3, cell3);
+            }
+        }
+        else if (cell2.Walled)
+        {
+            if (cell3.Walled)
+            {
+                AddWallSegment(c1, cell1, c2, cell2, c3, cell3);
+            }
+            else
+            {
+                AddWallSegment(c2, cell2, c3, cell3, c1, cell1);
+            }
+        }
+        else if (cell3.Walled)
+        {
+            AddWallSegment(c3, cell3, c1, cell1, c2, cell2);
+        }
+    }
+
+    private void AddWallSegment(Vector3 nearLeft, Vector3 farLeft, Vector3 nearRight, Vector3 farRight)
+    {
+        // Position with perturbed vertices, then add unperturbed quads for even thickness.
+        nearLeft = HexMetrics.Perturb(nearLeft);
+        farLeft = HexMetrics.Perturb(farLeft);
+        nearRight = HexMetrics.Perturb(nearRight);
+        farRight = HexMetrics.Perturb(farRight);
+
+        Vector3 left = HexMetrics.WallLerp(nearLeft, farLeft);
+        Vector3 right = HexMetrics.WallLerp(nearRight, farRight);
+
+        Vector3 leftThicknessOffset = HexMetrics.WallThicknessOffset(nearLeft, farLeft);
+        Vector3 rightThicknessOffset = HexMetrics.WallThicknessOffset(nearRight, farRight);
+
+        float leftTop = left.Y + HexMetrics.WallHeight;
+        float rightTop = right.Y + HexMetrics.WallHeight;
+
+        Vector3 v1, v2, v3, v4;
+        v1 = v3 = left - leftThicknessOffset;
+        v2 = v4 = right - rightThicknessOffset;
+        v3.Y = leftTop;
+        v4.Y = rightTop;
+        _walls.AddQuadUnperturbed(v1, v2, v3, v4);
+
+        Vector3 t1 = v3, t2 = v4;
+
+        v1 = v3 = left + leftThicknessOffset;
+        v2 = v4 = right + rightThicknessOffset;
+        v3.Y = leftTop;
+        v4.Y = rightTop;
+        _walls.AddQuadUnperturbed(v2, v1, v4, v3);
+
+        _walls.AddQuadUnperturbed(t1, t2, v3, v4);
+    }
+
+    private void AddWallSegment(
+        Vector3 pivot, HexCell pivotCell,
+        Vector3 left, HexCell leftCell,
+        Vector3 right, HexCell rightCell)
+    {
+        if (pivotCell.IsUnderwater)
+        {
+            return;
+        }
+
+        bool hasLeftWall = !leftCell.IsUnderwater &&
+            pivotCell.GetEdgeType(leftCell) != HexEdgeType.Cliff;
+        bool hasRightWall = !rightCell.IsUnderwater &&
+            pivotCell.GetEdgeType(rightCell) != HexEdgeType.Cliff;
+
+        if (hasLeftWall)
+        {
+            if (hasRightWall)
+            {
+                AddWallSegment(pivot, left, pivot, right);
+            }
+            else if (leftCell.Elevation < rightCell.Elevation)
+            {
+                AddWallWedge(pivot, left, right);
+            }
+            else
+            {
+                AddWallCap(pivot, left);
+            }
+        }
+        else if (hasRightWall)
+        {
+            if (rightCell.Elevation < leftCell.Elevation)
+            {
+                AddWallWedge(right, pivot, left);
+            }
+            else
+            {
+                AddWallCap(right, pivot);
+            }
+        }
+    }
+
+    private void AddWallCap(Vector3 near, Vector3 far)
+    {
+        near = HexMetrics.Perturb(near);
+        far = HexMetrics.Perturb(far);
+
+        Vector3 center = HexMetrics.WallLerp(near, far);
+        Vector3 thickness = HexMetrics.WallThicknessOffset(near, far);
+
+        Vector3 v1, v2, v3, v4;
+        v1 = v3 = center - thickness;
+        v2 = v4 = center + thickness;
+        v3.Y = v4.Y = center.Y + HexMetrics.WallHeight;
+        _walls.AddQuadUnperturbed(v1, v2, v3, v4);
+    }
+
+    private void AddWallWedge(Vector3 near, Vector3 far, Vector3 point)
+    {
+        near = HexMetrics.Perturb(near);
+        far = HexMetrics.Perturb(far);
+        point = HexMetrics.Perturb(point);
+
+        Vector3 center = HexMetrics.WallLerp(near, far);
+        Vector3 thickness = HexMetrics.WallThicknessOffset(near, far);
+
+        Vector3 v1, v2, v3, v4;
+        Vector3 pointTop = point;
+        point.Y = center.Y;
+
+        v1 = v3 = center - thickness;
+        v2 = v4 = center + thickness;
+        v3.Y = v4.Y = pointTop.Y = center.Y + HexMetrics.WallHeight;
+
+        _walls.AddQuadUnperturbed(v1, v2, v3, v4);
+        _walls.AddQuadUnperturbed(v1, point, v3, pointTop);
+        _walls.AddQuadUnperturbed(point, v2, pointTop, v4);
+        _walls.AddTriangleUnperturbed(pointTop, v3, v4);
     }
 }

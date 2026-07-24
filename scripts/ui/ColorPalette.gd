@@ -110,6 +110,22 @@ func _ready() -> void:
 		rb.pressed.connect(_on_road_mode.bind(i))
 		road_row.add_child(rb)
 
+	# Walled mode.
+	vbox.add_child(_label("Walls"))
+	var wall_row := HBoxContainer.new()
+	vbox.add_child(wall_row)
+	var wall_group := ButtonGroup.new()
+	for i in river_modes.size():
+		var wb := Button.new()
+		wb.toggle_mode = true
+		wb.button_group = wall_group
+		wb.text = river_modes[i]
+		wb.custom_minimum_size = Vector2(42, 24)
+		if i == 0:
+			wb.button_pressed = true
+		wb.pressed.connect(_on_walled_mode.bind(i))
+		wall_row.add_child(wb)
+
 	# Labels.
 	var labels_toggle := CheckBox.new()
 	labels_toggle.text = "Show labels"
@@ -205,6 +221,11 @@ func _on_river_mode(mode: int) -> void:
 func _on_road_mode(mode: int) -> void:
 	if _editor != null:
 		_editor.SetRoadMode(mode)
+
+
+func _on_walled_mode(mode: int) -> void:
+	if _editor != null:
+		_editor.SetWalledMode(mode)
 
 
 func _on_show_labels(pressed: bool) -> void:

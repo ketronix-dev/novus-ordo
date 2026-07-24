@@ -618,7 +618,10 @@ public partial class HexGridChunk : Node3D
         bridge.Y = neighbor.Position.Y - cell.Position.Y;
         var e2 = new EdgeVertices(e1.V1 + bridge, e1.V5 + bridge);
 
-        if (cell.HasRiverThroughEdge(direction))
+        bool hasRiver = cell.HasRiverThroughEdge(direction);
+        bool hasRoad = cell.HasRoadThroughEdge(direction);
+
+        if (hasRiver)
         {
             e2.V3.Y = neighbor.StreamBedY;
 
@@ -648,12 +651,14 @@ public partial class HexGridChunk : Node3D
 
         if (cell.GetEdgeType(direction) == HexEdgeType.Slope)
         {
-            TriangulateEdgeTerraces(e1, cell, e2, neighbor, cell.HasRoadThroughEdge(direction));
+            TriangulateEdgeTerraces(e1, cell, e2, neighbor, hasRoad);
         }
         else
         {
-            TriangulateEdgeStrip(e1, cell.Color, e2, neighbor.Color, cell.HasRoadThroughEdge(direction));
+            TriangulateEdgeStrip(e1, cell.Color, e2, neighbor.Color, hasRoad);
         }
+
+        _features.AddWall(e1, cell, e2, neighbor, hasRiver, hasRoad);
 
         HexCell nextNeighbor = cell.GetNeighbor(direction.Next());
         if (direction <= HexDirection.E && nextNeighbor != null)
@@ -753,6 +758,8 @@ public partial class HexGridChunk : Node3D
             _terrain.AddTriangle(bottom, left, right);
             _terrain.AddTriangleColor(bottomCell.Color, leftCell.Color, rightCell.Color);
         }
+
+        _features.AddWall(bottom, bottomCell, left, leftCell, right, rightCell);
     }
 
     private void TriangulateCornerTerraces(

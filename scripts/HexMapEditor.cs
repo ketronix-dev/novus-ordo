@@ -31,6 +31,7 @@ public partial class HexMapEditor : Node
 
     private OptionalToggle _riverMode = OptionalToggle.Ignore;
     private OptionalToggle _roadMode = OptionalToggle.Ignore;
+    private OptionalToggle _walledMode = OptionalToggle.Ignore;
 
     private bool _isDrag;
     private HexDirection _dragDirection;
@@ -184,6 +185,10 @@ public partial class HexMapEditor : Node
         {
             cell.RemoveRoads();
         }
+        if (_walledMode != OptionalToggle.Ignore)
+        {
+            cell.Walled = _walledMode == OptionalToggle.Yes;
+        }
         if (_isDrag)
         {
             HexCell otherCell = cell.GetNeighbor(_dragDirection.Opposite());
@@ -209,6 +214,11 @@ public partial class HexMapEditor : Node
     public void SetRoadMode(int mode)
     {
         _roadMode = (OptionalToggle)mode;
+    }
+
+    public void SetWalledMode(int mode)
+    {
+        _walledMode = (OptionalToggle)mode;
     }
 
     public void SetPaintColor(Color color)
