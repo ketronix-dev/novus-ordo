@@ -4,7 +4,23 @@ namespace NovusOrdo;
 
 public partial class HexGameUI : Node
 {
-    [Export] public HexGrid Grid { get; set; }
+    private HexGrid _grid;
+
+    [Export]
+    public HexGrid Grid
+    {
+        get
+        {
+            if (_grid == null && GridPath != null && !GridPath.IsEmpty)
+            {
+                _grid = GetNodeOrNull<HexGrid>(GridPath);
+            }
+            return _grid;
+        }
+        set => _grid = value;
+    }
+
+    [Export] public NodePath GridPath { get; set; } = "../HexGrid";
 
     private HexCell _currentCell;
     private HexUnit _selectedUnit;
@@ -13,14 +29,19 @@ public partial class HexGameUI : Node
     {
         SetProcess(!toggle);
         SetProcessUnhandledInput(!toggle);
-        Grid.ShowUI(!toggle);
-        Grid.ClearPath();
+        if (Grid != null)
+        {
+            Grid.ShowUI(!toggle);
+            Grid.ClearPath();
+        }
     }
 
     public override void _Ready()
     {
-        SetEditMode(false); // Initially false in Unity tutorial, but in our project HexMapEditor starts ON.
-        // Wait, ColorPalette sets edit mode. We'll handle it there.
+        if (Grid == null && GridPath != null && !GridPath.IsEmpty)
+        {
+            Grid = GetNodeOrNull<HexGrid>(GridPath);
+        }
     }
 
     public override void _UnhandledInput(InputEvent @event)
@@ -50,6 +71,7 @@ public partial class HexGameUI : Node
 
     private void DoSelection()
     {
+        if (Grid == null) return;
         Grid.ClearPath();
         UpdateCurrentCell();
         if (_currentCell != null)
@@ -60,9 +82,10 @@ public partial class HexGameUI : Node
 
     private void DoPathfinding()
     {
+        if (Grid == null) return;
         if (UpdateCurrentCell())
         {
-            if (_currentCell != null && _selectedUnit.IsValidDestination(_currentCell))
+            if (_currentCell != null && _selectedUnit != null && _selectedUnit.IsValidDestination(_currentCell))
             {
                 Grid.FindPath(_selectedUnit.Location, _currentCell, 24);
             }
@@ -75,7 +98,8 @@ public partial class HexGameUI : Node
 
     private void DoMove()
     {
-        if (Grid.HasPath)
+        if (Grid == null) return;
+        if (Grid.HasPath && _selectedUnit != null)
         {
             _selectedUnit.Location = _currentCell;
             Grid.ClearPath();
@@ -95,7 +119,9 @@ public partial class HexGameUI : Node
 
     private HexCell GetCellUnderCursor()
     {
+        if (Grid == null) return null;
         Viewport viewport = GetViewport();
+        if (viewport == null) return null;
         Camera3D camera = viewport.GetCamera3D();
         if (camera == null) return null;
 
@@ -104,7 +130,9 @@ public partial class HexGameUI : Node
         Vector3 to = from + camera.ProjectRayNormal(screenPosition) * 2000f;
 
         var query = PhysicsRayQueryParameters3D.Create(from, to);
-        var hit = GetViewport().World3D.DirectSpaceState.IntersectRay(query);
+        var world = viewport.World3D;
+        if (world == null) return null;
+        var hit = world.DirectSpaceState.IntersectRay(query);
         if (hit.Count > 0)
         {
             return Grid.GetCell((Vector3)hit["position"]);

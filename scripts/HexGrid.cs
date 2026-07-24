@@ -170,17 +170,7 @@ public partial class HexGrid : Node3D
         return GetCell(coordinates);
     }
 
-    public HexCell GetCell(Ray ray)
-    {
-        var spaceState = GetWorld3D().DirectSpaceState;
-        var query = PhysicsRayQueryParameters3D.Create(ray.Origin, ray.Origin + ray.Direction * 2000f);
-        var hit = spaceState.IntersectRay(query);
-        if (hit.Count > 0)
-        {
-            return GetCell((Vector3)hit["position"]);
-        }
-        return null;
-    }
+
 
     /// <summary>Return the cell at the given axial coordinates, or null.</summary>
     public HexCell GetCell(HexCoordinates coordinates)

@@ -49,4 +49,4 @@ editor_path = NodePath("../HexMapEditor")
 
 [node name="HexGameUI" type="Node" parent="."]
 script = ExtResource("7_gameui")
-Grid = NodePath("../HexGrid")
+GridPath = NodePath("../HexGrid")
