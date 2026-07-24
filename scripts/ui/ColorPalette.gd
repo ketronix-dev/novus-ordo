@@ -135,12 +135,18 @@ func _ready() -> void:
 		wb.pressed.connect(_on_walled_mode.bind(i))
 		wall_row.add_child(wb)
 
-	# Labels.
-	var labels_toggle := CheckBox.new()
-	labels_toggle.text = "Show labels"
-	labels_toggle.button_pressed = false
-	labels_toggle.toggled.connect(_on_show_labels)
-	vbox.add_child(labels_toggle)
+	# Toggles for Grid and Edit Mode.
+	var grid_toggle := CheckBox.new()
+	grid_toggle.text = "Show grid"
+	grid_toggle.button_pressed = false
+	grid_toggle.toggled.connect(_on_show_grid)
+	vbox.add_child(grid_toggle)
+
+	var edit_mode_toggle := CheckBox.new()
+	edit_mode_toggle.text = "Edit mode"
+	edit_mode_toggle.button_pressed = false
+	edit_mode_toggle.toggled.connect(_on_edit_mode)
+	vbox.add_child(edit_mode_toggle)
 
 	# New / Save / Load menus.
 	var new_btn := Button.new()
@@ -267,6 +273,11 @@ func _on_walled_mode(mode: int) -> void:
 		_editor.SetWalledMode(mode)
 
 
-func _on_show_labels(pressed: bool) -> void:
+func _on_show_grid(pressed: bool) -> void:
 	if _editor != null:
-		_editor.ShowUI(pressed)
+		_editor.ShowGrid(pressed)
+
+
+func _on_edit_mode(pressed: bool) -> void:
+	if _editor != null:
+		_editor.SetEditMode(pressed)

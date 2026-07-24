@@ -73,6 +73,7 @@ public partial class HexGridChunk : Node3D
         {
             _terrainMaterial = new ShaderMaterial { Shader = GD.Load<Shader>("res://shaders/Terrain.gdshader") };
             _terrainMaterial.SetShaderParameter("terrain_textures", HexMetrics.GetTerrainTextures());
+            _terrainMaterial.SetShaderParameter("grid_tex", GD.Load<Texture2D>("res://textures/grid.png"));
         }
 
         if (_riverMaterial == null)
@@ -117,6 +118,11 @@ public partial class HexGridChunk : Node3D
 
         // Rivers should draw on top of the water surface (for waterfalls).
         _riverMaterial.RenderPriority = 2;
+    }
+
+    public static void SetShowGrid(bool show)
+    {
+        _terrainMaterial?.SetShaderParameter("show_grid", show);
     }
 
     public void AddCell(int index, HexCell cell)

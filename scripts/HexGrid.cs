@@ -1,4 +1,6 @@
 using Godot;
+using System.Collections.Generic;
+using System.Threading;
 
 namespace NovusOrdo;
 
@@ -21,6 +23,8 @@ public partial class HexGrid : Node3D
 
     private int _cellCountX;
     private int _cellCountZ;
+
+    private CancellationTokenSource _searchCts;
 
     // Exposed for the camera's bounds clamping.
     public int CellCountXValue => _cellCountX;
@@ -132,7 +136,6 @@ public partial class HexGrid : Node3D
         }
 
         AddCellToChunk(x, z, cell);
-        cell.SetLabel(cell.Coordinates.ToStringOnSeparateLines());
 
         cell.Elevation = 0;
     }
@@ -180,6 +183,73 @@ public partial class HexGrid : Node3D
         }
     }
 
+    public async void FindDistancesTo(HexCell cell)
+    {
+        _searchCts?.Cancel();
+        _searchCts = new CancellationTokenSource();
+        CancellationToken token = _searchCts.Token;
+
+        for (int i = 0; i < _cells.Length; i++)
+        {
+            _cells[i].Distance = int.MaxValue;
+        }
+
+        var frontier = new List<HexCell>();
+        cell.Distance = 0;
+        frontier.Add(cell);
+
+        while (frontier.Count > 0)
+        {
+            await ToSignal(GetTree().CreateTimer(1.0 / 60.0), SceneTreeTimer.SignalName.Timeout);
+            if (token.IsCancellationRequested) return;
+
+            HexCell current = frontier[0];
+            frontier.RemoveAt(0);
+
+            for (HexDirection d = HexDirection.NE; d <= HexDirection.NW; d++)
+            {
+                HexCell neighbor = current.GetNeighbor(d);
+                if (neighbor == null || neighbor.IsUnderwater)
+                {
+                    continue;
+                }
+
+                HexEdgeType edgeType = current.GetEdgeType(neighbor);
+                if (edgeType == HexEdgeType.Cliff)
+                {
+                    continue;
+                }
+
+                int distance = current.Distance;
+                if (current.HasRoadThroughEdge(d))
+                {
+                    distance += 1;
+                }
+                else if (current.Walled != neighbor.Walled)
+                {
+                    continue;
+                }
+                else
+                {
+                    distance += edgeType == HexEdgeType.Flat ? 5 : 10;
+                    distance += neighbor.UrbanLevel + neighbor.FarmLevel + neighbor.PlantLevel;
+                }
+
+                if (neighbor.Distance == int.MaxValue)
+                {
+                    neighbor.Distance = distance;
+                    frontier.Add(neighbor);
+                }
+                else if (distance < neighbor.Distance)
+                {
+                    neighbor.Distance = distance;
+                }
+            }
+
+            frontier.Sort((x, y) => x.Distance.CompareTo(y.Distance));
+        }
+    }
+
     // --- Serialization ------------------------------------------------------
 
     public void Save(System.IO.BinaryWriter writer)
@@ -194,6 +264,7 @@ public partial class HexGrid : Node3D
 
     public void Load(System.IO.BinaryReader reader, int header)
     {
+        _searchCts?.Cancel();
         int x = 20, z = 15;
         if (header >= 1)
         {

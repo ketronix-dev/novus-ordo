@@ -9,6 +9,23 @@ namespace NovusOrdo;
 public partial class HexCell : Node3D
 {
     public HexCoordinates Coordinates;
+    
+    private int _distance;
+
+    public int Distance
+    {
+        get => _distance;
+        set
+        {
+            _distance = value;
+            UpdateDistanceLabel();
+        }
+    }
+
+    private void UpdateDistanceLabel()
+    {
+        SetLabel(_distance == int.MaxValue ? "" : _distance.ToString());
+    }
 
     /// <summary>The chunk this cell belongs to; refreshes route through it.</summary>
     public HexGridChunk Chunk;
@@ -453,9 +470,12 @@ public partial class HexCell : Node3D
                 // Lie flat on the grid, readable from above.
                 RotationDegrees = new Vector3(-90f, 0f, 0f),
                 Position = new Vector3(0f, 0.1f, 0f),
-                FontSize = 48,
+                FontSize = 96,
                 PixelSize = 0.05f,
                 Modulate = Colors.Black,
+                OutlineRenderPriority = 0,
+                OutlineModulate = Colors.Black,
+                OutlineSize = 4,
                 Billboard = BaseMaterial3D.BillboardModeEnum.Disabled,
                 NoDepthTest = true,
             };

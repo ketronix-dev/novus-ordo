@@ -34,6 +34,8 @@ public partial class HexMapEditor : Node
     private OptionalToggle _roadMode = OptionalToggle.Ignore;
     private OptionalToggle _walledMode = OptionalToggle.Ignore;
 
+    private bool _editMode;
+
     private bool _isDrag;
     private HexDirection _dragDirection;
     private HexCell _previousCell;
@@ -44,6 +46,7 @@ public partial class HexMapEditor : Node
         {
             HexGrid = GetNodeOrNull<HexGrid>(HexGridPath);
         }
+        HexGridChunk.SetShowGrid(false);
     }
 
     public override void _UnhandledInput(InputEvent @event)
@@ -104,7 +107,14 @@ public partial class HexMapEditor : Node
             {
                 _isDrag = false;
             }
-            EditCells(currentCell);
+            if (_editMode)
+            {
+                EditCells(currentCell);
+            }
+            else
+            {
+                HexGrid.FindDistancesTo(currentCell);
+            }
             _previousCell = currentCell;
         }
         else
@@ -263,6 +273,17 @@ public partial class HexMapEditor : Node
     public void SetBrushSize(float size)
     {
         _brushSize = (int)size;
+    }
+
+    public void SetEditMode(bool toggle)
+    {
+        _editMode = toggle;
+        HexGrid?.ShowUI(!toggle);
+    }
+
+    public void ShowGrid(bool visible)
+    {
+        HexGridChunk.SetShowGrid(visible);
     }
 
     public void ShowUI(bool visible)
