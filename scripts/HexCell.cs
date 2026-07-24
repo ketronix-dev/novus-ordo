@@ -15,22 +15,14 @@ public partial class HexCell : Node3D
     public int Distance
     {
         get => _distance;
-        set
-        {
-            _distance = value;
-            UpdateDistanceLabel();
-        }
+        set => _distance = value;
     }
 
     public HexCell PathFrom { get; set; }
     public int SearchHeuristic { get; set; }
     public int SearchPriority => Distance + SearchHeuristic;
+    public int SearchPhase { get; set; }
     public HexCell NextWithSamePriority { get; set; }
-
-    private void UpdateDistanceLabel()
-    {
-        SetLabel(_distance == int.MaxValue ? "" : _distance.ToString());
-    }
 
     /// <summary>The chunk this cell belongs to; refreshes route through it.</summary>
     public HexGridChunk Chunk;

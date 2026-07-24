@@ -24,8 +24,12 @@ public partial class HexGrid : Node3D
     private int _cellCountX;
     private int _cellCountZ;
 
-    private CancellationTokenSource _searchCts;
+    private int _searchFrontierPhase;
     private HexCellPriorityQueue _searchFrontier;
+    
+    private HexCell _currentPathFrom;
+    private HexCell _currentPathTo;
+    private bool _currentPathExists;
 
     // Exposed for the camera's bounds clamping.
     public int CellCountXValue => _cellCountX;
@@ -51,6 +55,8 @@ public partial class HexGrid : Node3D
             GD.PushError("Unsupported map size.");
             return false;
         }
+
+        ClearPath();
 
         // Destroy old chunks (and their cells/features).
         if (_chunks != null)
@@ -184,18 +190,60 @@ public partial class HexGrid : Node3D
         }
     }
 
-    public async void FindPath(HexCell fromCell, HexCell toCell)
+    public void FindPath(HexCell fromCell, HexCell toCell, int speed)
     {
-        _searchCts?.Cancel();
-        _searchCts = new CancellationTokenSource();
-        CancellationToken token = _searchCts.Token;
-
-        for (int i = 0; i < _cells.Length; i++)
+        ClearPath();
+        _currentPathFrom = fromCell;
+        _currentPathTo = toCell;
+        _currentPathExists = Search(fromCell, toCell, speed);
+        if (_currentPathExists)
         {
-            _cells[i].Distance = int.MaxValue;
-            _cells[i].DisableHighlight();
+            ShowPath(speed);
         }
+    }
 
+    private void ShowPath(int speed)
+    {
+        if (_currentPathExists)
+        {
+            HexCell current = _currentPathTo;
+            while (current != _currentPathFrom)
+            {
+                int turn = current.Distance / speed;
+                current.SetLabel(turn.ToString());
+                current.EnableHighlight(Colors.White);
+                current = current.PathFrom;
+            }
+        }
+        _currentPathFrom.EnableHighlight(Colors.Blue);
+        _currentPathTo.EnableHighlight(Colors.Red);
+    }
+
+    public void ClearPath()
+    {
+        if (_currentPathExists)
+        {
+            HexCell current = _currentPathTo;
+            while (current != _currentPathFrom)
+            {
+                current.SetLabel(null);
+                current.DisableHighlight();
+                current = current.PathFrom;
+            }
+            current.DisableHighlight();
+            _currentPathExists = false;
+        }
+        else if (_currentPathFrom != null)
+        {
+            _currentPathFrom.DisableHighlight();
+            _currentPathTo.DisableHighlight();
+        }
+        _currentPathFrom = _currentPathTo = null;
+    }
+
+    private bool Search(HexCell fromCell, HexCell toCell, int speed)
+    {
+        _searchFrontierPhase += 2;
         if (_searchFrontier == null)
         {
             _searchFrontier = new HexCellPriorityQueue();
@@ -205,34 +253,26 @@ public partial class HexGrid : Node3D
             _searchFrontier.Clear();
         }
 
+        fromCell.SearchPhase = _searchFrontierPhase;
         fromCell.Distance = 0;
-        fromCell.EnableHighlight(Colors.Blue);
-        toCell.EnableHighlight(Colors.Red);
-
         _searchFrontier.Enqueue(fromCell);
 
         while (_searchFrontier.Count > 0)
         {
-            await ToSignal(GetTree().CreateTimer(1.0 / 60.0), SceneTreeTimer.SignalName.Timeout);
-            if (token.IsCancellationRequested) return;
-
             HexCell current = _searchFrontier.Dequeue();
+            current.SearchPhase += 1;
 
             if (current == toCell)
             {
-                current = current.PathFrom;
-                while (current != fromCell)
-                {
-                    current.EnableHighlight(Colors.White);
-                    current = current.PathFrom;
-                }
-                break;
+                return true;
             }
+
+            int currentTurn = current.Distance / speed;
 
             for (HexDirection d = HexDirection.NE; d <= HexDirection.NW; d++)
             {
                 HexCell neighbor = current.GetNeighbor(d);
-                if (neighbor == null || neighbor.IsUnderwater)
+                if (neighbor == null || neighbor.SearchPhase > _searchFrontierPhase || neighbor.IsUnderwater)
                 {
                     continue;
                 }
@@ -243,10 +283,10 @@ public partial class HexGrid : Node3D
                     continue;
                 }
 
-                int distance = current.Distance;
+                int moveCost;
                 if (current.HasRoadThroughEdge(d))
                 {
-                    distance += 1;
+                    moveCost = 1;
                 }
                 else if (current.Walled != neighbor.Walled)
                 {
@@ -254,12 +294,20 @@ public partial class HexGrid : Node3D
                 }
                 else
                 {
-                    distance += edgeType == HexEdgeType.Flat ? 5 : 10;
-                    distance += neighbor.UrbanLevel + neighbor.FarmLevel + neighbor.PlantLevel;
+                    moveCost = edgeType == HexEdgeType.Flat ? 5 : 10;
+                    moveCost += neighbor.UrbanLevel + neighbor.FarmLevel + neighbor.PlantLevel;
                 }
 
-                if (neighbor.Distance == int.MaxValue)
+                int distance = current.Distance + moveCost;
+                int turn = distance / speed;
+                if (turn > currentTurn)
                 {
+                    distance = turn * speed + moveCost;
+                }
+
+                if (neighbor.SearchPhase < _searchFrontierPhase)
+                {
+                    neighbor.SearchPhase = _searchFrontierPhase;
                     neighbor.Distance = distance;
                     neighbor.PathFrom = current;
                     neighbor.SearchHeuristic = neighbor.Coordinates.DistanceTo(toCell.Coordinates);
@@ -274,6 +322,7 @@ public partial class HexGrid : Node3D
                 }
             }
         }
+        return false;
     }
 
     // --- Serialization ------------------------------------------------------
@@ -290,7 +339,7 @@ public partial class HexGrid : Node3D
 
     public void Load(System.IO.BinaryReader reader, int header)
     {
-        _searchCts?.Cancel();
+        ClearPath();
         int x = 20, z = 15;
         if (header >= 1)
         {

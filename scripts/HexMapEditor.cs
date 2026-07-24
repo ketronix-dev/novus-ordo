@@ -115,15 +115,18 @@ public partial class HexMapEditor : Node
             }
             else if (Input.IsKeyPressed(Key.Shift) && _searchToCell != currentCell)
             {
-                if (_searchFromCell != null)
+                if (_searchFromCell != currentCell)
                 {
-                    _searchFromCell.DisableHighlight();
-                }
-                _searchFromCell = currentCell;
-                _searchFromCell.EnableHighlight(Colors.Blue);
-                if (_searchToCell != null)
-                {
-                    HexGrid.FindPath(_searchFromCell, _searchToCell);
+                    if (_searchFromCell != null)
+                    {
+                        _searchFromCell.DisableHighlight();
+                    }
+                    _searchFromCell = currentCell;
+                    _searchFromCell.EnableHighlight(Colors.Blue);
+                    if (_searchToCell != null)
+                    {
+                        HexGrid.FindPath(_searchFromCell, _searchToCell, 24);
+                    }
                 }
             }
             else if (_searchFromCell != null && _searchFromCell != currentCell)
@@ -131,7 +134,7 @@ public partial class HexMapEditor : Node
                 if (_searchToCell != currentCell)
                 {
                     _searchToCell = currentCell;
-                    HexGrid.FindPath(_searchFromCell, _searchToCell);
+                    HexGrid.FindPath(_searchFromCell, _searchToCell, 24);
                 }
             }
             _previousCell = currentCell;
