@@ -1,0 +1,15 @@
+# Godot 4+ specific ignores
+.godot/
+/android/
+
+# .NET / C#
+.mono/
+bin/
+obj/
+*.user
+
+# Tutorial reference material (large PDFs/HTML/images, not project code)
+hexmap/
+
+# Downloaded asset cache
+.asset_cache/
