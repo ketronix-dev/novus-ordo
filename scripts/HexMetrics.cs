@@ -9,10 +9,13 @@ namespace NovusOrdo;
 /// </summary>
 public static class HexMetrics
 {
+    public const float OuterToInner = 0.866025404f;
+    public const float InnerToOuter = 1f / OuterToInner;
+
     public const float OuterRadius = 10f;
 
     // Inner radius = outer radius * sqrt(3)/2.
-    public const float InnerRadius = OuterRadius * 0.866025404f;
+    public const float InnerRadius = OuterRadius * OuterToInner;
 
     // Fraction of the hexagon that stays a solid color; the rest is a blend ring.
     public const float SolidFactor = 0.8f;
@@ -28,6 +31,10 @@ public static class HexMetrics
 
     // A chunk is a fixed-size block of cells with its own mesh.
     public const int ChunkSizeX = 5, ChunkSizeZ = 5;
+
+    // River channel depth and water surface, expressed as elevation offsets.
+    public const float StreamBedElevationOffset = -1.75f;
+    public const float RiverSurfaceElevationOffset = -0.5f;
 
     // Terracing: each slope is split into flat terraces separated by short risers.
     public const int TerracesPerSlope = 2;
@@ -75,6 +82,21 @@ public static class HexMetrics
     public static Vector3 GetBridge(HexDirection direction)
     {
         return (Corners[(int)direction] + Corners[(int)direction + 1]) * BlendFactor;
+    }
+
+    /// <summary>Midpoint of a solid edge, used to position river center lines.</summary>
+    public static Vector3 GetSolidEdgeMiddle(HexDirection direction)
+    {
+        return (Corners[(int)direction] + Corners[(int)direction + 1]) * (0.5f * SolidFactor);
+    }
+
+    /// <summary>Perturb a point in the XZ plane using the noise source.</summary>
+    public static Vector3 Perturb(Vector3 position)
+    {
+        Vector4 sample = SampleNoise(position);
+        position.X += (sample.X * 2f - 1f) * CellPerturbStrength;
+        position.Z += (sample.Z * 2f - 1f) * CellPerturbStrength;
+        return position;
     }
 
     /// <summary>
@@ -189,5 +211,28 @@ public static class HexMetrics
     {
         value %= 1f;
         return value < 0f ? value + 1f : value;
+    }
+
+    private static ImageTexture _noiseTexture;
+
+    /// <summary>A GPU texture of the noise, for shaders (e.g. flowing water).</summary>
+    public static Texture2D GetNoiseTexture()
+    {
+        InitializeNoise();
+        if (_noiseTexture == null)
+        {
+            var data = new byte[NoiseSize * NoiseSize * 4];
+            for (int i = 0; i < _noise.Length; i++)
+            {
+                Color c = _noise[i];
+                data[i * 4 + 0] = (byte)(c.R * 255f);
+                data[i * 4 + 1] = (byte)(c.G * 255f);
+                data[i * 4 + 2] = (byte)(c.B * 255f);
+                data[i * 4 + 3] = (byte)(c.A * 255f);
+            }
+            Image img = Image.CreateFromData(NoiseSize, NoiseSize, false, Image.Format.Rgba8, data);
+            _noiseTexture = ImageTexture.CreateFromImage(img);
+        }
+        return _noiseTexture;
     }
 }

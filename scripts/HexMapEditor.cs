@@ -13,11 +13,19 @@ public partial class HexMapEditor : Node
 
     [Export] public NodePath HexGridPath = "../HexGrid";
 
+    private enum OptionalToggle { Ignore, Yes, No }
+
     private Color _activeColor = Godot.Colors.White;
     private int _activeElevation;
     private bool _applyColor = true;
     private bool _applyElevation = true;
     private int _brushSize;
+
+    private OptionalToggle _riverMode = OptionalToggle.Ignore;
+
+    private bool _isDrag;
+    private HexDirection _dragDirection;
+    private HexCell _previousCell;
 
     public override void _Ready()
     {
@@ -29,10 +37,16 @@ public partial class HexMapEditor : Node
 
     public override void _UnhandledInput(InputEvent @event)
     {
-        if (@event is InputEventMouseButton mb &&
-            mb.ButtonIndex == MouseButton.Left && mb.Pressed)
+        if (@event is InputEventMouseButton mb && mb.ButtonIndex == MouseButton.Left)
         {
-            HandleInput(mb.Position);
+            if (mb.Pressed)
+            {
+                HandleInput(mb.Position);
+            }
+            else
+            {
+                _previousCell = null;
+            }
         }
         else if (@event is InputEventMouseMotion mm &&
                  (mm.ButtonMask & MouseButtonMask.Left) != 0)
@@ -45,6 +59,7 @@ public partial class HexMapEditor : Node
     {
         if (IsPointerOverGui())
         {
+            _previousCell = null;
             return;
         }
 
@@ -52,6 +67,7 @@ public partial class HexMapEditor : Node
         Camera3D camera = viewport.GetCamera3D();
         if (camera == null || HexGrid == null)
         {
+            _previousCell = null;
             return;
         }
 
@@ -63,12 +79,40 @@ public partial class HexMapEditor : Node
         if (hit.Count > 0)
         {
             var point = (Vector3)hit["position"];
-            HexCell center = HexGrid.GetCell(point);
-            if (center != null)
+            HexCell currentCell = HexGrid.GetCell(point);
+            if (currentCell == null)
             {
-                EditCells(center);
+                _previousCell = null;
+                return;
+            }
+            if (_previousCell != null && _previousCell != currentCell)
+            {
+                ValidateDrag(currentCell);
+            }
+            else
+            {
+                _isDrag = false;
+            }
+            EditCells(currentCell);
+            _previousCell = currentCell;
+        }
+        else
+        {
+            _previousCell = null;
+        }
+    }
+
+    private void ValidateDrag(HexCell currentCell)
+    {
+        for (_dragDirection = HexDirection.NE; _dragDirection <= HexDirection.NW; _dragDirection++)
+        {
+            if (_previousCell.GetNeighbor(_dragDirection) == currentCell)
+            {
+                _isDrag = true;
+                return;
             }
         }
+        _isDrag = false;
     }
 
     /// <summary>Edit all cells within the current brush radius around the center.</summary>
@@ -107,6 +151,23 @@ public partial class HexMapEditor : Node
         {
             cell.Elevation = _activeElevation;
         }
+        if (_riverMode == OptionalToggle.No)
+        {
+            cell.RemoveRiver();
+        }
+        else if (_isDrag && _riverMode == OptionalToggle.Yes)
+        {
+            HexCell otherCell = cell.GetNeighbor(_dragDirection.Opposite());
+            if (otherCell != null)
+            {
+                otherCell.SetOutgoingRiver(_dragDirection);
+            }
+        }
+    }
+
+    public void SetRiverMode(int mode)
+    {
+        _riverMode = (OptionalToggle)mode;
     }
 
     public void SetPaintColor(Color color)

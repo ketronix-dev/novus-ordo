@@ -4,349 +4,102 @@ using Godot;
 namespace NovusOrdo;
 
 /// <summary>
-/// Triangulates all hex cells into a single ArrayMesh with per-vertex colors.
-/// Edges are subdivided and every vertex is perturbed with noise for an
-/// irregular, natural look; cell centers stay level and cliff/terrace boundary
-/// vertices stay unperturbed to avoid cracks.
+/// A generic mesh builder. It accumulates vertices/colors/uvs/indices via the
+/// Add methods, then commits them to an ArrayMesh (with optional collider).
+/// Terrain and rivers are both built with instances of this class.
 /// </summary>
 public partial class HexMesh : MeshInstance3D
 {
-    // Shared temporary buffers: chunks triangulate one at a time (single
-    // threaded), so a single set of lists is reused for all meshes.
-    private static readonly List<Vector3> _vertices = new();
-    private static readonly List<Color> _colors = new();
-    private static readonly List<int> _triangles = new();
+    public bool UseCollider = false;
+    public bool UseColors = false;
+    public bool UseUv = false;
+
+    private List<Vector3> _vertices;
+    private List<Color> _colors;
+    private List<Vector2> _uvs;
+    private List<int> _triangles;
 
     private StaticBody3D _body;
     private CollisionShape3D _collisionShape;
 
     public override void _Ready()
     {
-        _body = new StaticBody3D();
-        AddChild(_body);
-        _collisionShape = new CollisionShape3D();
-        _body.AddChild(_collisionShape);
-
-        var material = new StandardMaterial3D
+        if (UseCollider)
         {
-            VertexColorUseAsAlbedo = true,
-            Roughness = 0.9f,
-        };
-        MaterialOverride = material;
-    }
-
-    public void Triangulate(HexCell[] cells)
-    {
-        _vertices.Clear();
-        _colors.Clear();
-        _triangles.Clear();
-
-        foreach (HexCell cell in cells)
-        {
-            Triangulate(cell);
-        }
-
-        BuildMesh();
-    }
-
-    private void Triangulate(HexCell cell)
-    {
-        for (HexDirection d = HexDirection.NE; d <= HexDirection.NW; d++)
-        {
-            Triangulate(d, cell);
+            _body = new StaticBody3D();
+            AddChild(_body);
+            _collisionShape = new CollisionShape3D();
+            _body.AddChild(_collisionShape);
         }
     }
 
-    private void Triangulate(HexDirection direction, HexCell cell)
+    public void Clear()
     {
-        Vector3 center = cell.Position;
-        var e = new EdgeVertices(
-            center + HexMetrics.GetFirstSolidCorner(direction),
-            center + HexMetrics.GetSecondSolidCorner(direction));
-
-        TriangulateEdgeFan(center, e, cell.Color);
-
-        if (direction <= HexDirection.SE)
+        _vertices = ListPool<Vector3>.Get();
+        _triangles = ListPool<int>.Get();
+        if (UseColors)
         {
-            TriangulateConnection(direction, cell, e);
+            _colors = ListPool<Color>.Get();
+        }
+        if (UseUv)
+        {
+            _uvs = ListPool<Vector2>.Get();
         }
     }
 
-    private void TriangulateConnection(HexDirection direction, HexCell cell, EdgeVertices e1)
+    public void Apply()
     {
-        HexCell neighbor = cell.GetNeighbor(direction);
-        if (neighbor == null)
+        var arrayMesh = new ArrayMesh();
+        if (_vertices.Count > 0)
         {
-            return;
-        }
-
-        Vector3 bridge = HexMetrics.GetBridge(direction);
-        bridge.Y = neighbor.Position.Y - cell.Position.Y;
-        var e2 = new EdgeVertices(e1.V1 + bridge, e1.V4 + bridge);
-
-        if (cell.GetEdgeType(direction) == HexEdgeType.Slope)
-        {
-            TriangulateEdgeTerraces(e1, cell, e2, neighbor);
-        }
-        else
-        {
-            TriangulateEdgeStrip(e1, cell.Color, e2, neighbor.Color);
-        }
-
-        HexCell nextNeighbor = cell.GetNeighbor(direction.Next());
-        if (direction <= HexDirection.E && nextNeighbor != null)
-        {
-            Vector3 v5 = e1.V4 + HexMetrics.GetBridge(direction.Next());
-            v5.Y = nextNeighbor.Position.Y;
-
-            if (cell.Elevation <= neighbor.Elevation)
+            var arrays = new Godot.Collections.Array();
+            arrays.Resize((int)Mesh.ArrayType.Max);
+            arrays[(int)Mesh.ArrayType.Vertex] = _vertices.ToArray();
+            arrays[(int)Mesh.ArrayType.Normal] = ComputeNormals(_vertices, _triangles);
+            if (UseColors)
             {
-                if (cell.Elevation <= nextNeighbor.Elevation)
-                {
-                    TriangulateCorner(e1.V4, cell, e2.V4, neighbor, v5, nextNeighbor);
-                }
-                else
-                {
-                    TriangulateCorner(v5, nextNeighbor, e1.V4, cell, e2.V4, neighbor);
-                }
+                arrays[(int)Mesh.ArrayType.Color] = _colors.ToArray();
             }
-            else if (neighbor.Elevation <= nextNeighbor.Elevation)
+            if (UseUv)
             {
-                TriangulateCorner(e2.V4, neighbor, v5, nextNeighbor, e1.V4, cell);
+                arrays[(int)Mesh.ArrayType.TexUV] = _uvs.ToArray();
             }
-            else
-            {
-                TriangulateCorner(v5, nextNeighbor, e1.V4, cell, e2.V4, neighbor);
-            }
+            arrays[(int)Mesh.ArrayType.Index] = _triangles.ToArray();
+            arrayMesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
+        }
+        Mesh = arrayMesh;
+
+        if (UseCollider)
+        {
+            _collisionShape.Shape = _vertices.Count > 0 ? arrayMesh.CreateTrimeshShape() : null;
+        }
+
+        ListPool<Vector3>.Add(_vertices);
+        ListPool<int>.Add(_triangles);
+        if (UseColors)
+        {
+            ListPool<Color>.Add(_colors);
+        }
+        if (UseUv)
+        {
+            ListPool<Vector2>.Add(_uvs);
         }
     }
 
-    private void TriangulateEdgeTerraces(
-        EdgeVertices begin, HexCell beginCell,
-        EdgeVertices end, HexCell endCell)
-    {
-        EdgeVertices e2 = EdgeVertices.TerraceLerp(begin, end, 1);
-        Color c2 = HexMetrics.TerraceLerp(beginCell.Color, endCell.Color, 1);
+    // --- Perturbed adders ---------------------------------------------------
 
-        TriangulateEdgeStrip(begin, beginCell.Color, e2, c2);
-
-        for (int i = 2; i < HexMetrics.TerraceSteps; i++)
-        {
-            EdgeVertices e1 = e2;
-            Color c1 = c2;
-            e2 = EdgeVertices.TerraceLerp(begin, end, i);
-            c2 = HexMetrics.TerraceLerp(beginCell.Color, endCell.Color, i);
-            TriangulateEdgeStrip(e1, c1, e2, c2);
-        }
-
-        TriangulateEdgeStrip(e2, c2, end, endCell.Color);
-    }
-
-    private void TriangulateCorner(
-        Vector3 bottom, HexCell bottomCell,
-        Vector3 left, HexCell leftCell,
-        Vector3 right, HexCell rightCell)
-    {
-        HexEdgeType leftEdgeType = bottomCell.GetEdgeType(leftCell);
-        HexEdgeType rightEdgeType = bottomCell.GetEdgeType(rightCell);
-
-        if (leftEdgeType == HexEdgeType.Slope)
-        {
-            if (rightEdgeType == HexEdgeType.Slope)
-            {
-                TriangulateCornerTerraces(bottom, bottomCell, left, leftCell, right, rightCell);
-            }
-            else if (rightEdgeType == HexEdgeType.Flat)
-            {
-                TriangulateCornerTerraces(left, leftCell, right, rightCell, bottom, bottomCell);
-            }
-            else
-            {
-                TriangulateCornerTerracesCliff(bottom, bottomCell, left, leftCell, right, rightCell);
-            }
-        }
-        else if (rightEdgeType == HexEdgeType.Slope)
-        {
-            if (leftEdgeType == HexEdgeType.Flat)
-            {
-                TriangulateCornerTerraces(right, rightCell, bottom, bottomCell, left, leftCell);
-            }
-            else
-            {
-                TriangulateCornerCliffTerraces(bottom, bottomCell, left, leftCell, right, rightCell);
-            }
-        }
-        else if (leftCell.GetEdgeType(rightCell) == HexEdgeType.Slope)
-        {
-            if (leftCell.Elevation < rightCell.Elevation)
-            {
-                TriangulateCornerCliffTerraces(right, rightCell, bottom, bottomCell, left, leftCell);
-            }
-            else
-            {
-                TriangulateCornerTerracesCliff(left, leftCell, right, rightCell, bottom, bottomCell);
-            }
-        }
-        else
-        {
-            AddTriangle(bottom, left, right);
-            AddTriangleColor(bottomCell.Color, leftCell.Color, rightCell.Color);
-        }
-    }
-
-    private void TriangulateCornerTerraces(
-        Vector3 begin, HexCell beginCell,
-        Vector3 left, HexCell leftCell,
-        Vector3 right, HexCell rightCell)
-    {
-        Vector3 v3 = HexMetrics.TerraceLerp(begin, left, 1);
-        Vector3 v4 = HexMetrics.TerraceLerp(begin, right, 1);
-        Color c3 = HexMetrics.TerraceLerp(beginCell.Color, leftCell.Color, 1);
-        Color c4 = HexMetrics.TerraceLerp(beginCell.Color, rightCell.Color, 1);
-
-        AddTriangle(begin, v3, v4);
-        AddTriangleColor(beginCell.Color, c3, c4);
-
-        for (int i = 2; i < HexMetrics.TerraceSteps; i++)
-        {
-            Vector3 v1 = v3;
-            Vector3 v2 = v4;
-            Color c1 = c3;
-            Color c2 = c4;
-            v3 = HexMetrics.TerraceLerp(begin, left, i);
-            v4 = HexMetrics.TerraceLerp(begin, right, i);
-            c3 = HexMetrics.TerraceLerp(beginCell.Color, leftCell.Color, i);
-            c4 = HexMetrics.TerraceLerp(beginCell.Color, rightCell.Color, i);
-            AddQuad(v1, v2, v3, v4);
-            AddQuadColor(c1, c2, c3, c4);
-        }
-
-        AddQuad(v3, v4, left, right);
-        AddQuadColor(c3, c4, leftCell.Color, rightCell.Color);
-    }
-
-    private void TriangulateCornerTerracesCliff(
-        Vector3 begin, HexCell beginCell,
-        Vector3 left, HexCell leftCell,
-        Vector3 right, HexCell rightCell)
-    {
-        float b = 1f / (rightCell.Elevation - beginCell.Elevation);
-        if (b < 0)
-        {
-            b = -b;
-        }
-        Vector3 boundary = Perturb(begin).Lerp(Perturb(right), b);
-        Color boundaryColor = beginCell.Color.Lerp(rightCell.Color, b);
-
-        TriangulateBoundaryTriangle(begin, beginCell, left, leftCell, boundary, boundaryColor);
-
-        if (leftCell.GetEdgeType(rightCell) == HexEdgeType.Slope)
-        {
-            TriangulateBoundaryTriangle(left, leftCell, right, rightCell, boundary, boundaryColor);
-        }
-        else
-        {
-            AddTriangleUnperturbed(Perturb(left), Perturb(right), boundary);
-            AddTriangleColor(leftCell.Color, rightCell.Color, boundaryColor);
-        }
-    }
-
-    private void TriangulateCornerCliffTerraces(
-        Vector3 begin, HexCell beginCell,
-        Vector3 left, HexCell leftCell,
-        Vector3 right, HexCell rightCell)
-    {
-        float b = 1f / (leftCell.Elevation - beginCell.Elevation);
-        if (b < 0)
-        {
-            b = -b;
-        }
-        Vector3 boundary = Perturb(begin).Lerp(Perturb(left), b);
-        Color boundaryColor = beginCell.Color.Lerp(leftCell.Color, b);
-
-        TriangulateBoundaryTriangle(right, rightCell, begin, beginCell, boundary, boundaryColor);
-
-        if (leftCell.GetEdgeType(rightCell) == HexEdgeType.Slope)
-        {
-            TriangulateBoundaryTriangle(left, leftCell, right, rightCell, boundary, boundaryColor);
-        }
-        else
-        {
-            AddTriangleUnperturbed(Perturb(left), Perturb(right), boundary);
-            AddTriangleColor(leftCell.Color, rightCell.Color, boundaryColor);
-        }
-    }
-
-    private void TriangulateBoundaryTriangle(
-        Vector3 begin, HexCell beginCell,
-        Vector3 left, HexCell leftCell,
-        Vector3 boundary, Color boundaryColor)
-    {
-        Vector3 v2 = Perturb(HexMetrics.TerraceLerp(begin, left, 1));
-        Color c2 = HexMetrics.TerraceLerp(beginCell.Color, leftCell.Color, 1);
-
-        AddTriangleUnperturbed(Perturb(begin), v2, boundary);
-        AddTriangleColor(beginCell.Color, c2, boundaryColor);
-
-        for (int i = 2; i < HexMetrics.TerraceSteps; i++)
-        {
-            Vector3 v1 = v2;
-            Color c1 = c2;
-            v2 = Perturb(HexMetrics.TerraceLerp(begin, left, i));
-            c2 = HexMetrics.TerraceLerp(beginCell.Color, leftCell.Color, i);
-            AddTriangleUnperturbed(v1, v2, boundary);
-            AddTriangleColor(c1, c2, boundaryColor);
-        }
-
-        AddTriangleUnperturbed(v2, Perturb(left), boundary);
-        AddTriangleColor(c2, leftCell.Color, boundaryColor);
-    }
-
-    // --- Edge fan / strip helpers -------------------------------------------
-
-    private void TriangulateEdgeFan(Vector3 center, EdgeVertices edge, Color color)
-    {
-        AddTriangle(center, edge.V1, edge.V2);
-        AddTriangleColor(color);
-        AddTriangle(center, edge.V2, edge.V3);
-        AddTriangleColor(color);
-        AddTriangle(center, edge.V3, edge.V4);
-        AddTriangleColor(color);
-    }
-
-    private void TriangulateEdgeStrip(EdgeVertices e1, Color c1, EdgeVertices e2, Color c2)
-    {
-        AddQuad(e1.V1, e1.V2, e2.V1, e2.V2);
-        AddQuadColor(c1, c2);
-        AddQuad(e1.V2, e1.V3, e2.V2, e2.V3);
-        AddQuadColor(c1, c2);
-        AddQuad(e1.V3, e1.V4, e2.V3, e2.V4);
-        AddQuadColor(c1, c2);
-    }
-
-    // --- Geometry helpers ---------------------------------------------------
-
-    private static Vector3 Perturb(Vector3 position)
-    {
-        Vector4 sample = HexMetrics.SampleNoise(position);
-        // Perturb only in the XZ plane, keeping cell centers/terraces level.
-        position.X += (sample.X * 2f - 1f) * HexMetrics.CellPerturbStrength;
-        position.Z += (sample.Z * 2f - 1f) * HexMetrics.CellPerturbStrength;
-        return position;
-    }
-
-    private void AddTriangle(Vector3 v1, Vector3 v2, Vector3 v3)
+    public void AddTriangle(Vector3 v1, Vector3 v2, Vector3 v3)
     {
         int index = _vertices.Count;
-        _vertices.Add(Perturb(v1));
-        _vertices.Add(Perturb(v2));
-        _vertices.Add(Perturb(v3));
+        _vertices.Add(HexMetrics.Perturb(v1));
+        _vertices.Add(HexMetrics.Perturb(v2));
+        _vertices.Add(HexMetrics.Perturb(v3));
         _triangles.Add(index);
         _triangles.Add(index + 2);
         _triangles.Add(index + 1);
     }
 
-    private void AddTriangleUnperturbed(Vector3 v1, Vector3 v2, Vector3 v3)
+    public void AddTriangleUnperturbed(Vector3 v1, Vector3 v2, Vector3 v3)
     {
         int index = _vertices.Count;
         _vertices.Add(v1);
@@ -357,27 +110,13 @@ public partial class HexMesh : MeshInstance3D
         _triangles.Add(index + 1);
     }
 
-    private void AddTriangleColor(Color color)
-    {
-        _colors.Add(color);
-        _colors.Add(color);
-        _colors.Add(color);
-    }
-
-    private void AddTriangleColor(Color c1, Color c2, Color c3)
-    {
-        _colors.Add(c1);
-        _colors.Add(c2);
-        _colors.Add(c3);
-    }
-
-    private void AddQuad(Vector3 v1, Vector3 v2, Vector3 v3, Vector3 v4)
+    public void AddQuad(Vector3 v1, Vector3 v2, Vector3 v3, Vector3 v4)
     {
         int index = _vertices.Count;
-        _vertices.Add(Perturb(v1));
-        _vertices.Add(Perturb(v2));
-        _vertices.Add(Perturb(v3));
-        _vertices.Add(Perturb(v4));
+        _vertices.Add(HexMetrics.Perturb(v1));
+        _vertices.Add(HexMetrics.Perturb(v2));
+        _vertices.Add(HexMetrics.Perturb(v3));
+        _vertices.Add(HexMetrics.Perturb(v4));
         _triangles.Add(index);
         _triangles.Add(index + 1);
         _triangles.Add(index + 2);
@@ -386,7 +125,31 @@ public partial class HexMesh : MeshInstance3D
         _triangles.Add(index + 2);
     }
 
-    private void AddQuadColor(Color c1, Color c2)
+    // --- Colors -------------------------------------------------------------
+
+    public void AddTriangleColor(Color color)
+    {
+        _colors.Add(color);
+        _colors.Add(color);
+        _colors.Add(color);
+    }
+
+    public void AddTriangleColor(Color c1, Color c2, Color c3)
+    {
+        _colors.Add(c1);
+        _colors.Add(c2);
+        _colors.Add(c3);
+    }
+
+    public void AddQuadColor(Color color)
+    {
+        _colors.Add(color);
+        _colors.Add(color);
+        _colors.Add(color);
+        _colors.Add(color);
+    }
+
+    public void AddQuadColor(Color c1, Color c2)
     {
         _colors.Add(c1);
         _colors.Add(c1);
@@ -394,7 +157,7 @@ public partial class HexMesh : MeshInstance3D
         _colors.Add(c2);
     }
 
-    private void AddQuadColor(Color c1, Color c2, Color c3, Color c4)
+    public void AddQuadColor(Color c1, Color c2, Color c3, Color c4)
     {
         _colors.Add(c1);
         _colors.Add(c2);
@@ -402,33 +165,42 @@ public partial class HexMesh : MeshInstance3D
         _colors.Add(c4);
     }
 
-    private void BuildMesh()
+    // --- UVs ----------------------------------------------------------------
+
+    public void AddTriangleUV(Vector2 uv1, Vector2 uv2, Vector2 uv3)
     {
-        var arrays = new Godot.Collections.Array();
-        arrays.Resize((int)Mesh.ArrayType.Max);
-        arrays[(int)Mesh.ArrayType.Vertex] = _vertices.ToArray();
-        arrays[(int)Mesh.ArrayType.Color] = _colors.ToArray();
-        arrays[(int)Mesh.ArrayType.Index] = _triangles.ToArray();
-        arrays[(int)Mesh.ArrayType.Normal] = ComputeNormals();
-
-        var arrayMesh = new ArrayMesh();
-        arrayMesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
-        Mesh = arrayMesh;
-
-        _collisionShape.Shape = arrayMesh.CreateTrimeshShape();
+        _uvs.Add(uv1);
+        _uvs.Add(uv2);
+        _uvs.Add(uv3);
     }
 
-    private Vector3[] ComputeNormals()
+    public void AddQuadUV(Vector2 uv1, Vector2 uv2, Vector2 uv3, Vector2 uv4)
     {
-        var normals = new Vector3[_vertices.Count];
-        for (int t = 0; t < _triangles.Count; t += 3)
+        _uvs.Add(uv1);
+        _uvs.Add(uv2);
+        _uvs.Add(uv3);
+        _uvs.Add(uv4);
+    }
+
+    public void AddQuadUV(float uMin, float uMax, float vMin, float vMax)
+    {
+        _uvs.Add(new Vector2(uMin, vMin));
+        _uvs.Add(new Vector2(uMax, vMin));
+        _uvs.Add(new Vector2(uMin, vMax));
+        _uvs.Add(new Vector2(uMax, vMax));
+    }
+
+    private static Vector3[] ComputeNormals(List<Vector3> vertices, List<int> triangles)
+    {
+        var normals = new Vector3[vertices.Count];
+        for (int t = 0; t < triangles.Count; t += 3)
         {
-            int i1 = _triangles[t];
-            int i2 = _triangles[t + 1];
-            int i3 = _triangles[t + 2];
-            Vector3 a = _vertices[i1];
-            Vector3 b = _vertices[i2];
-            Vector3 c = _vertices[i3];
+            int i1 = triangles[t];
+            int i2 = triangles[t + 1];
+            int i3 = triangles[t + 2];
+            Vector3 a = vertices[i1];
+            Vector3 b = vertices[i2];
+            Vector3 c = vertices[i3];
             Vector3 faceNormal = (c - a).Cross(b - a);
             normals[i1] += faceNormal;
             normals[i2] += faceNormal;
@@ -436,7 +208,7 @@ public partial class HexMesh : MeshInstance3D
         }
         for (int i = 0; i < normals.Length; i++)
         {
-            normals[i] = normals[i].Normalized();
+            normals[i] = normals[i].Length() > 0.0001f ? normals[i].Normalized() : Vector3.Up;
         }
         return normals;
     }
