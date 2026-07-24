@@ -215,7 +215,7 @@ public partial class HexGrid : Node3D
             HexCell current = _currentPathTo;
             while (current != _currentPathFrom)
             {
-                int turn = current.Distance / speed;
+                int turn = (current.Distance - 1) / speed;
                 current.SetLabel(turn.ToString());
                 current.EnableHighlight(Colors.White);
                 current = current.PathFrom;
@@ -330,7 +330,9 @@ public partial class HexGrid : Node3D
                 return true;
             }
 
-            int currentTurn = current.Distance / speed;
+            // Turn boundary is one step from the start, so bias by -1 (start cell
+            // is turn -1, which is never displayed).
+            int currentTurn = (current.Distance - 1) / speed;
 
             for (HexDirection d = HexDirection.NE; d <= HexDirection.NW; d++)
             {
@@ -365,7 +367,7 @@ public partial class HexGrid : Node3D
                 }
 
                 int distance = current.Distance + moveCost;
-                int turn = distance / speed;
+                int turn = (distance - 1) / speed;
                 if (turn > currentTurn)
                 {
                     distance = turn * speed + moveCost;
