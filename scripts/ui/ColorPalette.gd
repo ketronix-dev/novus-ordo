@@ -17,26 +17,28 @@ func _ready() -> void:
 	vbox.add_theme_constant_override("separation", 4)
 	add_child(vbox)
 
-	vbox.add_child(_label("Paint color"))
+	vbox.add_child(_label("Terrain"))
+	var terrain_names := ["Sand", "Grass", "Water", "Mud", "Snow"]
 	var group := ButtonGroup.new()
-	for i in colors.size():
+	for i in terrain_names.size():
 		var btn := Button.new()
 		btn.toggle_mode = true
 		btn.button_group = group
 		btn.custom_minimum_size = Vector2(130, 26)
-		btn.text = "Color %d" % (i + 1)
-		btn.add_theme_color_override("font_color", colors[i])
+		btn.text = terrain_names[i]
+		if i < colors.size():
+			btn.add_theme_color_override("font_color", colors[i])
 		if i == 0:
 			btn.button_pressed = true
-		btn.pressed.connect(_on_color_selected.bind(i))
+		btn.pressed.connect(_on_terrain_selected.bind(i))
 		vbox.add_child(btn)
 
 	var none_btn := Button.new()
 	none_btn.toggle_mode = true
 	none_btn.button_group = group
 	none_btn.custom_minimum_size = Vector2(130, 26)
-	none_btn.text = "--- (no color)"
-	none_btn.pressed.connect(_on_no_color)
+	none_btn.text = "--- (no terrain)"
+	none_btn.pressed.connect(_on_terrain_selected.bind(-1))
 	vbox.add_child(none_btn)
 
 	# Elevation.
@@ -134,6 +136,20 @@ func _ready() -> void:
 	labels_toggle.toggled.connect(_on_show_labels)
 	vbox.add_child(labels_toggle)
 
+	# Save / Load.
+	var save_row := HBoxContainer.new()
+	vbox.add_child(save_row)
+	var save_btn := Button.new()
+	save_btn.text = "Save"
+	save_btn.custom_minimum_size = Vector2(63, 26)
+	save_btn.pressed.connect(_on_save)
+	save_row.add_child(save_btn)
+	var load_btn := Button.new()
+	load_btn.text = "Load"
+	load_btn.custom_minimum_size = Vector2(63, 26)
+	load_btn.pressed.connect(_on_load)
+	save_row.add_child(load_btn)
+
 
 func _add_feature_control(vbox: VBoxContainer, name: String, apply_method: String, level_method: String) -> void:
 	var toggle := CheckBox.new()
@@ -176,14 +192,19 @@ func _slider(min_v: float, max_v: float, step: float, value: float) -> HSlider:
 	return s
 
 
-func _on_color_selected(index: int) -> void:
+func _on_terrain_selected(index: int) -> void:
 	if _editor != null:
-		_editor.SetPaintColor(colors[index])
+		_editor.SetTerrainTypeIndex(index)
 
 
-func _on_no_color() -> void:
+func _on_save() -> void:
 	if _editor != null:
-		_editor.SetApplyColor(false)
+		_editor.Save()
+
+
+func _on_load() -> void:
+	if _editor != null:
+		_editor.Load()
 
 
 func _on_apply_elevation(pressed: bool) -> void:

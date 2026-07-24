@@ -15,14 +15,13 @@ public partial class HexMapEditor : Node
 
     private enum OptionalToggle { Ignore, Yes, No }
 
-    private Color _activeColor = Godot.Colors.White;
+    private int _activeTerrainTypeIndex = -1;
     private int _activeElevation;
     private int _activeWaterLevel;
     private int _activeUrbanLevel;
     private int _activeFarmLevel;
     private int _activePlantLevel;
     private int _activeSpecialIndex;
-    private bool _applyColor = true;
     private bool _applyElevation = true;
     private bool _applyWaterLevel = true;
     private bool _applyUrbanLevel;
@@ -155,9 +154,9 @@ public partial class HexMapEditor : Node
         {
             return;
         }
-        if (_applyColor)
+        if (_activeTerrainTypeIndex >= 0)
         {
-            cell.Color = _activeColor;
+            cell.TerrainTypeIndex = _activeTerrainTypeIndex;
         }
         if (_applyElevation)
         {
@@ -227,15 +226,9 @@ public partial class HexMapEditor : Node
         _walledMode = (OptionalToggle)mode;
     }
 
-    public void SetPaintColor(Color color)
+    public void SetTerrainTypeIndex(int index)
     {
-        _activeColor = color;
-        _applyColor = true;
-    }
-
-    public void SetApplyColor(bool apply)
-    {
-        _applyColor = apply;
+        _activeTerrainTypeIndex = index;
     }
 
     public void SetElevation(float elevation)
@@ -275,6 +268,55 @@ public partial class HexMapEditor : Node
     public void ShowUI(bool visible)
     {
         HexGrid?.ShowUI(visible);
+    }
+
+    // --- Save / Load --------------------------------------------------------
+
+    private const string SavePath = "user://test.map";
+
+    public void Save()
+    {
+        using var memory = new System.IO.MemoryStream();
+        using (var writer = new System.IO.BinaryWriter(memory))
+        {
+            writer.Write(0); // format version header
+            HexGrid.Save(writer);
+        }
+        byte[] data = memory.ToArray();
+
+        using var file = FileAccess.Open(SavePath, FileAccess.ModeFlags.Write);
+        if (file == null)
+        {
+            GD.PushError($"Could not open {SavePath} for writing: {FileAccess.GetOpenError()}");
+            return;
+        }
+        file.StoreBuffer(data);
+        GD.Print($"Saved map ({data.Length} bytes) to {ProjectSettings.GlobalizePath(SavePath)}");
+    }
+
+    public void Load()
+    {
+        if (!FileAccess.FileExists(SavePath))
+        {
+            GD.PushWarning($"No save file at {SavePath}");
+            return;
+        }
+
+        using var file = FileAccess.Open(SavePath, FileAccess.ModeFlags.Read);
+        byte[] data = file.GetBuffer((long)file.GetLength());
+
+        using var memory = new System.IO.MemoryStream(data);
+        using var reader = new System.IO.BinaryReader(memory);
+        int header = reader.ReadInt32();
+        if (header == 0)
+        {
+            HexGrid.Load(reader);
+            GD.Print("Loaded map.");
+        }
+        else
+        {
+            GD.PushWarning($"Unknown map format {header}");
+        }
     }
 
     private bool IsPointerOverGui()
