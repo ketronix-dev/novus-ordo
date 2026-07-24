@@ -53,6 +53,32 @@ public partial class HexGrid : Node3D
         };
         _cells[i] = cell;
         AddChild(cell);
+
+        // Link to already-created neighbors (west and previous row).
+        if (x > 0)
+        {
+            cell.SetNeighbor(HexDirection.W, _cells[i - 1]);
+        }
+        if (z > 0)
+        {
+            if ((z & 1) == 0)
+            {
+                cell.SetNeighbor(HexDirection.SE, _cells[i - Width]);
+                if (x > 0)
+                {
+                    cell.SetNeighbor(HexDirection.SW, _cells[i - Width - 1]);
+                }
+            }
+            else
+            {
+                cell.SetNeighbor(HexDirection.SW, _cells[i - Width]);
+                if (x < Width - 1)
+                {
+                    cell.SetNeighbor(HexDirection.SE, _cells[i - Width + 1]);
+                }
+            }
+        }
+
         cell.SetLabel(cell.Coordinates.ToStringOnSeparateLines());
     }
 

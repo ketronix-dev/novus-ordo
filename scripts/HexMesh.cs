@@ -5,7 +5,8 @@ namespace NovusOrdo;
 
 /// <summary>
 /// Triangulates all hex cells into a single ArrayMesh with per-vertex colors,
-/// and builds a matching trimesh collider for mouse picking.
+/// blending only in the outer edge/corner regions, and builds a matching
+/// trimesh collider for mouse picking.
 /// </summary>
 public partial class HexMesh : MeshInstance3D
 {
@@ -47,16 +48,54 @@ public partial class HexMesh : MeshInstance3D
 
     private void Triangulate(HexCell cell)
     {
-        Vector3 center = cell.Position;
-        for (int i = 0; i < 6; i++)
+        for (HexDirection d = HexDirection.NE; d <= HexDirection.NW; d++)
         {
-            AddTriangle(
-                center,
-                center + HexMetrics.Corners[i],
-                center + HexMetrics.Corners[i + 1]);
-            AddTriangleColor(cell.Color);
+            Triangulate(d, cell);
         }
     }
+
+    private void Triangulate(HexDirection direction, HexCell cell)
+    {
+        Vector3 center = cell.Position;
+        Vector3 v1 = center + HexMetrics.GetFirstSolidCorner(direction);
+        Vector3 v2 = center + HexMetrics.GetSecondSolidCorner(direction);
+
+        AddTriangle(center, v1, v2);
+        AddTriangleColor(cell.Color);
+
+        if (direction <= HexDirection.SE)
+        {
+            TriangulateConnection(direction, cell, v1, v2);
+        }
+    }
+
+    private void TriangulateConnection(HexDirection direction, HexCell cell, Vector3 v1, Vector3 v2)
+    {
+        HexCell neighbor = cell.GetNeighbor(direction);
+        if (neighbor == null)
+        {
+            return;
+        }
+
+        Vector3 bridge = HexMetrics.GetBridge(direction);
+        Vector3 v3 = v1 + bridge;
+        Vector3 v4 = v2 + bridge;
+
+        AddQuad(v1, v2, v3, v4);
+        AddQuadColor(cell.Color, neighbor.Color);
+
+        HexCell nextNeighbor = cell.GetNeighbor(direction.Next());
+        if (direction <= HexDirection.E && nextNeighbor != null)
+        {
+            AddTriangle(v2, v4, v2 + HexMetrics.GetBridge(direction.Next()));
+            AddTriangleColor(cell.Color, neighbor.Color, nextNeighbor.Color);
+        }
+    }
+
+    // --- Geometry helpers ---------------------------------------------------
+    // Godot treats clockwise winding (from the front) as front-facing, so the
+    // index order is mirrored relative to the classic Unity ordering to keep
+    // faces pointing up.
 
     private void AddTriangle(Vector3 v1, Vector3 v2, Vector3 v3)
     {
@@ -64,8 +103,6 @@ public partial class HexMesh : MeshInstance3D
         _vertices.Add(v1);
         _vertices.Add(v2);
         _vertices.Add(v3);
-        // Godot treats clockwise winding (viewed from the front) as front-facing,
-        // so reverse the last two indices to make the top face visible from above.
         _triangles.Add(index);
         _triangles.Add(index + 2);
         _triangles.Add(index + 1);
@@ -78,6 +115,36 @@ public partial class HexMesh : MeshInstance3D
         _colors.Add(color);
     }
 
+    private void AddTriangleColor(Color c1, Color c2, Color c3)
+    {
+        _colors.Add(c1);
+        _colors.Add(c2);
+        _colors.Add(c3);
+    }
+
+    private void AddQuad(Vector3 v1, Vector3 v2, Vector3 v3, Vector3 v4)
+    {
+        int index = _vertices.Count;
+        _vertices.Add(v1);
+        _vertices.Add(v2);
+        _vertices.Add(v3);
+        _vertices.Add(v4);
+        _triangles.Add(index);
+        _triangles.Add(index + 1);
+        _triangles.Add(index + 2);
+        _triangles.Add(index + 1);
+        _triangles.Add(index + 3);
+        _triangles.Add(index + 2);
+    }
+
+    private void AddQuadColor(Color c1, Color c2)
+    {
+        _colors.Add(c1);
+        _colors.Add(c1);
+        _colors.Add(c2);
+        _colors.Add(c2);
+    }
+
     private void BuildMesh()
     {
         var arrays = new Godot.Collections.Array();
@@ -86,7 +153,7 @@ public partial class HexMesh : MeshInstance3D
         arrays[(int)Mesh.ArrayType.Color] = _colors.ToArray();
         arrays[(int)Mesh.ArrayType.Index] = _triangles.ToArray();
 
-        // All triangles are coplanar and face up in stage 1.
+        // The grid is still flat, so every vertex normal points straight up.
         var normals = new Vector3[_vertices.Count];
         for (int i = 0; i < normals.Length; i++)
         {
