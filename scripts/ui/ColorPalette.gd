@@ -4,15 +4,21 @@ extends PanelContainer
 ## into the C# HexMapEditor.
 
 @export var editor_path: NodePath
+@export var new_map_menu_path: NodePath
+@export var save_load_menu_path: NodePath
 @export var colors: PackedColorArray = PackedColorArray([
 	Color.WHITE, Color(0.9, 0.8, 0.3), Color(0.3, 0.7, 0.3), Color(0.3, 0.55, 0.9),
 ])
 
 var _editor: Node
+var _new_map_menu: Node
+var _save_load_menu: Node
 
 
 func _ready() -> void:
 	_editor = get_node_or_null(editor_path)
+	_new_map_menu = get_node_or_null(new_map_menu_path)
+	_save_load_menu = get_node_or_null(save_load_menu_path)
 	var vbox := VBoxContainer.new()
 	vbox.add_theme_constant_override("separation", 4)
 	add_child(vbox)
@@ -136,7 +142,13 @@ func _ready() -> void:
 	labels_toggle.toggled.connect(_on_show_labels)
 	vbox.add_child(labels_toggle)
 
-	# Save / Load.
+	# New / Save / Load menus.
+	var new_btn := Button.new()
+	new_btn.text = "New Map"
+	new_btn.custom_minimum_size = Vector2(130, 26)
+	new_btn.pressed.connect(_on_new_map)
+	vbox.add_child(new_btn)
+
 	var save_row := HBoxContainer.new()
 	vbox.add_child(save_row)
 	var save_btn := Button.new()
@@ -197,14 +209,19 @@ func _on_terrain_selected(index: int) -> void:
 		_editor.SetTerrainTypeIndex(index)
 
 
+func _on_new_map() -> void:
+	if _new_map_menu != null:
+		_new_map_menu.open_menu()
+
+
 func _on_save() -> void:
-	if _editor != null:
-		_editor.Save()
+	if _save_load_menu != null:
+		_save_load_menu.open_menu(true)
 
 
 func _on_load() -> void:
-	if _editor != null:
-		_editor.Load()
+	if _save_load_menu != null:
+		_save_load_menu.open_menu(false)
 
 
 func _on_apply_elevation(pressed: bool) -> void:

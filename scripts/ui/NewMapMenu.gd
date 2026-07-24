@@ -1,0 +1,81 @@
+extends CanvasLayer
+## Modal "new map" menu: small/medium/large or cancel. Locks the camera while open.
+
+@export var editor_path: NodePath
+
+var _editor: Node
+var _panel: Control
+
+
+func _ready() -> void:
+	_editor = get_node_or_null(editor_path)
+	layer = 2
+	_build_ui()
+	hide_menu()
+
+
+func _build_ui() -> void:
+	# Dim background that blocks input to the map behind it.
+	var bg := ColorRect.new()
+	bg.color = Color(0, 0, 0, 0.6)
+	bg.anchor_right = 1.0
+	bg.anchor_bottom = 1.0
+	bg.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(bg)
+	_panel = bg
+
+	var panel := PanelContainer.new()
+	panel.anchor_left = 0.5
+	panel.anchor_top = 0.5
+	panel.anchor_right = 0.5
+	panel.anchor_bottom = 0.5
+	panel.offset_left = -100
+	panel.offset_top = -110
+	panel.offset_right = 100
+	panel.offset_bottom = 110
+	bg.add_child(panel)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 8)
+	panel.add_child(vbox)
+
+	var title := Label.new()
+	title.text = "New Map"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vbox.add_child(title)
+
+	_add_button(vbox, "Small (20x15)", func(): _create(20, 15))
+	_add_button(vbox, "Medium (40x30)", func(): _create(40, 30))
+	_add_button(vbox, "Large (80x60)", func(): _create(80, 60))
+	_add_button(vbox, "Cancel", hide_menu)
+
+
+func _add_button(vbox: VBoxContainer, text: String, cb: Callable) -> void:
+	var b := Button.new()
+	b.text = text
+	b.custom_minimum_size = Vector2(180, 30)
+	b.pressed.connect(cb)
+	vbox.add_child(b)
+
+
+func _create(x: int, z: int) -> void:
+	if _editor != null:
+		_editor.CreateNewMap(x, z)
+	hide_menu()
+
+
+func open_menu() -> void:
+	_panel.show()
+	_set_locked(true)
+
+
+func hide_menu() -> void:
+	_panel.hide()
+	_set_locked(false)
+
+
+func _set_locked(locked: bool) -> void:
+	# Toggle camera processing via the C# static Locked property indirectly:
+	# the editor exposes a helper that forwards to HexMapCamera.
+	if _editor != null and _editor.has_method("SetCameraLocked"):
+		_editor.SetCameraLocked(locked)

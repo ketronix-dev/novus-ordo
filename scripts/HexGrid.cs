@@ -8,38 +8,70 @@ namespace NovusOrdo;
 /// </summary>
 public partial class HexGrid : Node3D
 {
-    [Export] public int ChunkCountX = 4;
-    [Export] public int ChunkCountZ = 3;
+    [Export] public int CellCountX = 20;
+    [Export] public int CellCountZ = 15;
 
     [Export] public int Seed = 1234;
+
+    private int _chunkCountX;
+    private int _chunkCountZ;
+
+    private HexCell[] _cells;
+    private HexGridChunk[] _chunks;
 
     private int _cellCountX;
     private int _cellCountZ;
 
-    private HexCell[] _cells;
-    private HexGridChunk[] _chunks;
+    // Exposed for the camera's bounds clamping.
+    public int CellCountXValue => _cellCountX;
+    public int CellCountZValue => _cellCountZ;
 
     public override void _Ready()
     {
         HexMetrics.InitializeNoise();
         HexMetrics.InitializeHashGrid(Seed);
 
-        _cellCountX = ChunkCountX * HexMetrics.ChunkSizeX;
-        _cellCountZ = ChunkCountZ * HexMetrics.ChunkSizeZ;
-
-        CreateChunks();
-        CreateCells();
+        CreateMap(CellCountX, CellCountZ);
 
         // Hide labels by default; the editor UI can toggle them on.
         ShowUI(false);
     }
 
+    /// <summary>Recreate the whole map at the given cell dimensions.</summary>
+    public bool CreateMap(int x, int z)
+    {
+        if (x <= 0 || x % HexMetrics.ChunkSizeX != 0 ||
+            z <= 0 || z % HexMetrics.ChunkSizeZ != 0)
+        {
+            GD.PushError("Unsupported map size.");
+            return false;
+        }
+
+        // Destroy old chunks (and their cells/features).
+        if (_chunks != null)
+        {
+            foreach (HexGridChunk chunk in _chunks)
+            {
+                chunk.QueueFree();
+            }
+        }
+
+        _cellCountX = x;
+        _cellCountZ = z;
+        _chunkCountX = _cellCountX / HexMetrics.ChunkSizeX;
+        _chunkCountZ = _cellCountZ / HexMetrics.ChunkSizeZ;
+
+        CreateChunks();
+        CreateCells();
+        return true;
+    }
+
     private void CreateChunks()
     {
-        _chunks = new HexGridChunk[ChunkCountX * ChunkCountZ];
-        for (int z = 0, i = 0; z < ChunkCountZ; z++)
+        _chunks = new HexGridChunk[_chunkCountX * _chunkCountZ];
+        for (int z = 0, i = 0; z < _chunkCountZ; z++)
         {
-            for (int x = 0; x < ChunkCountX; x++)
+            for (int x = 0; x < _chunkCountX; x++)
             {
                 var chunk = new HexGridChunk();
                 _chunks[i++] = chunk;
@@ -109,7 +141,7 @@ public partial class HexGrid : Node3D
     {
         int chunkX = x / HexMetrics.ChunkSizeX;
         int chunkZ = z / HexMetrics.ChunkSizeZ;
-        HexGridChunk chunk = _chunks[chunkX + chunkZ * ChunkCountX];
+        HexGridChunk chunk = _chunks[chunkX + chunkZ * _chunkCountX];
 
         int localX = x - chunkX * HexMetrics.ChunkSizeX;
         int localZ = z - chunkZ * HexMetrics.ChunkSizeZ;
@@ -152,14 +184,27 @@ public partial class HexGrid : Node3D
 
     public void Save(System.IO.BinaryWriter writer)
     {
+        writer.Write(_cellCountX);
+        writer.Write(_cellCountZ);
         foreach (HexCell cell in _cells)
         {
             cell.Save(writer);
         }
     }
 
-    public void Load(System.IO.BinaryReader reader)
+    public void Load(System.IO.BinaryReader reader, int header)
     {
+        int x = 20, z = 15;
+        if (header >= 1)
+        {
+            x = reader.ReadInt32();
+            z = reader.ReadInt32();
+        }
+        if ((x != _cellCountX || z != _cellCountZ) && !CreateMap(x, z))
+        {
+            return;
+        }
+
         foreach (HexCell cell in _cells)
         {
             cell.Load(reader);
