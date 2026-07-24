@@ -13,10 +13,12 @@ public partial class HexMesh : MeshInstance3D
     public bool UseCollider = false;
     public bool UseColors = false;
     public bool UseUv = false;
+    public bool UseUv2 = false;
 
     private List<Vector3> _vertices;
     private List<Color> _colors;
     private List<Vector2> _uvs;
+    private List<Vector2> _uv2s;
     private List<int> _triangles;
 
     private StaticBody3D _body;
@@ -45,6 +47,10 @@ public partial class HexMesh : MeshInstance3D
         {
             _uvs = ListPool<Vector2>.Get();
         }
+        if (UseUv2)
+        {
+            _uv2s = ListPool<Vector2>.Get();
+        }
     }
 
     public void Apply()
@@ -63,6 +69,10 @@ public partial class HexMesh : MeshInstance3D
             if (UseUv)
             {
                 arrays[(int)Mesh.ArrayType.TexUV] = _uvs.ToArray();
+            }
+            if (UseUv2)
+            {
+                arrays[(int)Mesh.ArrayType.TexUV2] = _uv2s.ToArray();
             }
             arrays[(int)Mesh.ArrayType.Index] = _triangles.ToArray();
             arrayMesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
@@ -83,6 +93,10 @@ public partial class HexMesh : MeshInstance3D
         if (UseUv)
         {
             ListPool<Vector2>.Add(_uvs);
+        }
+        if (UseUv2)
+        {
+            ListPool<Vector2>.Add(_uv2s);
         }
     }
 
@@ -117,6 +131,21 @@ public partial class HexMesh : MeshInstance3D
         _vertices.Add(HexMetrics.Perturb(v2));
         _vertices.Add(HexMetrics.Perturb(v3));
         _vertices.Add(HexMetrics.Perturb(v4));
+        _triangles.Add(index);
+        _triangles.Add(index + 1);
+        _triangles.Add(index + 2);
+        _triangles.Add(index + 1);
+        _triangles.Add(index + 3);
+        _triangles.Add(index + 2);
+    }
+
+    public void AddQuadUnperturbed(Vector3 v1, Vector3 v2, Vector3 v3, Vector3 v4)
+    {
+        int index = _vertices.Count;
+        _vertices.Add(v1);
+        _vertices.Add(v2);
+        _vertices.Add(v3);
+        _vertices.Add(v4);
         _triangles.Add(index);
         _triangles.Add(index + 1);
         _triangles.Add(index + 2);
@@ -188,6 +217,21 @@ public partial class HexMesh : MeshInstance3D
         _uvs.Add(new Vector2(uMax, vMin));
         _uvs.Add(new Vector2(uMin, vMax));
         _uvs.Add(new Vector2(uMax, vMax));
+    }
+
+    public void AddTriangleUV2(Vector2 uv1, Vector2 uv2, Vector2 uv3)
+    {
+        _uv2s.Add(uv1);
+        _uv2s.Add(uv2);
+        _uv2s.Add(uv3);
+    }
+
+    public void AddQuadUV2(Vector2 uv1, Vector2 uv2, Vector2 uv3, Vector2 uv4)
+    {
+        _uv2s.Add(uv1);
+        _uv2s.Add(uv2);
+        _uv2s.Add(uv3);
+        _uv2s.Add(uv4);
     }
 
     private static Vector3[] ComputeNormals(List<Vector3> vertices, List<int> triangles)
