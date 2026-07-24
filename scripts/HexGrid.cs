@@ -25,6 +25,7 @@ public partial class HexGrid : Node3D
     private int _cellCountZ;
 
     private CancellationTokenSource _searchCts;
+    private HexCellPriorityQueue _searchFrontier;
 
     // Exposed for the camera's bounds clamping.
     public int CellCountXValue => _cellCountX;
@@ -183,7 +184,7 @@ public partial class HexGrid : Node3D
         }
     }
 
-    public async void FindDistancesTo(HexCell cell)
+    public async void FindPath(HexCell fromCell, HexCell toCell)
     {
         _searchCts?.Cancel();
         _searchCts = new CancellationTokenSource();
@@ -192,19 +193,41 @@ public partial class HexGrid : Node3D
         for (int i = 0; i < _cells.Length; i++)
         {
             _cells[i].Distance = int.MaxValue;
+            _cells[i].DisableHighlight();
         }
 
-        var frontier = new List<HexCell>();
-        cell.Distance = 0;
-        frontier.Add(cell);
+        if (_searchFrontier == null)
+        {
+            _searchFrontier = new HexCellPriorityQueue();
+        }
+        else
+        {
+            _searchFrontier.Clear();
+        }
 
-        while (frontier.Count > 0)
+        fromCell.Distance = 0;
+        fromCell.EnableHighlight(Colors.Blue);
+        toCell.EnableHighlight(Colors.Red);
+
+        _searchFrontier.Enqueue(fromCell);
+
+        while (_searchFrontier.Count > 0)
         {
             await ToSignal(GetTree().CreateTimer(1.0 / 60.0), SceneTreeTimer.SignalName.Timeout);
             if (token.IsCancellationRequested) return;
 
-            HexCell current = frontier[0];
-            frontier.RemoveAt(0);
+            HexCell current = _searchFrontier.Dequeue();
+
+            if (current == toCell)
+            {
+                current = current.PathFrom;
+                while (current != fromCell)
+                {
+                    current.EnableHighlight(Colors.White);
+                    current = current.PathFrom;
+                }
+                break;
+            }
 
             for (HexDirection d = HexDirection.NE; d <= HexDirection.NW; d++)
             {
@@ -238,15 +261,18 @@ public partial class HexGrid : Node3D
                 if (neighbor.Distance == int.MaxValue)
                 {
                     neighbor.Distance = distance;
-                    frontier.Add(neighbor);
+                    neighbor.PathFrom = current;
+                    neighbor.SearchHeuristic = neighbor.Coordinates.DistanceTo(toCell.Coordinates);
+                    _searchFrontier.Enqueue(neighbor);
                 }
                 else if (distance < neighbor.Distance)
                 {
+                    int oldPriority = neighbor.SearchPriority;
                     neighbor.Distance = distance;
+                    neighbor.PathFrom = current;
+                    _searchFrontier.Change(neighbor, oldPriority);
                 }
             }
-
-            frontier.Sort((x, y) => x.Distance.CompareTo(y.Distance));
         }
     }
 

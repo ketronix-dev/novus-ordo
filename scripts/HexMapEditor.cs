@@ -39,6 +39,8 @@ public partial class HexMapEditor : Node
     private bool _isDrag;
     private HexDirection _dragDirection;
     private HexCell _previousCell;
+    private HexCell _searchFromCell;
+    private HexCell _searchToCell;
 
     public override void _Ready()
     {
@@ -111,9 +113,26 @@ public partial class HexMapEditor : Node
             {
                 EditCells(currentCell);
             }
-            else
+            else if (Input.IsKeyPressed(Key.Shift) && _searchToCell != currentCell)
             {
-                HexGrid.FindDistancesTo(currentCell);
+                if (_searchFromCell != null)
+                {
+                    _searchFromCell.DisableHighlight();
+                }
+                _searchFromCell = currentCell;
+                _searchFromCell.EnableHighlight(Colors.Blue);
+                if (_searchToCell != null)
+                {
+                    HexGrid.FindPath(_searchFromCell, _searchToCell);
+                }
+            }
+            else if (_searchFromCell != null && _searchFromCell != currentCell)
+            {
+                if (_searchToCell != currentCell)
+                {
+                    _searchToCell = currentCell;
+                    HexGrid.FindPath(_searchFromCell, _searchToCell);
+                }
             }
             _previousCell = currentCell;
         }

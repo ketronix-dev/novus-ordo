@@ -10,7 +10,7 @@ public partial class HexCell : Node3D
 {
     public HexCoordinates Coordinates;
     
-    private int _distance;
+    private int _distance = int.MaxValue;
 
     public int Distance
     {
@@ -21,6 +21,11 @@ public partial class HexCell : Node3D
             UpdateDistanceLabel();
         }
     }
+
+    public HexCell PathFrom { get; set; }
+    public int SearchHeuristic { get; set; }
+    public int SearchPriority => Distance + SearchHeuristic;
+    public HexCell NextWithSamePriority { get; set; }
 
     private void UpdateDistanceLabel()
     {
@@ -48,6 +53,34 @@ public partial class HexCell : Node3D
     private bool _walled;
 
     private Label3D _label;
+    private Sprite3D _highlight;
+
+    public void DisableHighlight()
+    {
+        if (_highlight != null)
+        {
+            _highlight.Visible = false;
+        }
+    }
+
+    public void EnableHighlight(Color color)
+    {
+        if (_highlight == null)
+        {
+            _highlight = new Sprite3D
+            {
+                Texture = GD.Load<Texture2D>("res://textures/highlight.png"),
+                RotationDegrees = new Vector3(-90f, 0f, 0f),
+                Position = new Vector3(0f, 0.2f, 0f),
+                PixelSize = 0.05f,
+                NoDepthTest = true,
+                RenderPriority = 10,
+            };
+            AddChild(_highlight);
+        }
+        _highlight.Modulate = color;
+        _highlight.Visible = true;
+    }
 
     /// <summary>Which large special feature (castle/ziggurat/megaflora) this cell has, if any.</summary>
     public int SpecialIndex
