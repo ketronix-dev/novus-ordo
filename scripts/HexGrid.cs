@@ -18,6 +18,8 @@ public partial class HexGrid : Node3D
 
     public override void _Ready()
     {
+        HexMetrics.InitializeNoise();
+
         _hexMesh = GetNode<HexMesh>("HexMesh");
 
         _cells = new HexCell[Height * Width];
@@ -80,6 +82,9 @@ public partial class HexGrid : Node3D
         }
 
         cell.SetLabel(cell.Coordinates.ToStringOnSeparateLines());
+
+        // Apply elevation perturbation immediately so the grid isn't perfectly flat.
+        cell.Elevation = 0;
     }
 
     /// <summary>Return the cell under the given world-space position, or null.</summary>

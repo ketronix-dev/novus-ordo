@@ -15,11 +15,16 @@ public static class HexMetrics
     public const float InnerRadius = OuterRadius * 0.866025404f;
 
     // Fraction of the hexagon that stays a solid color; the rest is a blend ring.
-    public const float SolidFactor = 0.75f;
+    public const float SolidFactor = 0.8f;
     public const float BlendFactor = 1f - SolidFactor;
 
     // Vertical size of one elevation level.
-    public const float ElevationStep = 5f;
+    public const float ElevationStep = 3f;
+
+    // Noise-based irregularity.
+    public const float NoiseScale = 0.003f;
+    public const float CellPerturbStrength = 4f;
+    public const float ElevationPerturbStrength = 1.5f;
 
     // Terracing: each slope is split into flat terraces separated by short risers.
     public const int TerracesPerSlope = 2;
@@ -101,5 +106,85 @@ public static class HexMetrics
             return HexEdgeType.Slope;
         }
         return HexEdgeType.Cliff;
+    }
+
+    // --- Noise --------------------------------------------------------------
+    // A 4-channel tiling-friendly Perlin noise image, generated once. Sampled
+    // bilinearly to perturb vertices reproducibly (same edit -> same result).
+
+    private const int NoiseSize = 512;
+    private static Color[] _noise;
+
+    public static void InitializeNoise(int seed = 1337)
+    {
+        if (_noise != null)
+        {
+            return;
+        }
+
+        var generators = new FastNoiseLite[4];
+        for (int c = 0; c < 4; c++)
+        {
+            generators[c] = new FastNoiseLite
+            {
+                NoiseType = FastNoiseLite.NoiseTypeEnum.Perlin,
+                Seed = seed + c * 131,
+                Frequency = 0.02f,
+                FractalType = FastNoiseLite.FractalTypeEnum.Fbm,
+                FractalOctaves = 4,
+            };
+        }
+
+        _noise = new Color[NoiseSize * NoiseSize];
+        for (int y = 0; y < NoiseSize; y++)
+        {
+            for (int x = 0; x < NoiseSize; x++)
+            {
+                _noise[y * NoiseSize + x] = new Color(
+                    generators[0].GetNoise2D(x, y) * 0.5f + 0.5f,
+                    generators[1].GetNoise2D(x, y) * 0.5f + 0.5f,
+                    generators[2].GetNoise2D(x, y) * 0.5f + 0.5f,
+                    generators[3].GetNoise2D(x, y) * 0.5f + 0.5f);
+            }
+        }
+    }
+
+    /// <summary>Sample four noise channels at a world position (XZ plane).</summary>
+    public static Vector4 SampleNoise(Vector3 position)
+    {
+        InitializeNoise();
+        return SampleBilinear(position.X * NoiseScale, position.Z * NoiseScale);
+    }
+
+    private static Vector4 SampleBilinear(float u, float v)
+    {
+        u = Wrap01(u) * NoiseSize - 0.5f;
+        v = Wrap01(v) * NoiseSize - 0.5f;
+        int x0 = Mathf.FloorToInt(u);
+        int y0 = Mathf.FloorToInt(v);
+        float tx = u - x0;
+        float ty = v - y0;
+
+        Color c00 = Texel(x0, y0);
+        Color c10 = Texel(x0 + 1, y0);
+        Color c01 = Texel(x0, y0 + 1);
+        Color c11 = Texel(x0 + 1, y0 + 1);
+        Color top = c00.Lerp(c10, tx);
+        Color bottom = c01.Lerp(c11, tx);
+        Color c = top.Lerp(bottom, ty);
+        return new Vector4(c.R, c.G, c.B, c.A);
+    }
+
+    private static Color Texel(int x, int y)
+    {
+        x = ((x % NoiseSize) + NoiseSize) % NoiseSize;
+        y = ((y % NoiseSize) + NoiseSize) % NoiseSize;
+        return _noise[y * NoiseSize + x];
+    }
+
+    private static float Wrap01(float value)
+    {
+        value %= 1f;
+        return value < 0f ? value + 1f : value;
     }
 }

@@ -26,6 +26,7 @@ public partial class HexCell : Node3D
             _elevation = value;
             Vector3 p = Position;
             p.Y = value * HexMetrics.ElevationStep;
+            p.Y += (HexMetrics.SampleNoise(p).Y * 2f - 1f) * HexMetrics.ElevationPerturbStrength;
             Position = p;
         }
     }
