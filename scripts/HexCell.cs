@@ -23,6 +23,8 @@ public partial class HexCell : Node3D
     private bool _hasIncomingRiver, _hasOutgoingRiver;
     private HexDirection _incomingRiver, _outgoingRiver;
 
+    private readonly bool[] _roads = new bool[6];
+
     private Label3D _label;
 
     public bool HasIncomingRiver => _hasIncomingRiver;
@@ -43,6 +45,62 @@ public partial class HexCell : Node3D
 
     public float RiverSurfaceY =>
         (_elevation + HexMetrics.RiverSurfaceElevationOffset) * HexMetrics.ElevationStep;
+
+    public HexDirection RiverBeginOrEndDirection =>
+        _hasIncomingRiver ? _incomingRiver : _outgoingRiver;
+
+    public bool HasRoadThroughEdge(HexDirection direction) => _roads[(int)direction];
+
+    public bool HasRoads
+    {
+        get
+        {
+            for (int i = 0; i < _roads.Length; i++)
+            {
+                if (_roads[i])
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    public int GetElevationDifference(HexDirection direction)
+    {
+        int difference = _elevation - GetNeighbor(direction).Elevation;
+        return difference >= 0 ? difference : -difference;
+    }
+
+    public void AddRoad(HexDirection direction)
+    {
+        if (!_roads[(int)direction] &&
+            !HasRiverThroughEdge(direction) &&
+            GetElevationDifference(direction) <= 1)
+        {
+            SetRoad((int)direction, true);
+        }
+    }
+
+    public void RemoveRoads()
+    {
+        for (int i = 0; i < _roads.Length; i++)
+        {
+            if (_roads[i])
+            {
+                SetRoad(i, false);
+            }
+        }
+    }
+
+    private void SetRoad(int index, bool state)
+    {
+        _roads[index] = state;
+        HexCell neighbor = _neighbors[index];
+        neighbor._roads[(int)((HexDirection)index).Opposite()] = state;
+        neighbor.RefreshSelfOnly();
+        RefreshSelfOnly();
+    }
 
     public Color Color
     {
@@ -82,6 +140,15 @@ public partial class HexCell : Node3D
             if (_hasIncomingRiver && _elevation > GetNeighbor(_incomingRiver).Elevation)
             {
                 RemoveIncomingRiver();
+            }
+
+            // Roads can't span too-steep connections.
+            for (int i = 0; i < _roads.Length; i++)
+            {
+                if (_roads[i] && GetElevationDifference((HexDirection)i) > 1)
+                {
+                    SetRoad(i, false);
+                }
             }
 
             Refresh();
@@ -143,12 +210,13 @@ public partial class HexCell : Node3D
 
         _hasOutgoingRiver = true;
         _outgoingRiver = direction;
-        RefreshSelfOnly();
 
         neighbor.RemoveIncomingRiver();
         neighbor._hasIncomingRiver = true;
         neighbor._incomingRiver = direction.Opposite();
-        neighbor.RefreshSelfOnly();
+
+        // A river washes away any road along its channel; SetRoad refreshes both.
+        SetRoad((int)direction, false);
     }
 
     public HexEdgeType GetEdgeType(HexDirection direction)
