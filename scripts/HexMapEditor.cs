@@ -12,6 +12,9 @@ public partial class HexMapEditor : Node
     [Export] public HexGrid HexGrid;
 
     [Export] public NodePath HexGridPath = "../HexGrid";
+    [Export] public NodePath GameUIPath = "../HexGameUI";
+
+    private HexGameUI _gameUI;
 
     private enum OptionalToggle { Ignore, Yes, No }
 
@@ -39,14 +42,16 @@ public partial class HexMapEditor : Node
     private bool _isDrag;
     private HexDirection _dragDirection;
     private HexCell _previousCell;
-    private HexCell _searchFromCell;
-    private HexCell _searchToCell;
 
     public override void _Ready()
     {
         if (HexGrid == null && !HexGridPath.IsEmpty)
         {
             HexGrid = GetNodeOrNull<HexGrid>(HexGridPath);
+        }
+        if (!GameUIPath.IsEmpty)
+        {
+            _gameUI = GetNodeOrNull<HexGameUI>(GameUIPath);
         }
         HexGridChunk.SetShowGrid(false);
     }
@@ -334,6 +339,9 @@ public partial class HexMapEditor : Node
     {
         _editMode = toggle;
         HexGrid?.ShowUI(!toggle);
+        // Hand input ownership to the game UI when not editing (unit selection /
+        // pathfinding), and take it back when editing (painting).
+        _gameUI?.SetEditMode(toggle);
     }
 
     public void ShowGrid(bool visible)

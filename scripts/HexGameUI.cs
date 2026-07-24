@@ -42,6 +42,10 @@ public partial class HexGameUI : Node
         {
             Grid = GetNodeOrNull<HexGrid>(GridPath);
         }
+        // The editor starts in edit mode, so game-UI input is off until
+        // HexMapEditor.SetEditMode(false) hands control over.
+        SetProcess(false);
+        SetProcessUnhandledInput(false);
     }
 
     public override void _UnhandledInput(InputEvent @event)
@@ -101,7 +105,7 @@ public partial class HexGameUI : Node
         if (Grid == null) return;
         if (Grid.HasPath && _selectedUnit != null)
         {
-            _selectedUnit.Location = _currentCell;
+            _selectedUnit.Travel(Grid.GetPath());
             Grid.ClearPath();
         }
     }
