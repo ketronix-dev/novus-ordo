@@ -27,8 +27,22 @@ public partial class HexCell : Node3D
     private readonly bool[] _roads = new bool[6];
 
     private int _urbanLevel, _farmLevel, _plantLevel;
+    private bool _walled;
 
     private Label3D _label;
+
+    public bool Walled
+    {
+        get => _walled;
+        set
+        {
+            if (_walled != value)
+            {
+                _walled = value;
+                Refresh();
+            }
+        }
+    }
 
     public int UrbanLevel
     {
