@@ -34,7 +34,11 @@ public static class HexMetrics
 
     // River channel depth and water surface, expressed as elevation offsets.
     public const float StreamBedElevationOffset = -1.75f;
-    public const float RiverSurfaceElevationOffset = -0.5f;
+    public const float WaterElevationOffset = -0.5f;
+
+    // Water hexagons are smaller than solid hexagons so shore strips are wide.
+    public const float WaterFactor = 0.6f;
+    public const float WaterBlendFactor = 1f - WaterFactor;
 
     // Terracing: each slope is split into flat terraces separated by short risers.
     public const int TerracesPerSlope = 2;
@@ -88,6 +92,21 @@ public static class HexMetrics
     public static Vector3 GetSolidEdgeMiddle(HexDirection direction)
     {
         return (Corners[(int)direction] + Corners[(int)direction + 1]) * (0.5f * SolidFactor);
+    }
+
+    public static Vector3 GetFirstWaterCorner(HexDirection direction)
+    {
+        return Corners[(int)direction] * WaterFactor;
+    }
+
+    public static Vector3 GetSecondWaterCorner(HexDirection direction)
+    {
+        return Corners[(int)direction + 1] * WaterFactor;
+    }
+
+    public static Vector3 GetWaterBridge(HexDirection direction)
+    {
+        return (Corners[(int)direction] + Corners[(int)direction + 1]) * WaterBlendFactor;
     }
 
     /// <summary>Perturb a point in the XZ plane using the noise source.</summary>

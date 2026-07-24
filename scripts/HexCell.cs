@@ -19,6 +19,7 @@ public partial class HexCell : Node3D
     // always triggers a refresh.
     private int _elevation = int.MinValue;
     private Color _color;
+    private int _waterLevel;
 
     private bool _hasIncomingRiver, _hasOutgoingRiver;
     private HexDirection _incomingRiver, _outgoingRiver;
@@ -44,7 +45,27 @@ public partial class HexCell : Node3D
         (_elevation + HexMetrics.StreamBedElevationOffset) * HexMetrics.ElevationStep;
 
     public float RiverSurfaceY =>
-        (_elevation + HexMetrics.RiverSurfaceElevationOffset) * HexMetrics.ElevationStep;
+        (_elevation + HexMetrics.WaterElevationOffset) * HexMetrics.ElevationStep;
+
+    public int WaterLevel
+    {
+        get => _waterLevel;
+        set
+        {
+            if (_waterLevel == value)
+            {
+                return;
+            }
+            _waterLevel = value;
+            ValidateRivers();
+            Refresh();
+        }
+    }
+
+    public bool IsUnderwater => _waterLevel > _elevation;
+
+    public float WaterSurfaceY =>
+        (_waterLevel + HexMetrics.WaterElevationOffset) * HexMetrics.ElevationStep;
 
     public HexDirection RiverBeginOrEndDirection =>
         _hasIncomingRiver ? _incomingRiver : _outgoingRiver;
@@ -132,15 +153,7 @@ public partial class HexCell : Node3D
             p.Y += (HexMetrics.SampleNoise(p).Y * 2f - 1f) * HexMetrics.ElevationPerturbStrength;
             Position = p;
 
-            // Rivers can only flow downhill; drop any that became invalid.
-            if (_hasOutgoingRiver && _elevation < GetNeighbor(_outgoingRiver).Elevation)
-            {
-                RemoveOutgoingRiver();
-            }
-            if (_hasIncomingRiver && _elevation > GetNeighbor(_incomingRiver).Elevation)
-            {
-                RemoveIncomingRiver();
-            }
+            ValidateRivers();
 
             // Roads can't span too-steep connections.
             for (int i = 0; i < _roads.Length; i++)
@@ -152,6 +165,25 @@ public partial class HexCell : Node3D
             }
 
             Refresh();
+        }
+    }
+
+    /// <summary>A river may flow to a lower/equal neighbor, or out onto a lake surface.</summary>
+    private bool IsValidRiverDestination(HexCell neighbor)
+    {
+        return neighbor != null &&
+               (_elevation >= neighbor.Elevation || _waterLevel == neighbor.Elevation);
+    }
+
+    private void ValidateRivers()
+    {
+        if (_hasOutgoingRiver && !IsValidRiverDestination(GetNeighbor(_outgoingRiver)))
+        {
+            RemoveOutgoingRiver();
+        }
+        if (_hasIncomingRiver && !GetNeighbor(_incomingRiver).IsValidRiverDestination(this))
+        {
+            RemoveIncomingRiver();
         }
     }
 
@@ -197,7 +229,7 @@ public partial class HexCell : Node3D
         }
 
         HexCell neighbor = GetNeighbor(direction);
-        if (neighbor == null || _elevation < neighbor.Elevation)
+        if (!IsValidRiverDestination(neighbor))
         {
             return;
         }

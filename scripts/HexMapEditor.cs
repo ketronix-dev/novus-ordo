@@ -17,8 +17,10 @@ public partial class HexMapEditor : Node
 
     private Color _activeColor = Godot.Colors.White;
     private int _activeElevation;
+    private int _activeWaterLevel;
     private bool _applyColor = true;
     private bool _applyElevation = true;
+    private bool _applyWaterLevel = true;
     private int _brushSize;
 
     private OptionalToggle _riverMode = OptionalToggle.Ignore;
@@ -152,6 +154,10 @@ public partial class HexMapEditor : Node
         {
             cell.Elevation = _activeElevation;
         }
+        if (_applyWaterLevel)
+        {
+            cell.WaterLevel = _activeWaterLevel;
+        }
         if (_riverMode == OptionalToggle.No)
         {
             cell.RemoveRiver();
@@ -201,6 +207,16 @@ public partial class HexMapEditor : Node
     public void SetElevation(float elevation)
     {
         _activeElevation = (int)elevation;
+    }
+
+    public void SetApplyWaterLevel(bool apply)
+    {
+        _applyWaterLevel = apply;
+    }
+
+    public void SetWaterLevel(float level)
+    {
+        _activeWaterLevel = (int)level;
     }
 
     public void SetApplyElevation(bool apply)

@@ -52,6 +52,19 @@ func _ready() -> void:
 	elev_slider.value_changed.connect(_on_elevation_changed.bind(elev_label))
 	vbox.add_child(elev_slider)
 
+	# Water level.
+	var water_toggle := CheckBox.new()
+	water_toggle.text = "Apply water"
+	water_toggle.button_pressed = true
+	water_toggle.toggled.connect(_on_apply_water)
+	vbox.add_child(water_toggle)
+
+	var water_label := _label("Water: 0")
+	vbox.add_child(water_label)
+	var water_slider := _slider(0, 6, 1, 0)
+	water_slider.value_changed.connect(_on_water_changed.bind(water_label))
+	vbox.add_child(water_slider)
+
 	# Brush size.
 	var brush_label := _label("Brush: 0")
 	vbox.add_child(brush_label)
@@ -135,6 +148,17 @@ func _on_elevation_changed(value: float, label: Label) -> void:
 	label.text = "Elevation: %d" % int(value)
 	if _editor != null:
 		_editor.SetElevation(value)
+
+
+func _on_apply_water(pressed: bool) -> void:
+	if _editor != null:
+		_editor.SetApplyWaterLevel(pressed)
+
+
+func _on_water_changed(value: float, label: Label) -> void:
+	label.text = "Water: %d" % int(value)
+	if _editor != null:
+		_editor.SetWaterLevel(value)
 
 
 func _on_brush_changed(value: float, label: Label) -> void:
