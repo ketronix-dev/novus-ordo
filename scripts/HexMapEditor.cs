@@ -270,53 +270,107 @@ public partial class HexMapEditor : Node
         HexGrid?.ShowUI(visible);
     }
 
-    // --- Save / Load --------------------------------------------------------
+    // --- Save / Load / Map management --------------------------------------
 
-    private const string SavePath = "user://test.map";
+    private const string MapDir = "user://maps/";
 
-    public void Save()
+    public void SetCameraLocked(bool locked)
     {
+        HexMapCamera.Locked = locked;
+    }
+
+    public void CreateNewMap(int x, int z)
+    {
+        if (HexGrid.CreateMap(x, z))
+        {
+            HexMapCamera.ValidatePosition();
+            HexGrid.ShowUI(false);
+        }
+    }
+
+    /// <summary>Save the current map to user://maps/&lt;name&gt;.map (format version 1).</summary>
+    public void SaveMap(string mapName)
+    {
+        if (string.IsNullOrEmpty(mapName))
+        {
+            return;
+        }
+        DirAccess.MakeDirRecursiveAbsolute(MapDir);
+
         using var memory = new System.IO.MemoryStream();
         using (var writer = new System.IO.BinaryWriter(memory))
         {
-            writer.Write(0); // format version header
+            writer.Write(1); // format version 1 (includes map size)
             HexGrid.Save(writer);
         }
         byte[] data = memory.ToArray();
 
-        using var file = FileAccess.Open(SavePath, FileAccess.ModeFlags.Write);
+        string path = MapDir + mapName + ".map";
+        using var file = FileAccess.Open(path, FileAccess.ModeFlags.Write);
         if (file == null)
         {
-            GD.PushError($"Could not open {SavePath} for writing: {FileAccess.GetOpenError()}");
+            GD.PushError($"Could not write {path}: {FileAccess.GetOpenError()}");
             return;
         }
         file.StoreBuffer(data);
-        GD.Print($"Saved map ({data.Length} bytes) to {ProjectSettings.GlobalizePath(SavePath)}");
+        GD.Print($"Saved map '{mapName}' ({data.Length} bytes).");
     }
 
-    public void Load()
+    public void LoadMap(string mapName)
     {
-        if (!FileAccess.FileExists(SavePath))
+        string path = MapDir + mapName + ".map";
+        if (!FileAccess.FileExists(path))
         {
-            GD.PushWarning($"No save file at {SavePath}");
+            GD.PushError($"File does not exist: {path}");
             return;
         }
 
-        using var file = FileAccess.Open(SavePath, FileAccess.ModeFlags.Read);
+        using var file = FileAccess.Open(path, FileAccess.ModeFlags.Read);
         byte[] data = file.GetBuffer((long)file.GetLength());
 
         using var memory = new System.IO.MemoryStream(data);
         using var reader = new System.IO.BinaryReader(memory);
         int header = reader.ReadInt32();
-        if (header == 0)
+        if (header <= 1)
         {
-            HexGrid.Load(reader);
-            GD.Print("Loaded map.");
+            HexGrid.Load(reader, header);
+            HexMapCamera.ValidatePosition();
+            HexGrid.ShowUI(false);
+            GD.Print($"Loaded map '{mapName}'.");
         }
         else
         {
             GD.PushWarning($"Unknown map format {header}");
         }
+    }
+
+    public void DeleteMap(string mapName)
+    {
+        string path = MapDir + mapName + ".map";
+        if (FileAccess.FileExists(path))
+        {
+            DirAccess.RemoveAbsolute(path);
+        }
+    }
+
+    /// <summary>Sorted list of saved map names (without extension) for the file menu.</summary>
+    public string[] ListMaps()
+    {
+        DirAccess.MakeDirRecursiveAbsolute(MapDir);
+        var names = new System.Collections.Generic.List<string>();
+        using DirAccess dir = DirAccess.Open(MapDir);
+        if (dir != null)
+        {
+            foreach (string f in dir.GetFiles())
+            {
+                if (f.EndsWith(".map"))
+                {
+                    names.Add(f.Substring(0, f.Length - 4));
+                }
+            }
+        }
+        names.Sort();
+        return names.ToArray();
     }
 
     private bool IsPointerOverGui()

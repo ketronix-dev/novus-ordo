@@ -24,8 +24,29 @@ public partial class HexMapCamera : Node3D
     private float _zoom = 1f;
     private float _rotationAngle;
 
+    private static HexMapCamera _instance;
+
+    /// <summary>Lock camera controls (e.g. while a modal menu is open).</summary>
+    public static bool Locked
+    {
+        set
+        {
+            if (_instance != null)
+            {
+                _instance.SetProcess(!value);
+            }
+        }
+    }
+
+    /// <summary>Re-clamp the camera to the current map bounds (after resizing).</summary>
+    public static void ValidatePosition()
+    {
+        _instance?.AdjustPosition(0f, 0f, 0f);
+    }
+
     public override void _Ready()
     {
+        _instance = this;
         _swivel = GetNode<Node3D>("Swivel");
         _stick = GetNode<Node3D>("Swivel/Stick");
         if (Grid == null && !GridPath.IsEmpty)
@@ -38,8 +59,8 @@ public partial class HexMapCamera : Node3D
         // Start looking near the map center.
         if (Grid != null)
         {
-            float xMax = (Grid.ChunkCountX * HexMetrics.ChunkSizeX - 0.5f) * (2f * HexMetrics.InnerRadius);
-            float zMax = (Grid.ChunkCountZ * HexMetrics.ChunkSizeZ - 1f) * (1.5f * HexMetrics.OuterRadius);
+            float xMax = (Grid.CellCountXValue - 0.5f) * (2f * HexMetrics.InnerRadius);
+            float zMax = (Grid.CellCountZValue - 1f) * (1.5f * HexMetrics.OuterRadius);
             Position = new Vector3(xMax * 0.5f, 0f, zMax * 0.5f);
         }
     }
@@ -129,10 +150,10 @@ public partial class HexMapCamera : Node3D
 
     private Vector3 ClampPosition(Vector3 position)
     {
-        float xMax = (Grid.ChunkCountX * HexMetrics.ChunkSizeX - 0.5f) * (2f * HexMetrics.InnerRadius);
+        float xMax = (Grid.CellCountXValue - 0.5f) * (2f * HexMetrics.InnerRadius);
         position.X = Mathf.Clamp(position.X, 0f, xMax);
 
-        float zMax = (Grid.ChunkCountZ * HexMetrics.ChunkSizeZ - 1f) * (1.5f * HexMetrics.OuterRadius);
+        float zMax = (Grid.CellCountZValue - 1f) * (1.5f * HexMetrics.OuterRadius);
         position.Z = Mathf.Clamp(position.Z, 0f, zMax);
 
         return position;
