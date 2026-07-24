@@ -6,10 +6,14 @@ public partial class HexUnit : Node3D
 {
     private const float TravelSpeed = 4f;
     private const float RotationSpeed = 180f; // degrees per second
+    private const int VisionRange = 3;
 
     private HexCell _location;
     private float _orientation;
     private System.Collections.Generic.List<HexCell> _pathToTravel;
+
+    /// <summary>The grid this unit belongs to; used to grant/revoke cell visibility.</summary>
+    public HexGrid Grid { get; set; }
 
     public HexCell Location
     {
@@ -18,12 +22,14 @@ public partial class HexUnit : Node3D
         {
             if (_location != null)
             {
+                Grid?.DecreaseVisibility(_location, VisionRange);
                 _location.Unit = null;
             }
             _location = value;
             if (value != null)
             {
                 value.Unit = this;
+                Grid?.IncreaseVisibility(value, VisionRange);
                 Position = value.Position;
             }
         }
@@ -82,6 +88,10 @@ public partial class HexUnit : Node3D
     private float _rotT;
     private float _rotSpeed;
 
+    // The cell whose vision this unit currently owns while traveling. Vision
+    // walks with the unit rather than teleporting to the destination.
+    private HexCell _travelVisCell;
+
     public void Travel(System.Collections.Generic.List<HexCell> path)
     {
         if (path == null || path.Count == 0)
@@ -89,13 +99,22 @@ public partial class HexUnit : Node3D
             return;
         }
 
-        // Reserve the destination cell immediately (logical position).
-        Location = path[path.Count - 1];
+        HexCell destination = path[path.Count - 1];
+
+        // Reserve the destination cell logically WITHOUT touching vision — vision
+        // stays at the start and is walked forward during ProcessMovement.
+        if (_location != null)
+        {
+            _location.Unit = null;
+        }
+        _location = destination;
+        _location.Unit = this;
         _pathToTravel = path;
+        _travelVisCell = path[0]; // vision currently owned by the start cell
 
         if (path.Count < 2)
         {
-            Position = Location.Position;
+            Position = _location.Position;
             FinishTravel();
             return;
         }
@@ -108,6 +127,21 @@ public partial class HexUnit : Node3D
         // First turn to face the next cell, then start moving.
         StartRotation(_pathToTravel[1].Position);
         SetProcess(true);
+    }
+
+    /// <summary>Move this unit's vision bubble to <paramref name="cell"/> (no-op if unchanged).</summary>
+    private void ToggleTravelVision(HexCell cell)
+    {
+        if (cell == _travelVisCell || Grid == null)
+        {
+            return;
+        }
+        if (_travelVisCell != null)
+        {
+            Grid.DecreaseVisibility(_travelVisCell, VisionRange);
+        }
+        Grid.IncreaseVisibility(cell, VisionRange);
+        _travelVisCell = cell;
     }
 
     public override void _Process(double delta)
@@ -187,6 +221,11 @@ public partial class HexUnit : Node3D
             }
         }
 
+        // Walk the vision bubble to the cell of the span we're currently on
+        // (vision index = _seg - 1, clamped to the destination).
+        int n = _pathToTravel.Count;
+        ToggleTravelVision(_pathToTravel[Mathf.Clamp(_seg - 1, 0, n - 1)]);
+
         Position = Bezier.GetPoint(_a, _b, _c, _t);
         Vector3 d = Bezier.GetDerivative(_a, _b, _c, _t);
         d.Y = 0f;
@@ -226,6 +265,11 @@ public partial class HexUnit : Node3D
         SetProcess(false);
         Position = Location.Position;
         _orientation = RotationDegrees.Y;
+
+        // Ensure the destination owns the vision when travel ends (covers the
+        // degenerate short-path case where ProcessMovement never ran).
+        ToggleTravelVision(_location);
+
         if (_pathToTravel != null)
         {
             ListPool<HexCell>.Add(_pathToTravel);
@@ -237,6 +281,7 @@ public partial class HexUnit : Node3D
     {
         if (_location != null)
         {
+            Grid?.DecreaseVisibility(_location, VisionRange);
             _location.Unit = null;
         }
         QueueFree();

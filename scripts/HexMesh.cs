@@ -11,12 +11,13 @@ namespace NovusOrdo;
 public partial class HexMesh : MeshInstance3D
 {
     public bool UseCollider = false;
-    public bool UseColors = false;
+    public bool UseCellData = false;
     public bool UseUv = false;
     public bool UseUv2 = false;
 
     private List<Vector3> _vertices;
-    private List<Color> _colors;
+    private List<Vector3> _cellIndices;
+    private List<Color> _cellWeights;
     private List<Vector2> _uvs;
     private List<Vector2> _uv2s;
     private List<int> _triangles;
@@ -39,9 +40,10 @@ public partial class HexMesh : MeshInstance3D
     {
         _vertices = ListPool<Vector3>.Get();
         _triangles = ListPool<int>.Get();
-        if (UseColors)
+        if (UseCellData)
         {
-            _colors = ListPool<Color>.Get();
+            _cellWeights = ListPool<Color>.Get();
+            _cellIndices = ListPool<Vector3>.Get();
         }
         if (UseUv)
         {
@@ -62,9 +64,20 @@ public partial class HexMesh : MeshInstance3D
             arrays.Resize((int)Mesh.ArrayType.Max);
             arrays[(int)Mesh.ArrayType.Vertex] = _vertices.ToArray();
             arrays[(int)Mesh.ArrayType.Normal] = ComputeNormals(_vertices, _triangles);
-            if (UseColors)
+            if (UseCellData)
             {
-                arrays[(int)Mesh.ArrayType.Color] = _colors.ToArray();
+                // Weights ride the vertex COLOR channel; the three cell indices
+                // ride CUSTOM0 (RGBA float) so UV/UV2 stay free for textures.
+                arrays[(int)Mesh.ArrayType.Color] = _cellWeights.ToArray();
+                var custom = new float[_cellIndices.Count * 4];
+                for (int i = 0; i < _cellIndices.Count; i++)
+                {
+                    custom[i * 4] = _cellIndices[i].X;
+                    custom[i * 4 + 1] = _cellIndices[i].Y;
+                    custom[i * 4 + 2] = _cellIndices[i].Z;
+                    custom[i * 4 + 3] = 0f;
+                }
+                arrays[(int)Mesh.ArrayType.Custom0] = custom;
             }
             if (UseUv)
             {
@@ -75,7 +88,13 @@ public partial class HexMesh : MeshInstance3D
                 arrays[(int)Mesh.ArrayType.TexUV2] = _uv2s.ToArray();
             }
             arrays[(int)Mesh.ArrayType.Index] = _triangles.ToArray();
-            arrayMesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
+
+            // CUSTOM0 needs its format declared in the surface flags: RGBA float
+            // = ARRAY_CUSTOM_RGBA_FLOAT (7), shifted by ARRAY_FORMAT_CUSTOM0_SHIFT (13).
+            var flags = (Mesh.ArrayFormat)((ulong)7 << 13);
+            arrayMesh.AddSurfaceFromArrays(
+                Mesh.PrimitiveType.Triangles, arrays,
+                flags: UseCellData ? flags : (Mesh.ArrayFormat)0);
         }
         Mesh = arrayMesh;
 
@@ -86,9 +105,10 @@ public partial class HexMesh : MeshInstance3D
 
         ListPool<Vector3>.Add(_vertices);
         ListPool<int>.Add(_triangles);
-        if (UseColors)
+        if (UseCellData)
         {
-            ListPool<Color>.Add(_colors);
+            ListPool<Color>.Add(_cellWeights);
+            ListPool<Vector3>.Add(_cellIndices);
         }
         if (UseUv)
         {
@@ -154,44 +174,43 @@ public partial class HexMesh : MeshInstance3D
         _triangles.Add(index + 2);
     }
 
-    // --- Colors -------------------------------------------------------------
+    // --- Cell data (indices in CUSTOM0, blend weights in COLOR) --------------
 
-    public void AddTriangleColor(Color color)
+    public void AddTriangleCellData(Vector3 indices, Color weights1, Color weights2, Color weights3)
     {
-        _colors.Add(color);
-        _colors.Add(color);
-        _colors.Add(color);
+        _cellIndices.Add(indices);
+        _cellIndices.Add(indices);
+        _cellIndices.Add(indices);
+        _cellWeights.Add(weights1);
+        _cellWeights.Add(weights2);
+        _cellWeights.Add(weights3);
     }
 
-    public void AddTriangleColor(Color c1, Color c2, Color c3)
+    public void AddTriangleCellData(Vector3 indices, Color weights)
     {
-        _colors.Add(c1);
-        _colors.Add(c2);
-        _colors.Add(c3);
+        AddTriangleCellData(indices, weights, weights, weights);
     }
 
-    public void AddQuadColor(Color color)
+    public void AddQuadCellData(Vector3 indices, Color weights1, Color weights2, Color weights3, Color weights4)
     {
-        _colors.Add(color);
-        _colors.Add(color);
-        _colors.Add(color);
-        _colors.Add(color);
+        _cellIndices.Add(indices);
+        _cellIndices.Add(indices);
+        _cellIndices.Add(indices);
+        _cellIndices.Add(indices);
+        _cellWeights.Add(weights1);
+        _cellWeights.Add(weights2);
+        _cellWeights.Add(weights3);
+        _cellWeights.Add(weights4);
     }
 
-    public void AddQuadColor(Color c1, Color c2)
+    public void AddQuadCellData(Vector3 indices, Color weights1, Color weights2)
     {
-        _colors.Add(c1);
-        _colors.Add(c1);
-        _colors.Add(c2);
-        _colors.Add(c2);
+        AddQuadCellData(indices, weights1, weights1, weights2, weights2);
     }
 
-    public void AddQuadColor(Color c1, Color c2, Color c3, Color c4)
+    public void AddQuadCellData(Vector3 indices, Color weights)
     {
-        _colors.Add(c1);
-        _colors.Add(c2);
-        _colors.Add(c3);
-        _colors.Add(c4);
+        AddQuadCellData(indices, weights, weights, weights, weights);
     }
 
     // --- UVs ----------------------------------------------------------------
@@ -217,25 +236,6 @@ public partial class HexMesh : MeshInstance3D
         _uvs.Add(new Vector2(uMax, vMin));
         _uvs.Add(new Vector2(uMin, vMax));
         _uvs.Add(new Vector2(uMax, vMax));
-    }
-
-    // Terrain type indices per vertex (index1,index2 in UV, index3 in UV2.x).
-    public void AddTriangleTerrainTypes(Vector3 types)
-    {
-        for (int i = 0; i < 3; i++)
-        {
-            _uvs.Add(new Vector2(types.X, types.Y));
-            _uv2s.Add(new Vector2(types.Z, 0f));
-        }
-    }
-
-    public void AddQuadTerrainTypes(Vector3 types)
-    {
-        for (int i = 0; i < 4; i++)
-        {
-            _uvs.Add(new Vector2(types.X, types.Y));
-            _uv2s.Add(new Vector2(types.Z, 0f));
-        }
     }
 
     public void AddTriangleUV2(Vector2 uv1, Vector2 uv2, Vector2 uv3)
