@@ -3,19 +3,29 @@ using Godot;
 namespace NovusOrdo;
 
 /// <summary>
-/// Four vertices along a cell edge, ordered clockwise. Subdividing edges this
-/// way adds local variety once vertices are perturbed.
+/// Five vertices along a cell edge, ordered clockwise. The middle vertex (V3)
+/// lets us carve a river channel down the center of an edge.
 /// </summary>
 public struct EdgeVertices
 {
-    public Vector3 V1, V2, V3, V4;
+    public Vector3 V1, V2, V3, V4, V5;
 
     public EdgeVertices(Vector3 corner1, Vector3 corner2)
     {
         V1 = corner1;
-        V2 = corner1.Lerp(corner2, 1f / 3f);
-        V3 = corner1.Lerp(corner2, 2f / 3f);
-        V4 = corner2;
+        V2 = corner1.Lerp(corner2, 0.25f);
+        V3 = corner1.Lerp(corner2, 0.5f);
+        V4 = corner1.Lerp(corner2, 0.75f);
+        V5 = corner2;
+    }
+
+    public EdgeVertices(Vector3 corner1, Vector3 corner2, float outerStep)
+    {
+        V1 = corner1;
+        V2 = corner1.Lerp(corner2, outerStep);
+        V3 = corner1.Lerp(corner2, 0.5f);
+        V4 = corner1.Lerp(corner2, 1f - outerStep);
+        V5 = corner2;
     }
 
     public static EdgeVertices TerraceLerp(EdgeVertices a, EdgeVertices b, int step)
@@ -25,6 +35,7 @@ public struct EdgeVertices
         result.V2 = HexMetrics.TerraceLerp(a.V2, b.V2, step);
         result.V3 = HexMetrics.TerraceLerp(a.V3, b.V3, step);
         result.V4 = HexMetrics.TerraceLerp(a.V4, b.V4, step);
+        result.V5 = HexMetrics.TerraceLerp(a.V5, b.V5, step);
         return result;
     }
 }

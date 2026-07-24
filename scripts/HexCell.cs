@@ -20,7 +20,29 @@ public partial class HexCell : Node3D
     private int _elevation = int.MinValue;
     private Color _color;
 
+    private bool _hasIncomingRiver, _hasOutgoingRiver;
+    private HexDirection _incomingRiver, _outgoingRiver;
+
     private Label3D _label;
+
+    public bool HasIncomingRiver => _hasIncomingRiver;
+    public bool HasOutgoingRiver => _hasOutgoingRiver;
+    public HexDirection IncomingRiver => _incomingRiver;
+    public HexDirection OutgoingRiver => _outgoingRiver;
+    public bool HasRiver => _hasIncomingRiver || _hasOutgoingRiver;
+    public bool HasRiverBeginOrEnd => _hasIncomingRiver != _hasOutgoingRiver;
+
+    public bool HasRiverThroughEdge(HexDirection direction)
+    {
+        return (_hasIncomingRiver && _incomingRiver == direction) ||
+               (_hasOutgoingRiver && _outgoingRiver == direction);
+    }
+
+    public float StreamBedY =>
+        (_elevation + HexMetrics.StreamBedElevationOffset) * HexMetrics.ElevationStep;
+
+    public float RiverSurfaceY =>
+        (_elevation + HexMetrics.RiverSurfaceElevationOffset) * HexMetrics.ElevationStep;
 
     public Color Color
     {
@@ -51,8 +73,82 @@ public partial class HexCell : Node3D
             p.Y = value * HexMetrics.ElevationStep;
             p.Y += (HexMetrics.SampleNoise(p).Y * 2f - 1f) * HexMetrics.ElevationPerturbStrength;
             Position = p;
+
+            // Rivers can only flow downhill; drop any that became invalid.
+            if (_hasOutgoingRiver && _elevation < GetNeighbor(_outgoingRiver).Elevation)
+            {
+                RemoveOutgoingRiver();
+            }
+            if (_hasIncomingRiver && _elevation > GetNeighbor(_incomingRiver).Elevation)
+            {
+                RemoveIncomingRiver();
+            }
+
             Refresh();
         }
+    }
+
+    public void RemoveRiver()
+    {
+        RemoveOutgoingRiver();
+        RemoveIncomingRiver();
+    }
+
+    public void RemoveOutgoingRiver()
+    {
+        if (!_hasOutgoingRiver)
+        {
+            return;
+        }
+        _hasOutgoingRiver = false;
+        RefreshSelfOnly();
+
+        HexCell neighbor = GetNeighbor(_outgoingRiver);
+        neighbor._hasIncomingRiver = false;
+        neighbor.RefreshSelfOnly();
+    }
+
+    public void RemoveIncomingRiver()
+    {
+        if (!_hasIncomingRiver)
+        {
+            return;
+        }
+        _hasIncomingRiver = false;
+        RefreshSelfOnly();
+
+        HexCell neighbor = GetNeighbor(_incomingRiver);
+        neighbor._hasOutgoingRiver = false;
+        neighbor.RefreshSelfOnly();
+    }
+
+    public void SetOutgoingRiver(HexDirection direction)
+    {
+        if (_hasOutgoingRiver && _outgoingRiver == direction)
+        {
+            return;
+        }
+
+        HexCell neighbor = GetNeighbor(direction);
+        if (neighbor == null || _elevation < neighbor.Elevation)
+        {
+            return;
+        }
+
+        RemoveOutgoingRiver();
+        if (_hasIncomingRiver && _incomingRiver == direction)
+        {
+            RemoveIncomingRiver();
+        }
+
+        _hasOutgoingRiver = true;
+        _outgoingRiver = direction;
+        RefreshSelfOnly();
+
+        neighbor.RemoveIncomingRiver();
+        neighbor._hasIncomingRiver = true;
+        neighbor._incomingRiver = direction.Opposite();
+        neighbor.RefreshSelfOnly();
     }
 
     public HexEdgeType GetEdgeType(HexDirection direction)
@@ -92,6 +188,12 @@ public partial class HexCell : Node3D
                 neighbor.Chunk.Refresh();
             }
         }
+    }
+
+    /// <summary>Refresh only this cell's chunk (used for river-only changes).</summary>
+    private void RefreshSelfOnly()
+    {
+        Chunk?.Refresh();
     }
 
     public void SetLabelVisible(bool visible)

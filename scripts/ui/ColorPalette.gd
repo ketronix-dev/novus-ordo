@@ -59,6 +59,23 @@ func _ready() -> void:
 	brush_slider.value_changed.connect(_on_brush_changed.bind(brush_label))
 	vbox.add_child(brush_slider)
 
+	# River mode.
+	vbox.add_child(_label("River"))
+	var river_row := HBoxContainer.new()
+	vbox.add_child(river_row)
+	var river_group := ButtonGroup.new()
+	var river_modes := ["Ignore", "Yes", "No"]
+	for i in river_modes.size():
+		var rb := Button.new()
+		rb.toggle_mode = true
+		rb.button_group = river_group
+		rb.text = river_modes[i]
+		rb.custom_minimum_size = Vector2(42, 24)
+		if i == 0:
+			rb.button_pressed = true
+		rb.pressed.connect(_on_river_mode.bind(i))
+		river_row.add_child(rb)
+
 	# Labels.
 	var labels_toggle := CheckBox.new()
 	labels_toggle.text = "Show labels"
@@ -108,6 +125,11 @@ func _on_brush_changed(value: float, label: Label) -> void:
 	label.text = "Brush: %d" % int(value)
 	if _editor != null:
 		_editor.SetBrushSize(value)
+
+
+func _on_river_mode(mode: int) -> void:
+	if _editor != null:
+		_editor.SetRiverMode(mode)
 
 
 func _on_show_labels(pressed: bool) -> void:
