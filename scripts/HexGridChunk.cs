@@ -12,10 +12,12 @@ public partial class HexGridChunk : Node3D
     private HexCell[] _cells;
     private HexMesh _terrain;
     private HexMesh _rivers;
+    private HexMesh _roads;
     private bool _dirty;
 
     private static StandardMaterial3D _terrainMaterial;
     private static ShaderMaterial _riverMaterial;
+    private static ShaderMaterial _roadMaterial;
 
     public override void _Ready()
     {
@@ -30,6 +32,10 @@ public partial class HexGridChunk : Node3D
         _rivers = new HexMesh { UseCollider = false, UseColors = false, UseUv = true };
         AddChild(_rivers);
         _rivers.MaterialOverride = _riverMaterial;
+
+        _roads = new HexMesh { UseCollider = false, UseColors = false, UseUv = true };
+        AddChild(_roads);
+        _roads.MaterialOverride = _roadMaterial;
 
         SetProcess(false);
     }
@@ -48,6 +54,14 @@ public partial class HexGridChunk : Node3D
             _riverMaterial = new ShaderMaterial { Shader = shader };
             _riverMaterial.SetShaderParameter("noise_tex", HexMetrics.GetNoiseTexture());
             _riverMaterial.SetShaderParameter("water_color", new Color(0.1f, 0.4f, 0.9f, 0.55f));
+        }
+
+        if (_roadMaterial == null)
+        {
+            var shader = GD.Load<Shader>("res://shaders/Road.gdshader");
+            _roadMaterial = new ShaderMaterial { Shader = shader, RenderPriority = 1 };
+            _roadMaterial.SetShaderParameter("noise_tex", HexMetrics.GetNoiseTexture());
+            _roadMaterial.SetShaderParameter("road_color", new Color(0.42f, 0.3f, 0.22f, 1f));
         }
     }
 
@@ -88,12 +102,14 @@ public partial class HexGridChunk : Node3D
     {
         _terrain.Clear();
         _rivers.Clear();
+        _roads.Clear();
         foreach (HexCell cell in _cells)
         {
             Triangulate(cell);
         }
         _terrain.Apply();
         _rivers.Apply();
+        _roads.Apply();
     }
 
     private void Triangulate(HexCell cell)
@@ -132,13 +148,44 @@ public partial class HexGridChunk : Node3D
         }
         else
         {
-            TriangulateEdgeFan(center, e, cell.Color);
+            TriangulateWithoutRiver(direction, cell, center, e);
         }
 
         if (direction <= HexDirection.SE)
         {
             TriangulateConnection(direction, cell, e);
         }
+    }
+
+    private void TriangulateWithoutRiver(HexDirection direction, HexCell cell, Vector3 center, EdgeVertices e)
+    {
+        TriangulateEdgeFan(center, e, cell.Color);
+
+        if (cell.HasRoads)
+        {
+            Vector2 interpolators = GetRoadInterpolators(direction, cell);
+            TriangulateRoad(
+                center,
+                center.Lerp(e.V1, interpolators.X),
+                center.Lerp(e.V5, interpolators.Y),
+                e,
+                cell.HasRoadThroughEdge(direction));
+        }
+    }
+
+    private static Vector2 GetRoadInterpolators(HexDirection direction, HexCell cell)
+    {
+        Vector2 interpolators;
+        if (cell.HasRoadThroughEdge(direction))
+        {
+            interpolators.X = interpolators.Y = 0.5f;
+        }
+        else
+        {
+            interpolators.X = cell.HasRoadThroughEdge(direction.Previous()) ? 0.5f : 0.25f;
+            interpolators.Y = cell.HasRoadThroughEdge(direction.Next()) ? 0.5f : 0.25f;
+        }
+        return interpolators;
     }
 
     private void TriangulateWithRiver(HexDirection direction, HexCell cell, Vector3 center, EdgeVertices e)
@@ -222,6 +269,11 @@ public partial class HexGridChunk : Node3D
 
     private void TriangulateAdjacentToRiver(HexDirection direction, HexCell cell, Vector3 center, EdgeVertices e)
     {
+        if (cell.HasRoads)
+        {
+            TriangulateRoadAdjacentToRiver(direction, cell, center, e);
+        }
+
         if (cell.HasRiverThroughEdge(direction.Next()))
         {
             if (cell.HasRiverThroughEdge(direction.Previous()))
@@ -247,6 +299,99 @@ public partial class HexGridChunk : Node3D
         TriangulateEdgeFan(center, m, cell.Color);
     }
 
+    private void TriangulateRoadAdjacentToRiver(HexDirection direction, HexCell cell, Vector3 center, EdgeVertices e)
+    {
+        bool hasRoadThroughEdge = cell.HasRoadThroughEdge(direction);
+        bool previousHasRiver = cell.HasRiverThroughEdge(direction.Previous());
+        bool nextHasRiver = cell.HasRiverThroughEdge(direction.Next());
+        Vector2 interpolators = GetRoadInterpolators(direction, cell);
+        Vector3 roadCenter = center;
+
+        if (cell.HasRiverBeginOrEnd)
+        {
+            roadCenter += HexMetrics.GetSolidEdgeMiddle(cell.RiverBeginOrEndDirection.Opposite()) * (1f / 3f);
+        }
+        else if (cell.IncomingRiver == cell.OutgoingRiver.Opposite())
+        {
+            // Straight river splits the cell; shove roads to one side and prune isolated bits.
+            Vector3 corner;
+            if (previousHasRiver)
+            {
+                if (!hasRoadThroughEdge && !cell.HasRoadThroughEdge(direction.Next()))
+                {
+                    return;
+                }
+                corner = HexMetrics.GetSecondSolidCorner(direction);
+            }
+            else
+            {
+                if (!hasRoadThroughEdge && !cell.HasRoadThroughEdge(direction.Previous()))
+                {
+                    return;
+                }
+                corner = HexMetrics.GetFirstSolidCorner(direction);
+            }
+            roadCenter += corner * 0.5f;
+            center += corner * 0.25f;
+        }
+        else if (cell.IncomingRiver == cell.OutgoingRiver.Previous())
+        {
+            roadCenter -= HexMetrics.GetSecondCorner(cell.IncomingRiver) * 0.2f;
+        }
+        else if (cell.IncomingRiver == cell.OutgoingRiver.Next())
+        {
+            roadCenter -= HexMetrics.GetFirstCorner(cell.IncomingRiver) * 0.2f;
+        }
+        else if (previousHasRiver && nextHasRiver)
+        {
+            // Inside of a curve.
+            if (!hasRoadThroughEdge)
+            {
+                return;
+            }
+            Vector3 offset = HexMetrics.GetSolidEdgeMiddle(direction) * HexMetrics.InnerToOuter;
+            roadCenter += offset * 0.7f;
+            center += offset * 0.5f;
+        }
+        else
+        {
+            // Outside of a curve.
+            HexDirection middle;
+            if (previousHasRiver)
+            {
+                middle = direction.Next();
+            }
+            else if (nextHasRiver)
+            {
+                middle = direction.Previous();
+            }
+            else
+            {
+                middle = direction;
+            }
+            if (!cell.HasRoadThroughEdge(middle) &&
+                !cell.HasRoadThroughEdge(middle.Previous()) &&
+                !cell.HasRoadThroughEdge(middle.Next()))
+            {
+                return;
+            }
+            roadCenter += HexMetrics.GetSolidEdgeMiddle(middle) * 0.25f;
+        }
+
+        Vector3 mL = roadCenter.Lerp(e.V1, interpolators.X);
+        Vector3 mR = roadCenter.Lerp(e.V5, interpolators.Y);
+        TriangulateRoad(roadCenter, mL, mR, e, hasRoadThroughEdge);
+
+        if (previousHasRiver)
+        {
+            TriangulateRoadEdge(roadCenter, center, mL);
+        }
+        if (nextHasRiver)
+        {
+            TriangulateRoadEdge(roadCenter, mR, center);
+        }
+    }
+
     private void TriangulateConnection(HexDirection direction, HexCell cell, EdgeVertices e1)
     {
         HexCell neighbor = cell.GetNeighbor(direction);
@@ -270,11 +415,11 @@ public partial class HexGridChunk : Node3D
 
         if (cell.GetEdgeType(direction) == HexEdgeType.Slope)
         {
-            TriangulateEdgeTerraces(e1, cell, e2, neighbor);
+            TriangulateEdgeTerraces(e1, cell, e2, neighbor, cell.HasRoadThroughEdge(direction));
         }
         else
         {
-            TriangulateEdgeStrip(e1, cell.Color, e2, neighbor.Color);
+            TriangulateEdgeStrip(e1, cell.Color, e2, neighbor.Color, cell.HasRoadThroughEdge(direction));
         }
 
         HexCell nextNeighbor = cell.GetNeighbor(direction.Next());
@@ -305,12 +450,13 @@ public partial class HexGridChunk : Node3D
         }
     }
 
-    private void TriangulateEdgeTerraces(EdgeVertices begin, HexCell beginCell, EdgeVertices end, HexCell endCell)
+    private void TriangulateEdgeTerraces(
+        EdgeVertices begin, HexCell beginCell, EdgeVertices end, HexCell endCell, bool hasRoad)
     {
         EdgeVertices e2 = EdgeVertices.TerraceLerp(begin, end, 1);
         Color c2 = HexMetrics.TerraceLerp(beginCell.Color, endCell.Color, 1);
 
-        TriangulateEdgeStrip(begin, beginCell.Color, e2, c2);
+        TriangulateEdgeStrip(begin, beginCell.Color, e2, c2, hasRoad);
 
         for (int i = 2; i < HexMetrics.TerraceSteps; i++)
         {
@@ -318,10 +464,10 @@ public partial class HexGridChunk : Node3D
             Color c1 = c2;
             e2 = EdgeVertices.TerraceLerp(begin, end, i);
             c2 = HexMetrics.TerraceLerp(beginCell.Color, endCell.Color, i);
-            TriangulateEdgeStrip(e1, c1, e2, c2);
+            TriangulateEdgeStrip(e1, c1, e2, c2, hasRoad);
         }
 
-        TriangulateEdgeStrip(e2, c2, end, endCell.Color);
+        TriangulateEdgeStrip(e2, c2, end, endCell.Color, hasRoad);
     }
 
     private void TriangulateCorner(
@@ -496,7 +642,8 @@ public partial class HexGridChunk : Node3D
         _terrain.AddTriangleColor(color);
     }
 
-    private void TriangulateEdgeStrip(EdgeVertices e1, Color c1, EdgeVertices e2, Color c2)
+    private void TriangulateEdgeStrip(
+        EdgeVertices e1, Color c1, EdgeVertices e2, Color c2, bool hasRoad = false)
     {
         _terrain.AddQuad(e1.V1, e1.V2, e2.V1, e2.V2);
         _terrain.AddQuadColor(c1, c2);
@@ -506,6 +653,47 @@ public partial class HexGridChunk : Node3D
         _terrain.AddQuadColor(c1, c2);
         _terrain.AddQuad(e1.V4, e1.V5, e2.V4, e2.V5);
         _terrain.AddQuadColor(c1, c2);
+
+        if (hasRoad)
+        {
+            TriangulateRoadSegment(e1.V2, e1.V3, e1.V4, e2.V2, e2.V3, e2.V4);
+        }
+    }
+
+    // --- Roads --------------------------------------------------------------
+
+    private void TriangulateRoadSegment(
+        Vector3 v1, Vector3 v2, Vector3 v3,
+        Vector3 v4, Vector3 v5, Vector3 v6)
+    {
+        _roads.AddQuad(v1, v2, v4, v5);
+        _roads.AddQuad(v2, v3, v5, v6);
+        _roads.AddQuadUV(0f, 1f, 0f, 0f);
+        _roads.AddQuadUV(1f, 0f, 0f, 0f);
+    }
+
+    private void TriangulateRoad(
+        Vector3 center, Vector3 mL, Vector3 mR, EdgeVertices e, bool hasRoadThroughCellEdge)
+    {
+        if (hasRoadThroughCellEdge)
+        {
+            Vector3 mC = mL.Lerp(mR, 0.5f);
+            TriangulateRoadSegment(mL, mC, mR, e.V2, e.V3, e.V4);
+            _roads.AddTriangle(center, mL, mC);
+            _roads.AddTriangle(center, mC, mR);
+            _roads.AddTriangleUV(new Vector2(1f, 0f), new Vector2(0f, 0f), new Vector2(1f, 0f));
+            _roads.AddTriangleUV(new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(0f, 0f));
+        }
+        else
+        {
+            TriangulateRoadEdge(center, mL, mR);
+        }
+    }
+
+    private void TriangulateRoadEdge(Vector3 center, Vector3 mL, Vector3 mR)
+    {
+        _roads.AddTriangle(center, mL, mR);
+        _roads.AddTriangleUV(new Vector2(1f, 0f), new Vector2(0f, 0f), new Vector2(0f, 0f));
     }
 
     // --- River water --------------------------------------------------------

@@ -22,6 +22,7 @@ public partial class HexMapEditor : Node
     private int _brushSize;
 
     private OptionalToggle _riverMode = OptionalToggle.Ignore;
+    private OptionalToggle _roadMode = OptionalToggle.Ignore;
 
     private bool _isDrag;
     private HexDirection _dragDirection;
@@ -155,12 +156,23 @@ public partial class HexMapEditor : Node
         {
             cell.RemoveRiver();
         }
-        else if (_isDrag && _riverMode == OptionalToggle.Yes)
+        if (_roadMode == OptionalToggle.No)
+        {
+            cell.RemoveRoads();
+        }
+        if (_isDrag)
         {
             HexCell otherCell = cell.GetNeighbor(_dragDirection.Opposite());
             if (otherCell != null)
             {
-                otherCell.SetOutgoingRiver(_dragDirection);
+                if (_riverMode == OptionalToggle.Yes)
+                {
+                    otherCell.SetOutgoingRiver(_dragDirection);
+                }
+                if (_roadMode == OptionalToggle.Yes)
+                {
+                    otherCell.AddRoad(_dragDirection);
+                }
             }
         }
     }
@@ -168,6 +180,11 @@ public partial class HexMapEditor : Node
     public void SetRiverMode(int mode)
     {
         _riverMode = (OptionalToggle)mode;
+    }
+
+    public void SetRoadMode(int mode)
+    {
+        _roadMode = (OptionalToggle)mode;
     }
 
     public void SetPaintColor(Color color)

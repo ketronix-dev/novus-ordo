@@ -76,6 +76,22 @@ func _ready() -> void:
 		rb.pressed.connect(_on_river_mode.bind(i))
 		river_row.add_child(rb)
 
+	# Road mode.
+	vbox.add_child(_label("Road"))
+	var road_row := HBoxContainer.new()
+	vbox.add_child(road_row)
+	var road_group := ButtonGroup.new()
+	for i in river_modes.size():
+		var rb := Button.new()
+		rb.toggle_mode = true
+		rb.button_group = road_group
+		rb.text = river_modes[i]
+		rb.custom_minimum_size = Vector2(42, 24)
+		if i == 0:
+			rb.button_pressed = true
+		rb.pressed.connect(_on_road_mode.bind(i))
+		road_row.add_child(rb)
+
 	# Labels.
 	var labels_toggle := CheckBox.new()
 	labels_toggle.text = "Show labels"
@@ -130,6 +146,11 @@ func _on_brush_changed(value: float, label: Label) -> void:
 func _on_river_mode(mode: int) -> void:
 	if _editor != null:
 		_editor.SetRiverMode(mode)
+
+
+func _on_road_mode(mode: int) -> void:
+	if _editor != null:
+		_editor.SetRoadMode(mode)
 
 
 func _on_show_labels(pressed: bool) -> void:
