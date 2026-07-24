@@ -1,0 +1,749 @@
+Hex Map 18
+<!--
+.xflip {
+    -moz-transform: scaleX(-1);
+    -webkit-transform: scaleX(-1);
+    -o-transform: scaleX(-1);
+    transform: scaleX(-1);
+    filter: fliph;
+}
+.yflip {
+    -moz-transform: scaleY(-1);
+    -webkit-transform: scaleY(-1);
+    -o-transform: scaleY(-1);
+    transform: scaleY(-1);
+    filter: flipv;
+}
+.xyflip {
+    -moz-transform: scaleX(-1) scaleY(-1);
+    -webkit-transform: scaleX(-1) scaleY(-1);
+    -o-transform: scaleX(-1) scaleY(-1);
+    transform: scaleX(-1) scaleY(-1);
+    filter: fliph + flipv;
+}
+-->
+Catlike Coding › Unity › Tutorials › Hex Map
+Hex Map 18  Units
+Place units on the map.Save and load units.Find paths for units.Move units around.
+This is part 18 of a tutorial series about hexagon maps. Now that we've figured outhow to do pathfinding, let's put some units on the map.
+Units have arrived.
+1 Creating Units
+So far, we've only dealt with cells and their immobile features. Units are di!erent,because they are mobile. A unit can represent anything at any scale, from one personor vehicle to an entire army. In this tutorial, we'll limit ourselves to a single genericunit type. Once we have that covered we'll move on to supporting a mix of unit types.
+1.1 Unit Prefab
+To work with units, create a new HexUnit component type. Start with an empty
+MonoBehaviour for now, we'll add functionality to it later.
+using UnityEngine;
+public class HexUnit : MonoBehaviour {}
+Create an empty game object with this component, which should become a prefab.This is the root object for a unit.
+Unit prefab.
+Add a 3D model to represent the unit as a child object. I simply used a scaled cube,which I gave a blue material. The root object defines the ground level for the unit, soo!set the child accordingly.
+Cube child.
+Giving the unit a collider will make it easier to select them later. The collider of thedefault cube works fine. Just make sure that the collider fits inside a single cell.
+1.2 Instantiating Units
+As we have no gameplay yet, spawning units is done in edit mode. So it's theresponsibility of HexMapEditor to create them. It needs the prefab to do this, so add a
+HexUnit unitPrefab field for it and hook it up.
+public HexUnit unitPrefab;
+Connecting the prefab.
+When creating units, we're going to place them on the cell that's underneath thecursor. HandleInput has code to find this cell when editing the terrain. We now need itfor units as well, so let's move the relevant code to its own method.
+HexCell GetCellUnderCursor () {
+Ray inputRay = Camera.main.ScreenPointToRay(Input.mousePosition);
+RaycastHit hit;
+if (Physics.Raycast(inputRay, out hit)) {
+return hexGrid.GetCell(hit.point);
+}
+return null;
+}
+Now we can use this method in HandleInput, simplifying it.
+void HandleInput () {
+//   
+Ray inputRay = Camera.main.ScreenPointToRay(Input.mousePosition);
+//   
+RaycastHit hit;
+//   
+if (Physics.Raycast(inputRay, out hit)) {
+//   
+HexCell currentCell = hexGrid.GetCell(hit.point);
+HexCell currentCell = GetCellUnderCursor();
+if (currentCell) {
+…
+}
+else {
+previousCell = null;
+}
+}
+Next, add a new CreateUnit method that uses GetCellUnderCursor as well. If there's acell, instantiate a new unit.
+void CreateUnit () {
+HexCell cell = GetCellUnderCursor();
+if (cell) {
+Instantiate(unitPrefab);
+}
+}
+To keep the hierarchy clean, let's use the grid as the parent for all unit game objects.
+void CreateUnit () {
+HexCell cell = GetCellUnderCursor();
+if (cell) {
+HexUnit unit = Instantiate(unitPrefab);
+unit.transform.SetParent(hexGrid.transform, false);
+}
+}
+The simplest way to add support for creating units to HexMapEditor is via a key press.Adjust the Update method so it invokes CreateUnit when the U key is pressed. Like
+HandleInput, this should only happen if the cursor is not on top of a GUI element. Firstcheck whether we should edit the map, and if not check whether we should add aunit. If so, invoke CreateUnit.
+void Update () {
+//   
+if (
+//   
+Input.GetMouseButton(0) &&
+//   
+!EventSystem.current.IsPointerOverGameObject()
+//   
+) {
+//   
+HandleInput();
+//   
+}
+//   
+else {
+//   
+previousCell = null;
+//   
+}
+if (!EventSystem.current.IsPointerOverGameObject()) {
+if (Input.GetMouseButton(0)) {
+HandleInput();
+return;
+}
+if (Input.GetKeyDown(KeyCode.U)) {
+CreateUnit();
+return;
+}
+}
+previousCell = null;
+}
+Instantiated unit.
+1.3 Positioning Units
+It is now possible to create units, but they all end up at the origin of the map. Thenext step it to put them in the right place. This requires that units are aware of theirlocation. So add a Location property to HexUnit to identify the cell that they areoccupying. When setting it, adjust the unit's position so it matches the cell's.
+public HexCell Location {
+get {
+return location;
+}
+set {
+location = value;
+transform.localPosition = value.Position;
+}
+}
+HexCell location;
+Now HexMapEditor.CreateUnit has to assign the cell under the cursor to the unit'slocation. Then the units will end up where they're expected.
+void CreateUnit () {
+HexCell cell = GetCellUnderCursor();
+if (cell) {
+HexUnit unit = Instantiate(unitPrefab);
+unit.transform.SetParent(hexGrid.transform, false);
+unit.Location = cell;
+}
+}
+Positioned units.
+1.4 Unit Orientation
+Currently, all unit have the same orientation, which looks quite rigid. To liven thingsup, add an Orientation property to HexUnit. This is a float which represents the unit'srotation around the Y axis, in degrees. When setting it, adjust the unit's actual gameobject rotation accordingly.
+public float Orientation {
+get {
+return orientation;
+}
+set {
+orientation = value;
+transform.localRotation = Quaternion.Euler(0f, value, 0f);
+}
+}
+float orientation;
+In HexMapEditor.CreateUnit, assign a random rotation, between 0 and 360 degrees.
+void CreateUnit () {
+HexCell cell = GetCellUnderCursor();
+if (cell) {
+HexUnit unit = Instantiate(unitPrefab);
+unit.transform.SetParent(hexGrid.transform, false);
+unit.Location = cell;
+unit.Orientation = Random.Range(0f, 360f);
+}
+}
+Varied unit orientations.
+1.5 One Unit Per Cell
+The units look good, except when multiple are created in the same location. Then weget overlapping cubes, which looks bad.
+Overlapping units.
+Some games allow multiple units in the same location, while other do not allow this.As a single unit per cell is easier to work with, we'll go for this option. That meansthat we should only create a new unit if the current cell is not occupied. To make itpossible to know this, add a default Unit property to HexCell.
+public HexUnit Unit { get; set; }
+Use this property in HexUnit.Location to make the cell aware that there is a unitstanding on it.
+public HexCell Location {
+get {
+return location;
+}
+set {
+location = value;
+value.Unit = this;
+transform.localPosition = value.Position;
+}
+}
+Now HexMapEditor.CreateUnit can check whether the current cell is available.
+void CreateUnit () {
+HexCell cell = GetCellUnderCursor();
+if (cell && !cell.Unit) {
+HexUnit unit = Instantiate(unitPrefab);
+unit.Location = cell;
+unit.Orientation = Random.Range(0f, 360f);
+}
+}
+1.6 Editing Occupied Cells
+While units are correctly positioned initially, it can go wrong when their locations areedited later. If a cell's elevation is changed, the unit occupying it will end up eitherhovering above it, or sinking into it.
+Floating and sunken units.
+The solution is to validate the unit's location after a change has been made. Add amethod for this to HexUnit. Currently, we only care about the unit's position, so justset it again.
+public void ValidateLocation () {
+transform.localPosition = location.Position;
+}
+We should validate the unit's location whenever we refresh a cell, which is wheneither the Refresh or RefreshSelfOnly methods of HexCell are invoked. Of course this isonly required when there's actually a unit in the cell.
+void Refresh () {
+if (chunk) {
+chunk.Refresh();
+…
+if (Unit) {
+Unit.ValidateLocation();
+}
+}
+}
+void RefreshSelfOnly () {
+chunk.Refresh();
+if (Unit) {
+Unit.ValidateLocation();
+}
+}
+1.7 Removing Units
+Besides creating units, it is also useful to be able to destroy them. So add a
+DestroyUnit method to HexMapEditor. It has to check whether there's a unit in the cellunder the cursor, and if so destroy that unit's game object.
+void DestroyUnit () {
+HexCell cell = GetCellUnderCursor();
+if (cell && cell.Unit) {
+Destroy(cell.Unit.gameObject);
+}
+}
+Note that we're going through the cell to reach the unit. Hovering over the cell thatcontains a unit is enough to interact with it. So units don't need to have a collider forthis to work. However, giving them a collider makes it easier to point at them,because it blocks the rays that would otherwise end up hitting a cell behind the unit.
+Let's use left shift plus the U key to trigger the destruction of a unit in Update, insteadof creating one.
+if (Input.GetKeyDown(KeyCode.U)) {
+if (Input.GetKey(KeyCode.LeftShift)) {
+DestroyUnit();
+}
+else {
+CreateUnit();
+}
+return;
+}
+In case we're going to create and destroy many units, let's be tidy and clean upproperty when getting rid of a unit. This means explicitly clearing the cell's unitreference. Add a Die method to HexUnit to take care of this, plus the destruction of itsown game object.
+public void Die () {
+location.Unit = null;
+Destroy(gameObject);
+}
+Invoke this method in HexMapEditor.DestroyUnit instead of destroying the unit directly.
+void DestroyUnit () {
+HexCell cell = GetCellUnderCursor();
+if (cell && cell.Unit) {
+//   
+Destroy(cell.Unit.gameObject);
+cell.Unit.Die();
+}
+}
+2 Saving and Loading Units
+Now that we can have units on the map, we must include them in the saving andloading process. There are two ways we could approach this. The first is to write aunit's data when its cell is written, so cell and unit data will be mixed. The other wayis to keep cell and unit data separate. While the first approach might appear morestraightforward to implement, the second one gives us more structured data.Keeping the data separate will make it easier to work with in the future.
+2.1 Keeping Track of Units
+To save all units together, we have to keep track of them. We'll do this by adding aunit list to HexGrid. This list should contain all the units on the map.
+ListHexUnit> units = new ListHexUnit>();
+Whenever a new map is created or loaded, we have to get rid of all units currently onthe map. To facilitate this, create a ClearUnits method that kills everything in the listand empties it.
+void ClearUnits () {
+for (int i = 0; i 
+units[i].Die();
+}
+units.Clear();
+}
+Invoke this method in CreateMap and Load. Let's do so after the path is cleared.
+public bool CreateMap (int x, int z) {
+…
+ClearPath();
+ClearUnits();
+…
+}
+…
+public void Load (BinaryReader reader, int header) {
+ClearPath();
+ClearUnits();
+…
+}
+2.2 Adding Units to the Grid
+We now have to add new units to the list when we create them. Let's define an
+AddUnit method for that, which also takes care of positioning the unit and settings itsparent.
+public void AddUnit (HexUnit unit, HexCell location, float orientation) {
+units.Add(unit);
+unit.transform.SetParent(transform, false);
+unit.Location = location;
+unit.Orientation = orientation;
+}
+HexMapEditor.CreatUnit can now su"ce with invoking AddUnit with a newly instantiatedunit, its location, and a random orientation.
+void CreateUnit () {
+HexCell cell = GetCellUnderCursor();
+if (cell && !cell.Unit) {
+//   
+HexUnit unit = Instantiate(unitPrefab);
+//   
+unit.transform.SetParent(hexGrid.transform, false);
+//   
+unit.Location = cell;
+//   
+unit.Orientation = Random.Range(0f, 360f);
+hexGrid.AddUnit(
+Instantiate(unitPrefab), cell, Random.Range(0f, 360f)
+);
+}
+}
+2.3 Removing Units from the Grid
+Add a method for removing a unit to HexGrid as well. Simply remove the unit from thelist and tell it to die.
+public void RemoveUnit (HexUnit unit) {
+units.Remove(unit);
+unit.Die();
+}
+Invoke this method in HexMapEditor.DestroyUnit, instead of directly killing the unit.
+void DestroyUnit () {
+HexCell cell = GetCellUnderCursor();
+if (cell && cell.Unit) {
+//   
+cell.Unit.Die();
+hexGrid.RemoveUnit(cell.Unit);
+}
+}
+2.4 Saving Units
+As we are going to store all units together, we have to remember which cells they areoccupying. The most robust way to do this is by storing the coordinates of theirlocations. To make this possible, add a Save method to HexCoordinates, which writesits X and Z fields.
+using UnityEngine;using System.IO;
+[System.Serializable]public struct HexCoordinates {
+…
+public void Save (BinaryWriter writer) {
+writer.Write(x);
+writer.Write(z);
+}
+}
+The Save method for HexUnit can now write the unit's coordinates, and its orientation.That is all unit data that we have at this point.
+using UnityEngine;using System.IO;
+public class HexUnit : MonoBehaviour {
+…
+public void Save (BinaryWriter writer) {
+location.coordinates.Save(writer);
+writer.Write(orientation);
+}
+}
+As HexGrid keeps track of the units, its Save method will take care of writing the unitdata. First write how many units there are, then loop through the units.
+public void Save (BinaryWriter writer) {
+writer.Write(cellCountX);
+writer.Write(cellCountZ);
+for (int i = 0; i 
+cells[i].Save(writer);
+}
+writer.Write(units.Count);
+for (int i = 0; i 
+units[i].Save(writer);
+}
+}
+We have changed what we save, so increase the version number in SaveLoadMenu.Saveto 2. The old loading code could still work fine, because it will simply not read theunit data. However, the version increase is needed to communicate that there is unitdata in the file.
+void Save (string path) {
+using (
+BinaryWriter writer =
+new BinaryWriter(File.Open(path, FileMode.Create))
+) {
+writer.Write(2);
+hexGrid.Save(writer);
+}
+}
+2.5 Loading Units
+Because HexCoordinates is a struct, it doesn't make much sense to add a regular Loadmethod to it. Instead, make it a static method that reads and returns the storedcoordinates.
+public static HexCoordinates Load (BinaryReader reader) {
+HexCoordinates c;
+c.x = reader.ReadInt32();
+c.z = reader.ReadInt32();
+return c;
+}
+Because the amount of units is variable, we do not have pre-existing units to loaddata into. We could create new unit instances before we load their data, but thatwould require HexGrid to instantiate new units while loading. It's better to leave thatup to HexUnit. So we'll use a static HexUnit.Load method as well. Let's begin by justreading the unit data. To read the float for the orientation, use the
+BinaryReader.ReadSingle method.
+Why is it single?
+The float type represents single-precision floating-point numbers, which are four byteslong. There are also double-precision numbers, defined as double, which have a lengthof eight bytes. Those are rarely used in Unity.
+public static void Load (BinaryReader reader) {
+HexCoordinates coordinates = HexCoordinates.Load(reader);
+float orientation = reader.ReadSingle();
+}
+The next step is to instantiate a new unit. However, we need a reference to the unitprefab for this. To keep it simple for now, let's add a static field for it to HexUnit.
+public static HexUnit unitPrefab;
+To set this reference, let's abuse HexGrid once more, like we're doing for the noisetexture. We'll move on to a better approach when we'll support multiple unit types.
+public HexUnit unitPrefab;
+…
+void Awake () {
+HexMetrics.noiseSource = noiseSource;
+HexMetrics.InitializeHashGrid(seed);
+HexUnit.unitPrefab = unitPrefab;
+CreateMap(cellCountX, cellCountZ);
+}
+…
+void OnEnable () {
+if (!HexMetrics.noiseSource) {
+HexMetrics.noiseSource = noiseSource;
+HexMetrics.InitializeHashGrid(seed);
+HexUnit.unitPrefab = unitPrefab;
+}
+}
+Passing through the unit prefab.
+After hooking up the field, we no longer need a direct reference in HexMapEditor. Itcan use HexUnit.unitPrefab instead.
+//  public HexUnit unitPrefab;
+…
+void CreateUnit () {
+HexCell cell = GetCellUnderCursor();
+if (cell && !cell.Unit) {
+hexGrid.AddUnit(
+Instantiate(HexUnit.unitPrefab), cell, Random.Range(0f, 360f)
+);
+}
+}
+Now we can instantiate a new unit in HexUnit.Load. Instead or returning it, we can usethe loaded coordinates and orientation to add it to the grid. Add a HexGrid parameterto make this possible.
+public static void Load (BinaryReader reader, HexGrid grid) {
+HexCoordinates coordinates = HexCoordinates.Load(reader);
+float orientation = reader.ReadSingle();
+grid.AddUnit(
+Instantiate(unitPrefab), grid.GetCell(coordinates), orientation
+);
+}
+At the end of HexGrid.Load, read the unit count and use it to load all the stored units,passing itself as an additional argument.
+public void Load (BinaryReader reader, int header) {
+…
+int unitCount = reader.ReadInt32();
+for (int i = 0; i 
+HexUnit.Load(reader, this);
+}
+}
+Of course this only works for save files that are at least version 2, otherwise there areno units to load.
+if (header >= 2) {
+int unitCount = reader.ReadInt32();
+for (int i = 0; i 
+HexUnit.Load(reader, this);
+}
+}
+We can now correctly load version 2 files, so increase the supported version numberto 2 in SaveLoadMenu.Load.
+void Load (string path) {
+if (!File.Exists(path)) {
+Debug.LogError("File does not exist " + path);
+return;
+}
+using (BinaryReader reader = new BinaryReader(File.OpenRead(path))) {
+int header = reader.ReadInt32();
+if (header 
+hexGrid.Load(reader, header);
+HexMapCamera.ValidatePosition();
+}
+else {
+Debug.LogWarning("Unknown map format " + header);
+}
+}
+}
+3 Moving Units
+Units are mobile, so we should be able to move them around the map. We alreadyhave code for pathfinding, but so far we've only tested it for arbitrary locations. Wehave to remove the old testing UI and make a new UI for controlling units.
+3.1 Cleaning Up the Map Editor
+Moving units along paths is part of actual gameplay. It doesn't belong in the mapeditor. So get rid of all the code related to pathfinding in HexMapEditor.
+//  HexCell previousCell, searchFromCell, searchToCell; 
+HexCell previousCell;
+…
+void HandleInput () {
+HexCell currentCell = GetCellUnderCursor();
+if (currentCell) {
+if (previousCell && previousCell != currentCell) {
+ValidateDrag(currentCell);
+}
+else {
+isDrag = false;
+}
+if (editMode) {
+EditCells(currentCell);
+}
+//   
+else if (
+//   
+Input.GetKey(KeyCode.LeftShift) && searchToCell != currentCell
+//   
+) {
+//   
+if (searchFromCell != currentCell) {
+//   
+if (searchFromCell) {
+//   
+searchFromCell.DisableHighlight();
+//   
+}
+//   
+searchFromCell = currentCell;
+//   
+searchFromCell.EnableHighlight(Color.blue);
+//   
+if (searchToCell) {
+//   
+hexGrid.FindPath(searchFromCell, searchToCell, 24);
+//   
+}
+//   
+}
+//   
+}
+//   
+else if (searchFromCell && searchFromCell != currentCell) {
+//   
+if (searchToCell != currentCell) {
+//   
+searchToCell = currentCell;
+//   
+hexGrid.FindPath(searchFromCell, searchToCell, 24);
+//   
+}
+//   
+}
+previousCell = currentCell;
+}
+else {
+previousCell = null;
+}
+}
+With this code eliminated, we have no reason to keep the editor active when we'renot in edit mode. So instead of using a field to keep track of the mode, we cansimply enable or disable the HexMapEditor component. The editor also doesn't need tocare about the UI labels anymore.
+//  bool editMode;  
+…
+public void SetEditMode (bool toggle) {
+//   
+editMode = toggle;
+//   
+hexGrid.ShowUI(!toggle);
+enabled = toggle;
+}
+…
+void HandleInput () {
+HexCell currentCell = GetCellUnderCursor();
+if (currentCell) {
+if (previousCell && previousCell != currentCell) {
+ValidateDrag(currentCell);
+}
+else {
+isDrag = false;
+}
+//   
+if (editMode) {
+EditCells(currentCell);
+//   
+}
+previousCell = currentCell;
+}
+else {
+previousCell = null;
+}
+}
+Because we're not in map editing mode by default, disable the editor when itawakens.
+void Awake () {
+terrainMaterial.DisableKeyword("GRID_ON");
+SetEditMode(false);
+}
+Using a raycast to find the current cell under the cursor is something that we need todo both for map editing and controlling units. And maybe later for other things too.Let's move the raycasting logic in HexGrid, in a new GetCell method with a rayparameter.
+public HexCell GetCell (Ray ray) {
+RaycastHit hit;
+if (Physics.Raycast(ray, out hit)) {
+return GetCell(hit.point);
+}
+return null;
+}
+HexMapEditor.GetCellUniderCursor can simply invoke this method with the cursor ray.
+HexCell GetCellUnderCursor () {
+return
+hexGrid.GetCell(Camera.main.ScreenPointToRay(Input.mousePosition));
+}
+3.2 Game UI
+We'll use a new component to take care of the game-mode UI. At this time that onlyinvolves selecting and moving units. Create a new HexGameUI component type for it. Itonly needs a reference to the grid to do its job.
+using UnityEngine;using UnityEngine.EventSystems;
+public class HexGameUI : MonoBehaviour {
+public HexGrid grid;
+}
+Add this component to a new game object in the UI hierarchy. It doesn't need to haveits own object, but that makes it obvious that we have a separate UI for the game.
+Game UI object.
+Give HexGameUI a SetEditMode method, just like HexMapEditor. The game UI should beenabled when we're not in edit mode. Also, this is the place to toggle the labels,because the game UI will work with paths.
+public void SetEditMode (bool toggle) {
+enabled = !toggle;
+grid.ShowUI(!toggle);
+}
+Add the game UI's method to the event list of the edit mode toggle. This means thatboth methods will be invoked when the player changes the mode.
+Multiple event methods.
+3.3 Keeping Track of the Current Cell
+Depending on what's happening, HexGameUI needs to know which cell is currentlyunderneath the cursor. So give it a currentCell field.
+HexCell currentCell;
+Create an UpdateCurrentCell method, which uses HexGrid.GetCell with the cursor ray,to update the field.
+void UpdateCurrentCell () {
+currentCell =
+grid.GetCell(Camera.main.ScreenPointToRay(Input.mousePosition));
+}
+When updating the current cell, we might like to know whether it has changed. Have
+UpdateCurrentCell return whether that's the case.
+bool UpdateCurrentCell () {
+HexCell cell =
+grid.GetCell(Camera.main.ScreenPointToRay(Input.mousePosition));
+if (cell != currentCell) {
+currentCell = cell;
+return true;
+}
+return false;
+}
+3.4 Selecting a Unit
+Before we can move a unit, we have to select one first, and keep track of it. So add a
+selectedUnit field.
+HexUnit selectedUnit;
+When we attempt a selection, we should begin by updating the current cell. If there isa current cell, the unit occupying that cell becomes the selected unit. If the celldoesn't have a unit, then we end up with no unit selected. Create a DoSelectionmethod for this.
+void DoSelection () {
+UpdateCurrentCell();
+if (currentCell) {
+selectedUnit = currentCell.Unit;
+}
+}
+We'll support selecting units with a regular mouse click. So add an Update methodthat performs the selection when mouse button 0 is activated. Of course we onlybother with this when the cursor is not on top of a GUI element.
+void Update () {
+if (!EventSystem.current.IsPointerOverGameObject()) {
+if (Input.GetMouseButtonDown(0)) {
+DoSelection();
+}
+}
+}
+At this point we can select a single unit at a time with a mouse click. And clicking onan empty cell will deselect whatever unit we had selected. But we don't get any visualfeedback about this yet.
+3.5 Unit Pathfinding
+When a unit is selected, we can use its location as the starting point for pathfinding.We won't require another button press to activate this. Instead, we'll automaticallyfind and show the path between the unit's location and the current cell. Do thisalways in Update, except when a selection is performed, by invoking a DoPathfindingmethod if we have a unit.
+void Update () {
+if (!EventSystem.current.IsPointerOverGameObject()) {
+if (Input.GetMouseButtonDown(0)) {
+DoSelection();
+}
+else if (selectedUnit) {
+DoPathfinding();
+}
+}
+}
+DoPathfinding simply updates the current cell and invokes HexGrid.FindPath if there's adestination. We'll again use a fixed speed of 24.
+void DoPathfinding () {
+UpdateCurrentCell();
+grid.FindPath(selectedUnit.Location, currentCell, 24);
+}
+Note that we don't have to find a new path every update, only when the current cellhas changed.
+void DoPathfinding () {
+if (UpdateCurrentCell()) {
+grid.FindPath(selectedUnit.Location, currentCell, 24);
+}
+}
+Pathfinding for a unit.
+We now see paths appear when moving the cursor around while a unit is selected,which also makes it obvious which unit is selected. However, the paths aren't alwaysproperly cleared. First, let's clear the old path if the cursor ends up outside the map.
+void DoPathfinding () {
+if (UpdateCurrentCell()) {
+if (currentCell) {
+grid.FindPath(selectedUnit.Location, currentCell, 24);
+}
+else {
+grid.ClearPath();
+}
+}
+}
+Of course this requires HexGrid.ClearPath to be public, so make that adjustment.
+public void ClearPath () {
+…
+}
+Second, clear the old path when a selection is made.
+void DoSelection () {
+grid.ClearPath();
+UpdateCurrentCell();
+if (currentCell) {
+selectedUnit = currentCell.Unit;
+}
+}
+Finally, clear the path when the edit mode is changed.
+public void SetEditMode (bool toggle) {
+enabled = !toggle;
+grid.ShowUI(!toggle);
+grid.ClearPath();
+}
+3.6 Only Search for Valid Destinations
+We don't always find a path, because sometimes there's no way to reach thedestination cell. That is fine. But sometimes the destination cell itself is invalid. Forexample, we've decided that paths cannot include underwater cells. But this mightdepend on the unit. So let's add a method to HexUnit which tells us whether a cell is avalid destination. Underwater cells aren't.
+public bool IsValidDestination (HexCell cell) {
+return !cell.IsUnderwater;
+}
+Also, we support only one unit per cell. So the destination cell is also invalid if it isoccupied.
+public bool IsValidDestination (HexCell cell) {
+return !cell.IsUnderwater && !cell.Unit;
+}
+Use this method in HexGameUI.DoPathfinding to ignore invalid destinations.
+void DoPathfinding () {
+if (UpdateCurrentCell()) {
+if (currentCell && selectedUnit.IsValidDestination(currentCell)) {
+grid.FindPath(selectedUnit.Location, currentCell, 24);
+}
+else {
+grid.ClearPath();
+}
+}
+}
+3.7 Moving to the Destination
+If we have a valid path, then it should be possible to move the unit to the destination.
+HexGrid knows whether this this the case. Have it expose this information via a newread-only HasPath property.
+public bool HasPath {
+get {
+return currentPathExists;
+}
+}
+To move the unit, add a DoMove method to HexGameUI. This method will be invokedwhen a move command is issued and we have a unit selected. So it should checkwhether we have a path, and if so change the unit's location. For now, we'll directlyteleport the unit to the destination. We'll make it actually traverse the path in a latertutorial.
+void DoMove () {
+if (grid.HasPath) {
+selectedUnit.Location = currentCell;
+grid.ClearPath();
+}
+}
+Let's use a right mouse click – mouse button 1 – to order a move. Check for thiswhen we have a selection. The alternative is to perform pathfinding.
+void Update () {
+if (!EventSystem.current.IsPointerOverGameObject()) {
+if (Input.GetMouseButtonDown(0)) {
+DoSelection();
+}
+else if (selectedUnit) {
+if (Input.GetMouseButtonDown(1)) {
+DoMove();
+}
+else {
+DoPathfinding();
+}
+}
+}
+}
+Now we can move units around! But they sometimes refuse to find a path to certaincells. Specifically, cells that used to have a unit in them. This happens because
+HexUnit doesn't update its old location when a new one is set. To fix this, clear theunit reference of its old location.
+public HexCell Location {
+get {
+return location;
+}
+set {
+if (location) {
+location.Unit = null;
+}
+location = value;
+value.Unit = this;
+transform.localPosition = value.Position;
+}
+}
+3.8 Avoiding Units
+Pathfind now works correctly and units can be teleported across the map. Althoughthey cannot move to cells that already have a unit in them, units that happen tostand on the path are ignored.
+Ignoring units on the path.
+It is typical for units of the same faction to be able to move through each other, butwe don't have unit factions yet. So let's treat all units as una"liated, blocking eachother's paths. We can do this by skipping occupied cells in HexGrid.Search.
+if (
+neighbor == null ||
+neighbor.SearchPhase > searchFrontierPhase
+) {
+continue;
+}
+if (neighbor.IsUnderwater || neighbor.Unit) {
+continue;
+}
+Avoiding Units.
+The next tutorial is Animating Movement.
+Enjoying the tutorials? Are they useful? Want more?
+Please support me on Patreon!
+Or make a direct donation!
+made by Jasper Flick

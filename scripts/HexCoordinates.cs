@@ -81,4 +81,16 @@ public struct HexCoordinates
     {
         return X + "\n" + Y + "\n" + Z;
     }
+
+    public void Save(System.IO.BinaryWriter writer)
+    {
+        writer.Write(X);
+        writer.Write(Z);
+    }
+
+    public static HexCoordinates Load(System.IO.BinaryReader reader)
+    {
+        HexCoordinates c = new HexCoordinates(reader.ReadInt32(), reader.ReadInt32());
+        return c;
+    }
 }

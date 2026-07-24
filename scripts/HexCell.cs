@@ -24,6 +24,8 @@ public partial class HexCell : Node3D
     public int SearchPhase { get; set; }
     public HexCell NextWithSamePriority { get; set; }
 
+    public HexUnit Unit { get; set; }
+
     /// <summary>The chunk this cell belongs to; refreshes route through it.</summary>
     public HexGridChunk Chunk;
 
@@ -414,12 +416,20 @@ public partial class HexCell : Node3D
                 neighbor.Chunk.Refresh();
             }
         }
+        if (Unit != null)
+        {
+            Unit.ValidateLocation();
+        }
     }
 
     /// <summary>Refresh only this cell's chunk (used for river-only changes).</summary>
     private void RefreshSelfOnly()
     {
         Chunk?.Refresh();
+        if (Unit != null)
+        {
+            Unit.ValidateLocation();
+        }
     }
 
     public void SetLabelVisible(bool visible)

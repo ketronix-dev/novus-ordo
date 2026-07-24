@@ -14,6 +14,9 @@ public partial class HexGrid : Node3D
     [Export] public int CellCountZ = 15;
 
     [Export] public int Seed = 1234;
+    [Export] public PackedScene UnitPrefab { get; set; }
+
+    private readonly System.Collections.Generic.List<HexUnit> _units = new();
 
     private int _chunkCountX;
     private int _chunkCountZ;
@@ -57,6 +60,7 @@ public partial class HexGrid : Node3D
         }
 
         ClearPath();
+        ClearUnits();
 
         // Destroy old chunks (and their cells/features).
         if (_chunks != null)
@@ -166,6 +170,18 @@ public partial class HexGrid : Node3D
         return GetCell(coordinates);
     }
 
+    public HexCell GetCell(Ray ray)
+    {
+        var spaceState = GetWorld3D().DirectSpaceState;
+        var query = PhysicsRayQueryParameters3D.Create(ray.Origin, ray.Origin + ray.Direction * 2000f);
+        var hit = spaceState.IntersectRay(query);
+        if (hit.Count > 0)
+        {
+            return GetCell((Vector3)hit["position"]);
+        }
+        return null;
+    }
+
     /// <summary>Return the cell at the given axial coordinates, or null.</summary>
     public HexCell GetCell(HexCoordinates coordinates)
     {
@@ -241,6 +257,41 @@ public partial class HexGrid : Node3D
         _currentPathFrom = _currentPathTo = null;
     }
 
+    public HexUnit InstantiateUnit()
+    {
+        if (UnitPrefab != null)
+        {
+            return UnitPrefab.Instantiate<HexUnit>();
+        }
+        var unit = new HexUnit();
+        return unit;
+    }
+
+    public void AddUnit(HexUnit unit, HexCell location, float orientation)
+    {
+        _units.Add(unit);
+        AddChild(unit);
+        unit.Location = location;
+        unit.Orientation = orientation;
+    }
+
+    public void RemoveUnit(HexUnit unit)
+    {
+        _units.Remove(unit);
+        unit.Die();
+    }
+
+    private void ClearUnits()
+    {
+        for (int i = 0; i < _units.Count; i++)
+        {
+            _units[i].Die();
+        }
+        _units.Clear();
+    }
+
+    public bool HasPath => _currentPathExists;
+
     private bool Search(HexCell fromCell, HexCell toCell, int speed)
     {
         _searchFrontierPhase += 2;
@@ -272,7 +323,7 @@ public partial class HexGrid : Node3D
             for (HexDirection d = HexDirection.NE; d <= HexDirection.NW; d++)
             {
                 HexCell neighbor = current.GetNeighbor(d);
-                if (neighbor == null || neighbor.SearchPhase > _searchFrontierPhase || neighbor.IsUnderwater)
+                if (neighbor == null || neighbor.SearchPhase > _searchFrontierPhase || neighbor.IsUnderwater || neighbor.Unit != null)
                 {
                     continue;
                 }
@@ -335,11 +386,17 @@ public partial class HexGrid : Node3D
         {
             cell.Save(writer);
         }
+        writer.Write(_units.Count);
+        for (int i = 0; i < _units.Count; i++)
+        {
+            _units[i].Save(writer);
+        }
     }
 
     public void Load(System.IO.BinaryReader reader, int header)
     {
         ClearPath();
+        ClearUnits();
         int x = 20, z = 15;
         if (header >= 1)
         {
@@ -358,6 +415,14 @@ public partial class HexGrid : Node3D
         foreach (HexGridChunk chunk in _chunks)
         {
             chunk.Refresh();
+        }
+        if (header >= 2)
+        {
+            int unitCount = reader.ReadInt32();
+            for (int i = 0; i < unitCount; i++)
+            {
+                HexUnit.Load(reader, this);
+            }
         }
     }
 }

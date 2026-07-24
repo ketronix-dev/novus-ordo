@@ -7,6 +7,7 @@ extends PanelContainer
 ## reachable regardless of window height.
 
 @export var editor_path: NodePath
+@export var game_ui_path: NodePath
 @export var new_map_menu_path: NodePath
 @export var save_load_menu_path: NodePath
 @export var colors: PackedColorArray = PackedColorArray([
@@ -17,12 +18,14 @@ extends PanelContainer
 const PANEL_WIDTH := 190
 
 var _editor: Node
+var _game_ui: Node
 var _new_map_menu: Node
 var _save_load_menu: Node
 
 
 func _ready() -> void:
 	_editor = get_node_or_null(editor_path)
+	_game_ui = get_node_or_null(game_ui_path)
 	_new_map_menu = get_node_or_null(new_map_menu_path)
 	_save_load_menu = get_node_or_null(save_load_menu_path)
 
@@ -44,10 +47,15 @@ func _ready() -> void:
 	edit_mode.text = "Edit mode"
 	edit_mode.tooltip_text = "On: paint cells. Off: click to find paths."
 	edit_mode.button_pressed = true
-	edit_mode.toggled.connect(_call_editor.bind("SetEditMode"))
+	edit_mode.toggled.connect(func(t):
+		_call_editor(t, "SetEditMode")
+		if _game_ui != null:
+			_game_ui.call("SetEditMode", t))
 	root.add_child(edit_mode)
 	# Reflect the default into the editor immediately.
 	_call_editor(true, "SetEditMode")
+	if _game_ui != null:
+		_game_ui.call("SetEditMode", true)
 
 	root.add_child(_header("Terrain"))
 	root.add_child(_terrain_row())

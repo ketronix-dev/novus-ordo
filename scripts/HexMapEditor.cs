@@ -53,6 +53,22 @@ public partial class HexMapEditor : Node
 
     public override void _UnhandledInput(InputEvent @event)
     {
+        if (@event is InputEventKey keyEvent && keyEvent.Pressed && !keyEvent.Echo)
+        {
+            if (keyEvent.Keycode == Key.U)
+            {
+                if (keyEvent.ShiftPressed)
+                {
+                    DestroyUnit();
+                }
+                else
+                {
+                    CreateUnit();
+                }
+                return;
+            }
+        }
+
         if (@event is InputEventMouseButton mb && mb.ButtonIndex == MouseButton.Left)
         {
             if (mb.Pressed)
@@ -113,36 +129,53 @@ public partial class HexMapEditor : Node
             {
                 EditCells(currentCell);
             }
-            else if (Input.IsKeyPressed(Key.Shift) && _searchToCell != currentCell)
-            {
-                if (_searchFromCell != currentCell)
-                {
-                    if (_searchFromCell != null)
-                    {
-                        _searchFromCell.DisableHighlight();
-                    }
-                    _searchFromCell = currentCell;
-                    _searchFromCell.EnableHighlight(Colors.Blue);
-                    if (_searchToCell != null)
-                    {
-                        HexGrid.FindPath(_searchFromCell, _searchToCell, 24);
-                    }
-                }
-            }
-            else if (_searchFromCell != null && _searchFromCell != currentCell)
-            {
-                if (_searchToCell != currentCell)
-                {
-                    _searchToCell = currentCell;
-                    HexGrid.FindPath(_searchFromCell, _searchToCell, 24);
-                }
-            }
             _previousCell = currentCell;
         }
         else
         {
             _previousCell = null;
         }
+    }
+
+    private void CreateUnit()
+    {
+        HexCell cell = GetCellUnderCursor();
+        if (cell != null && cell.Unit == null)
+        {
+            HexGrid.AddUnit(
+                HexGrid.InstantiateUnit(),
+                cell,
+                (float)GD.RandRange(0f, 360f)
+            );
+        }
+    }
+
+    private void DestroyUnit()
+    {
+        HexCell cell = GetCellUnderCursor();
+        if (cell != null && cell.Unit != null)
+        {
+            HexGrid.RemoveUnit(cell.Unit);
+        }
+    }
+
+    private HexCell GetCellUnderCursor()
+    {
+        Viewport viewport = GetViewport();
+        Camera3D camera = viewport.GetCamera3D();
+        if (camera == null) return null;
+
+        Vector2 screenPosition = viewport.GetMousePosition();
+        Vector3 from = camera.ProjectRayOrigin(screenPosition);
+        Vector3 to = from + camera.ProjectRayNormal(screenPosition) * 2000f;
+
+        var query = PhysicsRayQueryParameters3D.Create(from, to);
+        var hit = GetViewport().World3D.DirectSpaceState.IntersectRay(query);
+        if (hit.Count > 0)
+        {
+            return HexGrid.GetCell((Vector3)hit["position"]);
+        }
+        return null;
     }
 
     private void ValidateDrag(HexCell currentCell)
@@ -343,7 +376,7 @@ public partial class HexMapEditor : Node
         using var memory = new System.IO.MemoryStream();
         using (var writer = new System.IO.BinaryWriter(memory))
         {
-            writer.Write(1); // format version 1 (includes map size)
+            writer.Write(2); // format version 2 (includes units)
             HexGrid.Save(writer);
         }
         byte[] data = memory.ToArray();
@@ -374,7 +407,7 @@ public partial class HexMapEditor : Node
         using var memory = new System.IO.MemoryStream(data);
         using var reader = new System.IO.BinaryReader(memory);
         int header = reader.ReadInt32();
-        if (header <= 1)
+        if (header <= 2)
         {
             HexGrid.Load(reader, header);
             HexMapCamera.ValidatePosition();
