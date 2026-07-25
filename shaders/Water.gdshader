@@ -1,10 +1,10 @@
 shader_type spatial;
 render_mode blend_mix, cull_disabled, diffuse_burley, specular_schlick_ggx;
 
-// Oceanic water shader:
-//   - Less transparent, rich oceanic body (min_absorption = 0.72, depth_fade = 0.85)
+// Transparent oceanic water shader:
+//   - Crystal transparent shallow water over sand/rocks (min_absorption = 0.18, depth_fade = 2.4)
 //   - Oceanic palette: vibrant coastal turquoise -> deep abyssal navy
-//   - Stronger open-sea swells & glittering ripples (wave_strength = 0.55)
+//   - Ocean swells & glittering ripples (wave_strength = 0.55)
 //   - Crisp, aerated white seafoam
 
 #include "res://shaders/Water.gdshaderinc"
@@ -21,15 +21,15 @@ uniform vec4 foam_color : source_color = vec4(0.96, 0.98, 1.0, 1.0);
 uniform vec4 sky_color : source_color = vec4(0.50, 0.66, 0.78, 1.0);
 
 /// Water thickness over which the deep colour is reached.
-uniform float depth_fade = 0.85;
+uniform float depth_fade = 2.4;
 /// Surface ripple strength for ocean swells.
 uniform float wave_strength = 0.55;
 uniform float refraction_strength = 0.018;
 /// Foam band width.
 uniform float foam_distance = 0.45;
 uniform float caustic_strength = 0.5;
-/// Floor on absorption for less transparent, dense oceanic body.
-uniform float min_absorption : hint_range(0.0, 1.0) = 0.72;
+/// Floor on absorption (0.18 = transparent shallow water revealing seabed).
+uniform float min_absorption : hint_range(0.0, 1.0) = 0.18;
 
 varying vec3 world_pos;
 varying float visibility;
@@ -75,7 +75,7 @@ void fragment() {
 	absorbed = mix(min_absorption, 1.0, absorbed);
 
 	// Dynamic depth blur: shallow floor is sharp, deep floor diffuses naturally.
-	float blur_lod = mix(0.2, 2.2, absorbed);
+	float blur_lod = mix(0.1, 1.8, absorbed);
 	vec3 seabed = textureLod(screen_texture, refract_uv, blur_lod).rgb;
 
 	// Sunlight focused on the floor, so it belongs on the seabed term.

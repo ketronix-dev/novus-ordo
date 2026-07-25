@@ -3,15 +3,11 @@ render_mode blend_mix, cull_disabled, diffuse_burley, specular_schlick_ggx;
 
 // Oceanic shoreline water shader:
 //   - Kept identical to open sea shader for seamless mesh boundaries
-//   - Less transparent, dense oceanic body (min_absorption = 0.72)
+//   - Transparent shallow water over beach sand/rocks (min_absorption = 0.18, depth_fade = 2.4)
 //   - Oceanic palette: vibrant turquoise -> deep abyssal navy
 
 #include "res://shaders/Water.gdshaderinc"
 #include "res://shaders/HexCellData.gdshaderinc"
-
-uniform sampler2D noise_tex : repeat_enable;
-uniform sampler2D depth_texture : hint_depth_texture, filter_linear_mipmap;
-uniform sampler2D screen_texture : hint_screen_texture, filter_linear_mipmap;
 
 // Kept identical to the open-sea shader: any difference between the two shows
 // up as a band along the seam where the two meshes meet.
@@ -20,13 +16,13 @@ uniform vec4 deep_color : source_color = vec4(0.02, 0.12, 0.28, 1.0);
 uniform vec4 foam_color : source_color = vec4(0.96, 0.98, 1.0, 1.0);
 uniform vec4 sky_color : source_color = vec4(0.50, 0.66, 0.78, 1.0);
 
-uniform float depth_fade = 0.85;
+uniform float depth_fade = 2.4;
 uniform float wave_strength = 0.45;
 uniform float refraction_strength = 0.014;
 uniform float foam_distance = 0.45;
 uniform float caustic_strength = 0.6;
 /// Matches the open sea; see the note there.
-uniform float min_absorption : hint_range(0.0, 1.0) = 0.72;
+uniform float min_absorption : hint_range(0.0, 1.0) = 0.18;
 
 varying vec3 world_pos;
 varying float visibility;
@@ -75,7 +71,7 @@ void fragment() {
 	absorbed = mix(min_absorption, 1.0, max(absorbed, shore * 0.5));
 
 	// Dynamic depth blur: crystal clear at the shoreline, soft underwater diffusion further out.
-	float blur_lod = mix(0.2, 2.0, absorbed);
+	float blur_lod = mix(0.1, 1.8, absorbed);
 	vec3 seabed = textureLod(screen_texture, refract_uv, blur_lod).rgb;
 	seabed += Caustics(world_pos.xz, refract_depth, noise_tex, TIME) * caustic_strength;
 
