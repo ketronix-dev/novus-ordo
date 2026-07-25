@@ -70,14 +70,26 @@ public partial class HexMapEditor : Node
     /// <summary>Start on a generated landscape rather than a blank slab of sand.</summary>
     [Export] public bool GenerateMapOnStart = true;
 
+    /// <summary>
+    /// Seed for the startup map. Fixed so every launch opens the same world,
+    /// which keeps iteration predictable.
+    /// </summary>
+    [Export] public int StartupSeed = 1208905299;
+
     private void GenerateStartupMap()
     {
         if (HexGrid == null || _mapGenerator == null)
         {
             return;
         }
+
+        _mapGenerator.UseFixedSeed = true;
+        _mapGenerator.Seed = StartupSeed;
         CreateNewMap(HexGrid.CellCountXValue, HexGrid.CellCountZValue);
-        GD.Print($"Generated starting map (seed {_mapGenerator.Seed}).");
+        // Only the startup map is pinned; maps made from the menu stay varied.
+        _mapGenerator.UseFixedSeed = false;
+
+        GD.Print($"Generated starting map (seed {StartupSeed}).");
     }
 
     public override void _UnhandledInput(InputEvent @event)
