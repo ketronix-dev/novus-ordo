@@ -54,6 +54,10 @@ public partial class HexMapEditor : Node
             _gameUI = GetNodeOrNull<HexGameUI>(GameUIPath);
         }
         HexGridChunk.SetShowGrid(false);
+
+        // The generator is owned by the editor, so no scene wiring is required.
+        _mapGenerator = new HexMapGenerator { Name = "HexMapGenerator", Grid = HexGrid };
+        AddChild(_mapGenerator);
     }
 
     public override void _UnhandledInput(InputEvent @event)
@@ -363,9 +367,46 @@ public partial class HexMapEditor : Node
         HexMapCamera.Locked = locked;
     }
 
+    private HexMapGenerator _mapGenerator;
+    private bool _generateMaps = true;
+
+    /// <summary>Whether "New Map" generates a landscape or produces a blank map.</summary>
+    public void SetGenerateMaps(bool toggle)
+    {
+        _generateMaps = toggle;
+    }
+
+    /// <summary>The seed used for the most recently generated map.</summary>
+    public int GetMapSeed()
+    {
+        return _mapGenerator?.Seed ?? 0;
+    }
+
+    public void SetUseFixedSeed(bool toggle)
+    {
+        if (_mapGenerator != null)
+        {
+            _mapGenerator.UseFixedSeed = toggle;
+        }
+    }
+
+    public void SetMapSeed(int seed)
+    {
+        if (_mapGenerator != null)
+        {
+            _mapGenerator.Seed = seed;
+        }
+    }
+
     public void CreateNewMap(int x, int z)
     {
-        if (HexGrid.CreateMap(x, z))
+        if (_generateMaps)
+        {
+            _mapGenerator.GenerateMap(x, z);
+            HexMapCamera.ValidatePosition();
+            HexGrid.ShowUI(false);
+        }
+        else if (HexGrid.CreateMap(x, z))
         {
             HexMapCamera.ValidatePosition();
             HexGrid.ShowUI(false);
@@ -374,9 +415,10 @@ public partial class HexMapEditor : Node
 
     /// <summary>
     /// Map format version: 1 added the map size, 2 added units, 3 added the
-    /// per-cell exploration state. Older files still load.
+    /// per-cell exploration state, 4 offsets elevation so generated maps can
+    /// store negative (sunken) values. Older files still load.
     /// </summary>
-    private const int MapFileVersion = 3;
+    private const int MapFileVersion = 4;
 
     /// <summary>Save the current map to user://maps/&lt;name&gt;.map.</summary>
     public void SaveMap(string mapName)

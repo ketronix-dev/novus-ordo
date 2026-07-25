@@ -183,6 +183,21 @@ public partial class HexGrid : Node3D
 
 
 
+    // Deliberately not named GetCell: GDScript marshals a bare number into the
+    // Vector3 overload, which silently returns the wrong cell.
+
+    /// <summary>Return the cell at rectangular offset coordinates.</summary>
+    public HexCell GetCellByOffset(int xOffset, int zOffset)
+    {
+        return _cells[xOffset + zOffset * _cellCountX];
+    }
+
+    /// <summary>Return the cell at its flat index in the map.</summary>
+    public HexCell GetCellByIndex(int cellIndex)
+    {
+        return _cells[cellIndex];
+    }
+
     /// <summary>Return the cell at the given axial coordinates, or null.</summary>
     public HexCell GetCell(HexCoordinates coordinates)
     {

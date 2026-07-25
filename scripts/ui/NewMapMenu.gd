@@ -5,6 +5,7 @@ extends CanvasLayer
 
 var _editor: Node
 var _panel: Control
+var _seed_label: Label
 
 
 func _ready() -> void:
@@ -30,9 +31,9 @@ func _build_ui() -> void:
 	panel.anchor_right = 0.5
 	panel.anchor_bottom = 0.5
 	panel.offset_left = -100
-	panel.offset_top = -110
+	panel.offset_top = -145
 	panel.offset_right = 100
-	panel.offset_bottom = 110
+	panel.offset_bottom = 145
 	bg.add_child(panel)
 
 	var vbox := VBoxContainer.new()
@@ -44,10 +45,24 @@ func _build_ui() -> void:
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vbox.add_child(title)
 
+	# Generate a landscape, or start from a blank slab of sand.
+	var gen := CheckBox.new()
+	gen.text = "Generate map"
+	gen.button_pressed = true
+	gen.toggled.connect(func(pressed: bool):
+		if _editor != null:
+			_editor.SetGenerateMaps(pressed))
+	vbox.add_child(gen)
+
 	_add_button(vbox, "Small (20x15)", func(): _create(20, 15))
 	_add_button(vbox, "Medium (40x30)", func(): _create(40, 30))
 	_add_button(vbox, "Large (80x60)", func(): _create(80, 60))
 	_add_button(vbox, "Cancel", hide_menu)
+
+	_seed_label = Label.new()
+	_seed_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_seed_label.add_theme_font_size_override("font_size", 11)
+	vbox.add_child(_seed_label)
 
 
 func _add_button(vbox: VBoxContainer, text: String, cb: Callable) -> void:
@@ -61,6 +76,9 @@ func _add_button(vbox: VBoxContainer, text: String, cb: Callable) -> void:
 func _create(x: int, z: int) -> void:
 	if _editor != null:
 		_editor.CreateNewMap(x, z)
+		# Surface the seed so a map worth keeping can be regenerated later.
+		if _seed_label != null and _editor.has_method("GetMapSeed"):
+			_seed_label.text = "seed: %d" % _editor.GetMapSeed()
 	hide_menu()
 
 
