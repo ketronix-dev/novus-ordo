@@ -33,11 +33,35 @@ public partial class HexCell : Node3D
     public HexCellShaderData ShaderData { get; set; }
 
     private int _visibility;
+    private bool _explored;
 
-    public bool IsVisible => _visibility > 0;
+    /// <summary>
+    /// Cells at the map edge are never explorable, so the map fades out instead of
+    /// ending abruptly. They also block vision.
+    /// </summary>
+    public bool Explorable { get; set; }
+
+    public bool IsVisible => _visibility > 0 && Explorable;
 
     /// <summary>Has any unit ever seen this cell? Once explored, it stays explored.</summary>
-    public bool IsExplored { get; private set; }
+    public bool IsExplored
+    {
+        get => _explored && Explorable;
+        private set => _explored = value;
+    }
+
+    /// <summary>Height that matters for line of sight: land height, or the water surface.</summary>
+    public int ViewElevation => _elevation >= _waterLevel ? _elevation : _waterLevel;
+
+    /// <summary>Drop all vision of this cell; callers then re-apply unit vision.</summary>
+    public void ResetVisibility()
+    {
+        if (_visibility > 0)
+        {
+            _visibility = 0;
+            ShaderData?.RefreshVisibility(this);
+        }
+    }
 
     /// <summary>An entity gained sight of this cell; first viewer flips it visible.</summary>
     public void IncreaseVisibility()
@@ -207,7 +231,12 @@ public partial class HexCell : Node3D
             {
                 return;
             }
+            int originalViewElevation = ViewElevation;
             _waterLevel = value;
+            if (ViewElevation != originalViewElevation)
+            {
+                ShaderData?.ViewElevationChanged();
+            }
             ValidateRivers();
             Refresh();
         }
@@ -303,7 +332,12 @@ public partial class HexCell : Node3D
             {
                 return;
             }
+            int originalViewElevation = ViewElevation;
             _elevation = value;
+            if (ViewElevation != originalViewElevation)
+            {
+                ShaderData?.ViewElevationChanged();
+            }
             RefreshPosition();
 
             ValidateRivers();

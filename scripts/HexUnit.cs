@@ -6,7 +6,11 @@ public partial class HexUnit : Node3D
 {
     private const float TravelSpeed = 4f;
     private const float RotationSpeed = 180f; // degrees per second
-    private const int VisionRange = 3;
+    /// <summary>
+    /// How far this unit can see, before terrain elevation is taken into account.
+    /// Represents the unit's own height / scouting ability.
+    /// </summary>
+    public int VisionRange => 3;
 
     private HexCell _location;
     private float _orientation;
