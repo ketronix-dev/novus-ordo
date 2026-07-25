@@ -19,10 +19,13 @@ namespace NovusOrdo;
 /// </summary>
 public partial class HexMapCamera : Node3D
 {
-    [Export] public float StickMinZoom = 250f;
+    // Zoom stays in RTS territory (0 A.D. and friends): the view never pulls far
+    // enough back, nor tips far enough over, to become a flat map screen. The
+    // pitch stays oblique at every zoom level so terrain keeps its relief.
+    [Export] public float StickMinZoom = 165f;
     [Export] public float StickMaxZoom = 45f;
-    [Export] public float SwivelMinZoom = 90f;
-    [Export] public float SwivelMaxZoom = 45f;
+    [Export] public float SwivelMinZoom = 52f;
+    [Export] public float SwivelMaxZoom = 38f;
     [Export] public float MoveSpeedMinZoom = 400f;
     [Export] public float MoveSpeedMaxZoom = 100f;
     [Export] public float RotationSpeed = 180f;
