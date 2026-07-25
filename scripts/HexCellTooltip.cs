@@ -141,7 +141,15 @@ public partial class HexCellTooltip : Node
         else
         {
             text.Append(BiomeName(cell.TerrainTypeIndex));
-            text.Append(cell.IsHill ? " · hill" : " · flat");
+            if (cell.IsHill)
+            {
+                // The same single-step rise, but in sand it reads as a dune.
+                text.Append(cell.TerrainTypeIndex == 0 ? " · dune" : " · hill");
+            }
+            else
+            {
+                text.Append(" · flat");
+            }
         }
         text.Append($"\nElevation {cell.Elevation}");
 

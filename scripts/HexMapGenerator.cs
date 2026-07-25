@@ -86,13 +86,13 @@ public partial class HexMapGenerator : Node
     /// terrain type (0 sand, 1 grass, 2 mud, 3 stone, 4 snow). Terrain is flat
     /// within a biome and only steps between them.
     /// </summary>
-    [Export] public int[] BiomeElevations = { 2, 1, 0, 3, 4 };
+    [Export] public int[] BiomeElevations = { 1, 1, 0, 3, 4 };
 
     /// <summary>Chance a land cell rises one step above its plateau, forming a hill.</summary>
     [Export(PropertyHint.Range, "0,0.5")] public float HillProbability = 0.07f;
 
-    /// <summary>Steps below the surface for the rocky deep shelf; sand sits one step down.</summary>
-    [Export(PropertyHint.Range, "2,6")] public int DeepWaterDepth = 4;
+    /// <summary>Chance a desert cell rises a step, forming a dune.</summary>
+    [Export(PropertyHint.Range, "0,0.5")] public float DuneProbability = 0.12f;
 
     // --- Mountain ranges ----------------------------------------------------
 
@@ -1014,17 +1014,17 @@ public partial class HexMapGenerator : Node
 
             if (cell.IsUnderwater)
             {
-                // Two shelves rather than one flat floor: sand sits just below the
-                // surface, rock drops away. Without this the water is a uniform
-                // depth everywhere and its depth shading has nothing to show.
-                cell.Elevation = cell.TerrainTypeIndex == 3
-                    ? WaterLevel - DeepWaterDepth
-                    : WaterLevel - 1;
+                // A single shelf: there is no deep water, so the sea sits at one
+                // depth and takes its colour from the shader rather than from
+                // how far down the floor is.
+                cell.Elevation = WaterLevel - 1;
                 continue;
             }
 
             int baseElevation = WaterLevel + BiomeBaseStep(cell.TerrainTypeIndex);
-            if (_rng.Randf() < HillProbability)
+            // Deserts get dunes at their own rate; everything else gets hills.
+            float riseChance = cell.TerrainTypeIndex == 0 ? DuneProbability : HillProbability;
+            if (_rng.Randf() < riseChance)
             {
                 cell.Elevation = baseElevation + 1;
                 cell.IsHill = true;
