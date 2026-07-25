@@ -71,6 +71,30 @@ public partial class HexMapGenerator : Node
     /// <summary>Cloud drift in the wind direction relative to the other five, creating rain shadows.</summary>
     [Export(PropertyHint.Range, "1,10")] public float WindStrength = 4f;
 
+    // --- Rivers -------------------------------------------------------------
+
+    /// <summary>Target share of land cells that should carry a river.</summary>
+    [Export(PropertyHint.Range, "0,20")] public int RiverPercentage = 10;
+
+    /// <summary>Chance a river carves a lake where the terrain allows it.</summary>
+    [Export(PropertyHint.Range, "0,1")] public float ExtraLakeProbability = 0.25f;
+
+    // --- Temperature --------------------------------------------------------
+
+    /// <summary>Temperature at the poles.</summary>
+    [Export(PropertyHint.Range, "0,1")] public float LowTemperature = 0f;
+
+    /// <summary>Temperature at the equator.</summary>
+    [Export(PropertyHint.Range, "0,1")] public float HighTemperature = 1f;
+
+    public enum HemisphereMode { Both, North, South }
+
+    /// <summary>Which hemisphere(s) the map spans, which decides where the equator falls.</summary>
+    [Export] public HemisphereMode Hemisphere = HemisphereMode.Both;
+
+    /// <summary>Random local temperature deviation, so the latitude gradient isn't obviously linear.</summary>
+    [Export(PropertyHint.Range, "0,1")] public float TemperatureJitter = 0.1f;
+
     /// <summary>Reuse <see cref="Seed"/> instead of picking a new one, to regenerate the same map.</summary>
     [Export] public bool UseFixedSeed = false;
 
@@ -99,6 +123,38 @@ public partial class HexMapGenerator : Node
 
     private List<ClimateData> _climate = new();
     private List<ClimateData> _nextClimate = new();
+
+    private readonly List<HexDirection> _flowDirections = new();
+    private int _landCells;
+    private int _temperatureJitterChannel;
+
+    // Band upper bounds; a value falls in the first band it is below.
+    private static readonly float[] TemperatureBands = { 0.1f, 0.3f, 0.6f };
+    private static readonly float[] MoistureBands = { 0.12f, 0.28f, 0.85f };
+
+    /// <summary>What a climate cell looks like: its terrain texture and plant density.</summary>
+    private struct Biome
+    {
+        public int Terrain;
+        public int Plant;
+
+        public Biome(int terrain, int plant)
+        {
+            Terrain = terrain;
+            Plant = plant;
+        }
+    }
+
+    // Moisture across (dry -> wet), temperature down (cold -> hot). Dry is always
+    // desert regardless of temperature; otherwise cold is snow, then tundra, then
+    // grass, with plants thickening as it gets warmer and wetter.
+    private static readonly Biome[] Biomes =
+    {
+        new(0, 0), new(4, 0), new(4, 0), new(4, 0),
+        new(0, 0), new(2, 0), new(2, 1), new(2, 2),
+        new(0, 0), new(1, 0), new(1, 1), new(1, 2),
+        new(0, 0), new(1, 1), new(1, 2), new(1, 3),
+    };
 
     public void GenerateMap(int x, int z)
     {
@@ -130,6 +186,7 @@ public partial class HexMapGenerator : Node
         CreateLand();
         ErodeLand();
         CreateClimate();
+        CreateRivers();
         SetTerrainType();
 
         // Generation walks the same search fields the pathfinder uses, so rewind
@@ -233,6 +290,7 @@ public partial class HexMapGenerator : Node
     private void CreateLand()
     {
         int landBudget = Mathf.RoundToInt(_cellCount * LandPercentage * 0.01f);
+        _landCells = landBudget;
 
         // A high land percentage combined with large borders can be impossible to
         // satisfy, so cap the attempts rather than looping forever.
@@ -262,6 +320,7 @@ public partial class HexMapGenerator : Node
         if (landBudget > 0)
         {
             GD.PushWarning($"Failed to use up {landBudget} land budget.");
+            _landCells -= landBudget;
         }
     }
 
@@ -573,46 +632,327 @@ public partial class HexMapGenerator : Node
     }
 
     /// <summary>
-    /// Pick a biome per cell from its moisture: snow for bone-dry, sand for arid,
-    /// stone, then grass, and mud for soaked or submerged land. The thresholds are
-    /// deliberately uneven — evenly spaced bands look nothing like nature.
+    /// Seed rivers in cells that are both high and wet, then let them run downhill.
+    /// Candidates are weighted by entering the pool up to four times, which biases
+    /// origins towards the best spots without the cost of a real weighted pick.
     /// </summary>
-    private void SetTerrainType()
+    private void CreateRivers()
     {
+        List<HexCell> riverOrigins = ListPool<HexCell>.Get();
         for (int i = 0; i < _cellCount; i++)
         {
             HexCell cell = Grid.GetCellByIndex(i);
+            if (cell.IsUnderwater)
+            {
+                continue;
+            }
+
+            ClimateData data = _climate[i];
+            float weight = data.Moisture * (cell.Elevation - WaterLevel) /
+                (ElevationMaximum - WaterLevel);
+            if (weight > 0.75f)
+            {
+                riverOrigins.Add(cell);
+                riverOrigins.Add(cell);
+            }
+            if (weight > 0.5f)
+            {
+                riverOrigins.Add(cell);
+            }
+            if (weight > 0.25f)
+            {
+                riverOrigins.Add(cell);
+            }
+        }
+
+        int riverBudget = Mathf.RoundToInt(_landCells * RiverPercentage * 0.01f);
+        while (riverBudget > 0 && riverOrigins.Count > 0)
+        {
+            int index = _rng.RandiRange(0, riverOrigins.Count - 1);
+            int lastIndex = riverOrigins.Count - 1;
+            HexCell origin = riverOrigins[index];
+            riverOrigins[index] = riverOrigins[lastIndex];
+            riverOrigins.RemoveAt(lastIndex);
+
+            if (!origin.HasRiver)
+            {
+                // Spread rivers out: reject origins touching water or another
+                // river, which would otherwise cluster and produce stubs.
+                bool isValidOrigin = true;
+                for (HexDirection d = HexDirection.NE; d <= HexDirection.NW; d++)
+                {
+                    HexCell neighbor = origin.GetNeighbor(d);
+                    if (neighbor != null && (neighbor.HasRiver || neighbor.IsUnderwater))
+                    {
+                        isValidOrigin = false;
+                        break;
+                    }
+                }
+                if (isValidOrigin)
+                {
+                    riverBudget -= CreateRiver(origin);
+                }
+            }
+        }
+
+        if (riverBudget > 0)
+        {
+            GD.PushWarning("Failed to use up river budget.");
+        }
+
+        ListPool<HexCell>.Add(riverOrigins);
+    }
+
+    /// <summary>Run a river downhill from its origin. Returns how many cells it covers.</summary>
+    private int CreateRiver(HexCell origin)
+    {
+        int length = 1;
+        HexCell cell = origin;
+        HexDirection direction = HexDirection.NE;
+
+        while (!cell.IsUnderwater)
+        {
+            int minNeighborElevation = int.MaxValue;
+            _flowDirections.Clear();
+
+            for (HexDirection d = HexDirection.NE; d <= HexDirection.NW; d++)
+            {
+                HexCell neighbor = cell.GetNeighbor(d);
+                if (neighbor == null)
+                {
+                    continue;
+                }
+                if (neighbor.Elevation < minNeighborElevation)
+                {
+                    minNeighborElevation = neighbor.Elevation;
+                }
+                if (neighbor == origin || neighbor.HasIncomingRiver)
+                {
+                    continue;
+                }
+                int delta = neighbor.Elevation - cell.Elevation;
+                if (delta > 0)
+                {
+                    continue; // rivers never flow uphill
+                }
+
+                // Running into the source of an existing river merges the two,
+                // giving one long river instead of two short neighbours.
+                if (neighbor.HasOutgoingRiver)
+                {
+                    cell.SetOutgoingRiver(d);
+                    return length;
+                }
+
+                if (delta < 0)
+                {
+                    // Strongly prefer flowing downhill.
+                    _flowDirections.Add(d);
+                    _flowDirections.Add(d);
+                    _flowDirections.Add(d);
+                }
+                // Water has momentum, so avoid sharp turns.
+                if (length == 1 || (d != direction.Next2() && d != direction.Previous2()))
+                {
+                    _flowDirections.Add(d);
+                }
+                _flowDirections.Add(d);
+            }
+
+            if (_flowDirections.Count == 0)
+            {
+                if (length == 1)
+                {
+                    return 0; // never even left the origin
+                }
+
+                // Stuck in a hollow: pool into a lake rather than stopping dead.
+                if (minNeighborElevation >= cell.Elevation)
+                {
+                    cell.WaterLevel = minNeighborElevation;
+                    if (minNeighborElevation == cell.Elevation)
+                    {
+                        cell.Elevation = minNeighborElevation - 1;
+                    }
+                }
+                break;
+            }
+
+            direction = _flowDirections[_rng.RandiRange(0, _flowDirections.Count - 1)];
+            cell.SetOutgoingRiver(direction);
+            length += 1;
+
+            // Occasionally widen the valley into a lake the river flows through.
+            if (minNeighborElevation >= cell.Elevation &&
+                _rng.Randf() < ExtraLakeProbability)
+            {
+                cell.WaterLevel = cell.Elevation;
+                cell.Elevation -= 1;
+            }
+
+            cell = cell.GetNeighbor(direction);
+        }
+
+        return length;
+    }
+
+    /// <summary>
+    /// Temperature from latitude, cooled by altitude and roughened by noise.
+    /// </summary>
+    private float DetermineTemperature(HexCell cell)
+    {
+        float latitude = (float)cell.Coordinates.Z / Grid.CellCountZValue;
+        if (Hemisphere == HemisphereMode.Both)
+        {
+            // Poles at both map edges, equator through the middle.
+            latitude *= 2f;
+            if (latitude > 1f)
+            {
+                latitude = 2f - latitude;
+            }
+        }
+        else if (Hemisphere == HemisphereMode.North)
+        {
+            latitude = 1f - latitude;
+        }
+
+        float temperature = Mathf.Lerp(LowTemperature, HighTemperature, latitude);
+
+        // Higher is colder. The +1 keeps even peaks from hitting absolute zero.
+        temperature *= 1f - (cell.ViewElevation - WaterLevel) /
+            (ElevationMaximum - WaterLevel + 1f);
+
+        float jitter = HexMetrics.SampleNoise(cell.Position * 0.1f)[_temperatureJitterChannel];
+        temperature += (jitter * 2f - 1f) * TemperatureJitter;
+        return temperature;
+    }
+
+    /// <summary>
+    /// Assign each cell a biome by cross-referencing its temperature and moisture
+    /// in the biome matrix, then apply elevation- and coast-based tweaks that the
+    /// matrix alone can't express.
+    /// </summary>
+    private void SetTerrainType()
+    {
+        _temperatureJitterChannel = _rng.RandiRange(0, 3);
+
+        // Above this height, deserts are bare rock rather than loose sand.
+        int rockDesertElevation = ElevationMaximum - (ElevationMaximum - WaterLevel) / 2;
+
+        for (int i = 0; i < _cellCount; i++)
+        {
+            HexCell cell = Grid.GetCellByIndex(i);
+            float temperature = DetermineTemperature(cell);
             float moisture = _climate[i].Moisture;
 
             if (!cell.IsUnderwater)
             {
-                if (moisture < 0.05f)
+                int t = 0;
+                for (; t < TemperatureBands.Length; t++)
                 {
-                    cell.TerrainTypeIndex = 4; // snow
+                    if (temperature < TemperatureBands[t])
+                    {
+                        break;
+                    }
                 }
-                else if (moisture < 0.12f)
+                int m = 0;
+                for (; m < MoistureBands.Length; m++)
                 {
-                    cell.TerrainTypeIndex = 0; // sand
+                    if (moisture < MoistureBands[m])
+                    {
+                        break;
+                    }
                 }
-                else if (moisture < 0.28f)
+
+                Biome cellBiome = Biomes[t * 4 + m];
+
+                if (cellBiome.Terrain == 0)
                 {
-                    cell.TerrainTypeIndex = 3; // stone
+                    if (cell.Elevation >= rockDesertElevation)
+                    {
+                        cellBiome.Terrain = 3;
+                    }
                 }
-                else if (moisture < 0.85f)
+                else if (cell.Elevation == ElevationMaximum)
                 {
-                    cell.TerrainTypeIndex = 1; // grass
+                    // Snowcaps crown the highest peaks even at the equator.
+                    cellBiome.Terrain = 4;
                 }
-                else
+
+                if (cellBiome.Terrain == 4)
                 {
-                    cell.TerrainTypeIndex = 2; // mud
+                    cellBiome.Plant = 0; // nothing grows on snow
                 }
+                else if (cellBiome.Plant < 3 && cell.HasRiver)
+                {
+                    cellBiome.Plant += 1; // riverbanks are lusher
+                }
+
+                cell.TerrainTypeIndex = cellBiome.Terrain;
+                cell.PlantLevel = cellBiome.Plant;
             }
             else
             {
-                cell.TerrainTypeIndex = 2; // mud
-            }
+                int terrain;
+                if (cell.Elevation == WaterLevel - 1)
+                {
+                    // Shallow coastal water: describe what it borders.
+                    int cliffs = 0, slopes = 0;
+                    for (HexDirection d = HexDirection.NE; d <= HexDirection.NW; d++)
+                    {
+                        HexCell neighbor = cell.GetNeighbor(d);
+                        if (neighbor == null)
+                        {
+                            continue;
+                        }
+                        int delta = neighbor.Elevation - cell.WaterLevel;
+                        if (delta == 0)
+                        {
+                            slopes += 1;
+                        }
+                        else if (delta > 0)
+                        {
+                            cliffs += 1;
+                        }
+                    }
 
-            cell.SetMapData(moisture);
+                    if (cliffs + slopes > 3)
+                    {
+                        terrain = 1; // mostly enclosed: a lake or inlet
+                    }
+                    else if (cliffs > 0)
+                    {
+                        terrain = 3; // rocky shore below a cliff
+                    }
+                    else if (slopes > 0)
+                    {
+                        terrain = 0; // gentle slope: a sandy beach
+                    }
+                    else
+                    {
+                        terrain = 1;
+                    }
+                }
+                else if (cell.Elevation >= WaterLevel)
+                {
+                    terrain = 1; // a lake carved out above sea level
+                }
+                else if (cell.Elevation < 0)
+                {
+                    terrain = 3; // deep ocean floor
+                }
+                else
+                {
+                    terrain = 2;
+                }
+
+                // Keep green out of the coldest waters.
+                if (terrain == 1 && temperature < TemperatureBands[0])
+                {
+                    terrain = 2;
+                }
+                cell.TerrainTypeIndex = terrain;
+            }
         }
     }
 
