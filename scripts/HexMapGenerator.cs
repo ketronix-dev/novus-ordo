@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Godot;
 
 namespace NovusOrdo;
@@ -34,6 +35,19 @@ public partial class HexMapGenerator : Node
     [Export(PropertyHint.Range, "-4,0")] public int ElevationMinimum = -2;
     [Export(PropertyHint.Range, "6,10")] public int ElevationMaximum = 8;
 
+    /// <summary>Cells kept clear of chunk centers along each map edge, so land rarely touches the border.</summary>
+    [Export(PropertyHint.Range, "0,10")] public int MapBorderX = 5;
+    [Export(PropertyHint.Range, "0,10")] public int MapBorderZ = 5;
+
+    /// <summary>Spawn-free gap on each side of a region divide; regions end up twice this far apart.</summary>
+    [Export(PropertyHint.Range, "0,10")] public int RegionBorder = 5;
+
+    /// <summary>Separate landmasses to generate (continents).</summary>
+    [Export(PropertyHint.Range, "1,4")] public int RegionCount = 1;
+
+    /// <summary>Share of the initial cliffs to grind away. 100 removes them all.</summary>
+    [Export(PropertyHint.Range, "0,100")] public int ErosionPercentage = 50;
+
     /// <summary>Reuse <see cref="Seed"/> instead of picking a new one, to regenerate the same map.</summary>
     [Export] public bool UseFixedSeed = false;
 
@@ -44,6 +58,14 @@ public partial class HexMapGenerator : Node
     private HexCellPriorityQueue _searchFrontier;
     private int _searchFrontierPhase;
     private readonly RandomNumberGenerator _rng = new();
+
+    /// <summary>A rectangle of offset coordinates in which chunk centers may spawn.</summary>
+    private struct MapRegion
+    {
+        public int XMin, XMax, ZMin, ZMax;
+    }
+
+    private List<MapRegion> _regions;
 
     public void GenerateMap(int x, int z)
     {
@@ -71,7 +93,9 @@ public partial class HexMapGenerator : Node
             Grid.GetCellByIndex(i).WaterLevel = WaterLevel;
         }
 
+        CreateRegions();
         CreateLand();
+        ErodeLand();
         SetTerrainType();
 
         // Generation walks the same search fields the pathfinder uses, so rewind
@@ -82,27 +106,136 @@ public partial class HexMapGenerator : Node
         }
     }
 
+    /// <summary>
+    /// Carve the map into the requested number of spawn rectangles. Splitting
+    /// along straight lines is obvious but keeps the landmasses comparable in
+    /// size; a single region gives the most organic result.
+    /// </summary>
+    private void CreateRegions()
+    {
+        if (_regions == null)
+        {
+            _regions = new List<MapRegion>();
+        }
+        else
+        {
+            _regions.Clear();
+        }
+
+        int cellCountX = Grid.CellCountXValue;
+        int cellCountZ = Grid.CellCountZValue;
+        MapRegion region;
+
+        switch (RegionCount)
+        {
+            default:
+                region.XMin = MapBorderX;
+                region.XMax = cellCountX - MapBorderX;
+                region.ZMin = MapBorderZ;
+                region.ZMax = cellCountZ - MapBorderZ;
+                _regions.Add(region);
+                break;
+
+            case 2:
+                if (_rng.Randf() < 0.5f)
+                {
+                    region.XMin = MapBorderX;
+                    region.XMax = cellCountX / 2 - RegionBorder;
+                    region.ZMin = MapBorderZ;
+                    region.ZMax = cellCountZ - MapBorderZ;
+                    _regions.Add(region);
+                    region.XMin = cellCountX / 2 + RegionBorder;
+                    region.XMax = cellCountX - MapBorderX;
+                    _regions.Add(region);
+                }
+                else
+                {
+                    region.XMin = MapBorderX;
+                    region.XMax = cellCountX - MapBorderX;
+                    region.ZMin = MapBorderZ;
+                    region.ZMax = cellCountZ / 2 - RegionBorder;
+                    _regions.Add(region);
+                    region.ZMin = cellCountZ / 2 + RegionBorder;
+                    region.ZMax = cellCountZ - MapBorderZ;
+                    _regions.Add(region);
+                }
+                break;
+
+            case 3:
+                // A horizontal split would make these too narrow, so go vertical.
+                region.XMin = MapBorderX;
+                region.XMax = cellCountX / 3 - RegionBorder;
+                region.ZMin = MapBorderZ;
+                region.ZMax = cellCountZ - MapBorderZ;
+                _regions.Add(region);
+                region.XMin = cellCountX / 3 + RegionBorder;
+                region.XMax = cellCountX * 2 / 3 - RegionBorder;
+                _regions.Add(region);
+                region.XMin = cellCountX * 2 / 3 + RegionBorder;
+                region.XMax = cellCountX - MapBorderX;
+                _regions.Add(region);
+                break;
+
+            case 4:
+                // One region per map corner.
+                region.XMin = MapBorderX;
+                region.XMax = cellCountX / 2 - RegionBorder;
+                region.ZMin = MapBorderZ;
+                region.ZMax = cellCountZ / 2 - RegionBorder;
+                _regions.Add(region);
+                region.XMin = cellCountX / 2 + RegionBorder;
+                region.XMax = cellCountX - MapBorderX;
+                _regions.Add(region);
+                region.ZMin = cellCountZ / 2 + RegionBorder;
+                region.ZMax = cellCountZ - MapBorderZ;
+                _regions.Add(region);
+                region.XMin = MapBorderX;
+                region.XMax = cellCountX / 2 - RegionBorder;
+                _regions.Add(region);
+                break;
+        }
+    }
+
     private void CreateLand()
     {
         int landBudget = Mathf.RoundToInt(_cellCount * LandPercentage * 0.01f);
 
-        // Guard against configurations that can never spend the budget (e.g. a
-        // tiny elevation ceiling), so generation can't hang.
-        int guard = _cellCount * 10;
-        while (landBudget > 0 && guard-- > 0)
+        // A high land percentage combined with large borders can be impossible to
+        // satisfy, so cap the attempts rather than looping forever.
+        for (int guard = 0; guard < 10000; guard++)
         {
-            int chunkSize = _rng.RandiRange(ChunkSizeMin, ChunkSizeMax);
-            landBudget = _rng.Randf() < SinkProbability
-                ? SinkTerrain(chunkSize, landBudget)
-                : RaiseTerrain(chunkSize, landBudget);
+            // Decide to sink once per pass so all regions stay balanced.
+            bool sink = _rng.Randf() < SinkProbability;
+            for (int i = 0; i < _regions.Count; i++)
+            {
+                MapRegion region = _regions[i];
+                int chunkSize = _rng.RandiRange(ChunkSizeMin, ChunkSizeMax);
+                if (sink)
+                {
+                    landBudget = SinkTerrain(chunkSize, landBudget, region);
+                }
+                else
+                {
+                    landBudget = RaiseTerrain(chunkSize, landBudget, region);
+                    if (landBudget == 0)
+                    {
+                        return;
+                    }
+                }
+            }
+        }
+
+        if (landBudget > 0)
+        {
+            GD.PushWarning($"Failed to use up {landBudget} land budget.");
         }
     }
 
     /// <summary>Push a blob of cells up, spending budget for every cell that breaches the surface.</summary>
-    private int RaiseTerrain(int chunkSize, int budget)
+    private int RaiseTerrain(int chunkSize, int budget, MapRegion region)
     {
         _searchFrontierPhase += 1;
-        HexCell firstCell = GetRandomCell();
+        HexCell firstCell = GetRandomCell(region);
         firstCell.SearchPhase = _searchFrontierPhase;
         firstCell.Distance = 0;
         firstCell.SearchHeuristic = 0;
@@ -138,10 +271,10 @@ public partial class HexMapGenerator : Node
     }
 
     /// <summary>Pull a blob of cells down; land lost below the surface refunds budget.</summary>
-    private int SinkTerrain(int chunkSize, int budget)
+    private int SinkTerrain(int chunkSize, int budget, MapRegion region)
     {
         _searchFrontierPhase += 1;
-        HexCell firstCell = GetRandomCell();
+        HexCell firstCell = GetRandomCell(region);
         firstCell.SearchPhase = _searchFrontierPhase;
         firstCell.Distance = 0;
         firstCell.SearchHeuristic = 0;
@@ -195,6 +328,110 @@ public partial class HexMapGenerator : Node
         }
     }
 
+    /// <summary>
+    /// Grind down cliffs until only the configured share of them remains. Eroded
+    /// material is not destroyed but deposited on a neighbor at the cliff's foot,
+    /// so the total landmass is roughly conserved while the terrain smooths out.
+    /// </summary>
+    private void ErodeLand()
+    {
+        List<HexCell> erodibleCells = ListPool<HexCell>.Get();
+        for (int i = 0; i < _cellCount; i++)
+        {
+            HexCell cell = Grid.GetCellByIndex(i);
+            if (IsErodible(cell))
+            {
+                erodibleCells.Add(cell);
+            }
+        }
+
+        int targetErodibleCount = (int)(erodibleCells.Count * (100 - ErosionPercentage) * 0.01f);
+
+        while (erodibleCells.Count > targetErodibleCount)
+        {
+            int index = _rng.RandiRange(0, erodibleCells.Count - 1);
+            HexCell cell = erodibleCells[index];
+            HexCell targetCell = GetErosionTarget(cell);
+
+            cell.Elevation -= 1;
+            targetCell.Elevation += 1;
+
+            if (!IsErodible(cell))
+            {
+                // Order is irrelevant, so swap in the tail instead of shifting.
+                erodibleCells[index] = erodibleCells[^1];
+                erodibleCells.RemoveAt(erodibleCells.Count - 1);
+            }
+
+            // Lowering the cell can expose new cliffs around it. A neighbor exactly
+            // two steps above it is necessarily erodible now.
+            for (HexDirection d = HexDirection.NE; d <= HexDirection.NW; d++)
+            {
+                HexCell neighbor = cell.GetNeighbor(d);
+                if (neighbor != null &&
+                    neighbor.Elevation == cell.Elevation + 2 &&
+                    !erodibleCells.Contains(neighbor))
+                {
+                    erodibleCells.Add(neighbor);
+                }
+            }
+
+            if (IsErodible(targetCell) && !erodibleCells.Contains(targetCell))
+            {
+                erodibleCells.Add(targetCell);
+            }
+
+            // Raising the target can retire cliffs around it. Only a neighbor now
+            // exactly one step above it can have stopped being erodible, and such a
+            // cell was certainly in the list already.
+            for (HexDirection d = HexDirection.NE; d <= HexDirection.NW; d++)
+            {
+                HexCell neighbor = targetCell.GetNeighbor(d);
+                if (neighbor != null && neighbor != cell &&
+                    neighbor.Elevation == targetCell.Elevation + 1 &&
+                    !IsErodible(neighbor))
+                {
+                    erodibleCells.Remove(neighbor);
+                }
+            }
+        }
+
+        ListPool<HexCell>.Add(erodibleCells);
+    }
+
+    /// <summary>A cell is erodible when it tops a cliff: some neighbor sits 2+ steps below.</summary>
+    private static bool IsErodible(HexCell cell)
+    {
+        int erodibleElevation = cell.Elevation - 2;
+        for (HexDirection d = HexDirection.NE; d <= HexDirection.NW; d++)
+        {
+            HexCell neighbor = cell.GetNeighbor(d);
+            if (neighbor != null && neighbor.Elevation <= erodibleElevation)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>Pick a random cell at the foot of one of this cell's cliffs.</summary>
+    private HexCell GetErosionTarget(HexCell cell)
+    {
+        List<HexCell> candidates = ListPool<HexCell>.Get();
+        int erodibleElevation = cell.Elevation - 2;
+        for (HexDirection d = HexDirection.NE; d <= HexDirection.NW; d++)
+        {
+            HexCell neighbor = cell.GetNeighbor(d);
+            if (neighbor != null && neighbor.Elevation <= erodibleElevation)
+            {
+                candidates.Add(neighbor);
+            }
+        }
+        HexCell target = candidates[_rng.RandiRange(0, candidates.Count - 1)];
+        ListPool<HexCell>.Add(candidates);
+        return target;
+    }
+
     /// <summary>Stratify terrain by height so elevation is readable at a glance.</summary>
     private void SetTerrainType()
     {
@@ -208,8 +445,11 @@ public partial class HexMapGenerator : Node
         }
     }
 
-    private HexCell GetRandomCell()
+    /// <summary>A random cell inside the region, used as a chunk's center.</summary>
+    private HexCell GetRandomCell(MapRegion region)
     {
-        return Grid.GetCellByIndex(_rng.RandiRange(0, _cellCount - 1));
+        return Grid.GetCellByOffset(
+            _rng.RandiRange(region.XMin, region.XMax - 1),
+            _rng.RandiRange(region.ZMin, region.ZMax - 1));
     }
 }
