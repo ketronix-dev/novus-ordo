@@ -79,6 +79,18 @@ public partial class HexMapGenerator : Node
     /// <summary>Chance a river carves a lake where the terrain allows it.</summary>
     [Export(PropertyHint.Range, "0,1")] public float ExtraLakeProbability = 0.25f;
 
+    // --- Biome terracing ----------------------------------------------------
+
+    /// <summary>
+    /// Height of each biome's plateau, in steps above the water level, indexed by
+    /// terrain type (0 sand, 1 grass, 2 mud, 3 stone, 4 snow). Terrain is flat
+    /// within a biome and only steps between them.
+    /// </summary>
+    [Export] public int[] BiomeElevations = { 2, 1, 0, 3, 4 };
+
+    /// <summary>Chance a land cell rises one step above its plateau, forming a hill.</summary>
+    [Export(PropertyHint.Range, "0,0.5")] public float HillProbability = 0.07f;
+
     // --- Temperature --------------------------------------------------------
 
     /// <summary>Temperature at the poles.</summary>
@@ -191,8 +203,13 @@ public partial class HexMapGenerator : Node
         CreateLand();
         ErodeLand();
         CreateClimate();
-        CreateRivers();
+        // Biomes first, then height from biome, and only then rivers: carving them
+        // last means they run downhill across the finished terraces instead of
+        // being invalidated when the ground moves under them.
         SetTerrainType();
+        FlattenToBiomes();
+        CreateRivers();
+        BoostPlantsAlongRivers();
 
         // Generation walks the same search fields the pathfinder uses, so rewind
         // them or unit pathfinding would see stale phases.
@@ -652,6 +669,72 @@ public partial class HexMapGenerator : Node
     }
 
     /// <summary>
+    /// Replace the generated relief with one flat plateau per biome, so height
+    /// reads as "which biome is this" rather than as noise, with the occasional
+    /// cell raised a single step to break the monotony as a hill.
+    /// </summary>
+    private void FlattenToBiomes()
+    {
+        for (int i = 0; i < _cellCount; i++)
+        {
+            HexCell cell = Grid.GetCellByIndex(i);
+            cell.IsHill = false;
+
+            // Lakes carved by an earlier run have their own water level; leave
+            // their basins alone or they stop being lakes.
+            if (cell.WaterLevel != WaterLevel)
+            {
+                continue;
+            }
+
+            if (cell.IsUnderwater)
+            {
+                // One flat sea floor, so coastlines read cleanly.
+                cell.Elevation = WaterLevel - 1;
+                continue;
+            }
+
+            int baseElevation = WaterLevel + BiomeBaseStep(cell.TerrainTypeIndex);
+            if (_rng.Randf() < HillProbability)
+            {
+                cell.Elevation = baseElevation + 1;
+                cell.IsHill = true;
+            }
+            else
+            {
+                cell.Elevation = baseElevation;
+            }
+        }
+    }
+
+    /// <summary>Steps above water for a biome, guarding against a short config array.</summary>
+    private int BiomeBaseStep(int terrainType)
+    {
+        if (BiomeElevations == null || BiomeElevations.Length == 0)
+        {
+            return 1;
+        }
+        return BiomeElevations[Mathf.Clamp(terrainType, 0, BiomeElevations.Length - 1)];
+    }
+
+    /// <summary>
+    /// Riverbanks are lusher. Applied after the rivers exist, since the biome pass
+    /// runs before them now.
+    /// </summary>
+    private void BoostPlantsAlongRivers()
+    {
+        for (int i = 0; i < _cellCount; i++)
+        {
+            HexCell cell = Grid.GetCellByIndex(i);
+            if (!cell.IsUnderwater && cell.HasRiver &&
+                cell.TerrainTypeIndex != 4 && cell.PlantLevel < 3)
+            {
+                cell.PlantLevel += 1;
+            }
+        }
+    }
+
+    /// <summary>
     /// Seed rivers in cells that are both high and wet, then let them run downhill.
     /// Candidates are weighted by entering the pool up to four times, which biases
     /// origins towards the best spots without the cost of a real weighted pick.
@@ -903,10 +986,8 @@ public partial class HexMapGenerator : Node
                 {
                     cellBiome.Plant = 0; // nothing grows on snow
                 }
-                else if (cellBiome.Plant < 3 && cell.HasRiver)
-                {
-                    cellBiome.Plant += 1; // riverbanks are lusher
-                }
+                // Rivers don't exist yet at this point; BoostPlantsAlongRivers
+                // thickens their banks once they've been carved.
 
                 cell.TerrainTypeIndex = cellBiome.Terrain;
                 cell.PlantLevel = cellBiome.Plant;

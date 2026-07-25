@@ -32,6 +32,12 @@ public partial class HexCell : Node3D
     /// <summary>Which chunk column owns this cell; columns are what teleport when the map wraps.</summary>
     public int ColumnIndex { get; set; }
 
+    /// <summary>
+    /// Raised one step above its biome's plateau. Set by the generator, which is
+    /// the only thing that knows a biome's base height.
+    /// </summary>
+    public bool IsHill { get; set; }
+
     /// <summary>Per-cell shader data (terrain type + visibility) texture manager.</summary>
     public HexCellShaderData ShaderData { get; set; }
 
