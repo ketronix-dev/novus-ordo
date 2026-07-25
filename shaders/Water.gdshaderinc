@@ -1,5 +1,5 @@
-// Shared water helpers: dual-layer animated waves, organic shoreline foam,
-// depth-intersection foam, and flowing rivers.
+// Shared water helpers: dual-layer animated waves, expansive organic shoreline foam,
+// depth-intersection foam, caustics, and flowing rivers.
 
 #include "res://shaders/HexMetrics.gdshaderinc"
 
@@ -33,40 +33,57 @@ float Waves(vec2 worldXZ, sampler2D noiseTex, float t) {
 	return smoothstep(0.42, 0.82, crest);
 }
 
-// Organic coastal shoreline foam: smooth continuous transition from beach to water
-// with zero dark/black borders.
+// Expansive organic coastal shoreline foam: wide, lush foam coverage with wave surge pulses.
 float Foam(float shore, vec2 worldXZ, sampler2D noiseTex, float t) {
-	float shoreMask = smoothstep(0.01, 0.99, shore);
-	vec2 noiseUV = worldXZ * (3.0 * TILING_SCALE) + vec2(t * 0.04, -t * 0.05);
+	float shoreMask = smoothstep(0.001, 0.99, shore);
+	vec2 noiseUV = worldXZ * (2.5 * TILING_SCALE) + vec2(t * 0.035, -t * 0.045);
 	vec4 noise = texture(noiseTex, noiseUV);
 
-	// Lapping wave surge pulse
-	float wavePulse = sin(shore * 14.0 - t * 2.5 + noise.r * 3.0) * 0.5 + 0.5;
-	wavePulse = smoothstep(0.25, 0.85, wavePulse);
+	// Lapping wave surge pulse moving toward the beach
+	float wavePulse = sin(shore * 12.0 - t * 2.2 + noise.r * 3.5) * 0.5 + 0.5;
+	wavePulse = smoothstep(0.18, 0.82, wavePulse);
 
-	// Organic cellular foam near the shoreline
-	float cellularFoam = smoothstep(0.25, 0.75, noise.g * (1.2 - shore * 0.5));
+	// Organic cellular foam lace
+	float cellularFoam = smoothstep(0.2, 0.7, noise.g * (1.3 - shore * 0.4));
 	
-	// Smooth shore edge accumulation
-	float edgeFoam = smoothstep(0.5, 0.98, shore);
+	// Wide shore edge accumulation
+	float edgeFoam = smoothstep(0.25, 0.98, shore);
 
-	float foamCombine = mix(cellularFoam * 0.7, edgeFoam, shore * 0.6) + wavePulse * (1.0 - shore * 0.5) * 0.4;
+	float foamCombine = max(max(cellularFoam * 0.85, edgeFoam * 0.9), wavePulse * 0.65);
 	return clamp(foamCombine * shoreMask, 0.0, 1.0);
 }
 
-// Depth-buffer intersection foam: smooth gradient band around contact boundaries without gaps.
+// Large, expansive depth-buffer intersection foam for submerged terrain & coastlines.
 float DepthIntersectionFoam(float depthBelow, vec2 worldXZ, sampler2D noiseTex, float t, float foamDist) {
 	if (depthBelow <= 0.0 || depthBelow > foamDist) {
 		return 0.0;
 	}
 	float depthFactor = 1.0 - (depthBelow / foamDist);
-	vec2 noiseUV = worldXZ * (3.5 * TILING_SCALE) + vec2(t * 0.05, t * 0.03);
+	vec2 noiseUV = worldXZ * (2.8 * TILING_SCALE) + vec2(t * 0.04, t * 0.025);
 	float noiseVal = texture(noiseTex, noiseUV).r;
 	
-	float contactBand = smoothstep(0.05, 0.95, depthFactor);
-	float foamNoise = smoothstep(0.15, 0.85, noiseVal * depthFactor + 0.25);
+	// Wide contact band & soft seafoam gradient
+	float contactBand = smoothstep(0.01, 0.95, depthFactor);
+	float cellularLace = smoothstep(0.15, 0.75, noiseVal * 0.7 + depthFactor * 0.6);
+	float ring = sin(depthFactor * 10.0 - t * 2.8 + noiseVal * 4.0) * 0.5 + 0.5;
+	ring = smoothstep(0.3, 0.85, ring);
 	
-	return clamp(contactBand * foamNoise, 0.0, 1.0);
+	float foamStrength = max(contactBand * cellularLace, ring * depthFactor * 0.85);
+	return clamp(foamStrength, 0.0, 1.0);
+}
+
+// Animated underwater light caustics for shallow water.
+float Caustics(vec2 worldXZ, float depthBelow, sampler2D noiseTex, float t) {
+	if (depthBelow <= 0.05 || depthBelow > 3.5) {
+		return 0.0;
+	}
+	vec2 uv1 = worldXZ * (2.2 * TILING_SCALE) + vec2(t * 0.04, t * 0.02);
+	vec2 uv2 = worldXZ * (2.8 * TILING_SCALE) + vec2(-t * 0.03, t * 0.05);
+	float c1 = texture(noiseTex, uv1).r;
+	float c2 = texture(noiseTex, uv2).g;
+	float caustic = min(c1, c2) * 2.2;
+	caustic = pow(caustic, 2.5) * (1.0 - depthBelow / 3.5);
+	return clamp(caustic, 0.0, 0.5);
 }
 
 // River surface flow helper.
