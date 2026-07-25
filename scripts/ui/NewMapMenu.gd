@@ -63,9 +63,10 @@ func _build_ui() -> void:
 			_editor.SetWrapping(pressed))
 	vbox.add_child(wrap)
 
-	_add_button(vbox, "Small (20x15)", func(): _create(20, 15))
-	_add_button(vbox, "Medium (40x30)", func(): _create(40, 30))
-	_add_button(vbox, "Large (80x60)", func(): _create(80, 60))
+	# Dimensions must stay multiples of the 5x5 chunk size.
+	_add_button(vbox, "Small (60x45)", func(): _create(60, 45))
+	_add_button(vbox, "Medium (120x90)", func(): _create(120, 90))
+	_add_button(vbox, "Large (240x180)", func(): _create(240, 180))
 	_add_button(vbox, "Cancel", hide_menu)
 
 	_seed_label = Label.new()
