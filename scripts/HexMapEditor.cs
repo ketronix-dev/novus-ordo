@@ -403,7 +403,7 @@ public partial class HexMapEditor : Node
         }
     }
 
-    private bool _wrapping = true;
+    private bool _wrapping = false;
 
     /// <summary>Whether new maps join their east and west edges into a cylinder.</summary>
     public void SetWrapping(bool toggle)

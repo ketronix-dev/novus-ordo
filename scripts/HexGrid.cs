@@ -13,8 +13,12 @@ public partial class HexGrid : Node3D
     [Export] public int CellCountX = 20;
     [Export] public int CellCountZ = 15;
 
-    /// <summary>Whether the east and west map edges are joined into a cylinder.</summary>
-    [Export] public bool Wrapping = true;
+    /// <summary>
+    /// Whether the east and west map edges are joined into a cylinder. Off by
+    /// default: a bounded map keeps still under the camera, which is clamped
+    /// identically on both axes.
+    /// </summary>
+    [Export] public bool Wrapping = false;
 
     [Export] public int Seed = 1234;
     [Export] public PackedScene UnitPrefab { get; set; }
