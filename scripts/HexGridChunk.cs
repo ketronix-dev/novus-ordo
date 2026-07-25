@@ -152,7 +152,7 @@ public partial class HexGridChunk : Node3D
         }
 
         Texture2D noise = HexMetrics.GetNoiseTexture();
-        var waterColor = new Color(0.1f, 0.35f, 0.75f, 0.65f);
+        var waterColor = new Color(0.16f, 0.44f, 0.45f, 0.82f);
 
         if (_waterMaterial == null)
         {

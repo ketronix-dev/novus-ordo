@@ -24,30 +24,33 @@ vec3 WaveNormal(vec2 worldXZ, sampler2D noiseTex, float t, float strength) {
 
 // Wave crest peaks for whitecaps and translucency.
 float Waves(vec2 worldXZ, sampler2D noiseTex, float t) {
-	vec2 uv1 = worldXZ * (1.5 * TILING_SCALE) + vec2(0.0, t * 0.15);
-	vec2 uv2 = worldXZ * (2.2 * TILING_SCALE) + vec2(t * 0.12, 0.0);
+	vec2 uv1 = worldXZ * (1.8 * TILING_SCALE) + vec2(t * 0.08, t * 0.12);
+	vec2 uv2 = worldXZ * (2.8 * TILING_SCALE) + vec2(-t * 0.1, t * 0.05);
 	float n1 = texture(noiseTex, uv1).b;
 	float n2 = texture(noiseTex, uv2).a;
-	float wavePulse = sin((worldXZ.x * 0.2 + worldXZ.y * 0.15) + t * 1.8) * 0.5 + 0.5;
-	float crest = (n1 * 0.6 + n2 * 0.4) * wavePulse;
-	return smoothstep(0.45, 0.85, crest);
+	float wavePulse = sin((worldXZ.x * 0.25 + worldXZ.y * 0.2) + t * 2.0) * 0.5 + 0.5;
+	float crest = (n1 * 0.55 + n2 * 0.45) * (0.6 + wavePulse * 0.4);
+	return smoothstep(0.42, 0.82, crest);
 }
 
 // Organic coastal shoreline foam: combines wave surge pulses lapping against the shore
-// with noise distortion and soft bubble edges.
+// with noise distortion and rich bubble cellular patterns.
 float Foam(float shore, vec2 worldXZ, sampler2D noiseTex, float t) {
-	float shoreMask = smoothstep(0.02, 0.95, shore);
-	vec2 noiseUV = worldXZ * (3.0 * TILING_SCALE) + vec2(t * 0.04, -t * 0.06);
+	float shoreMask = smoothstep(0.01, 0.98, shore);
+	vec2 noiseUV = worldXZ * (3.5 * TILING_SCALE) + vec2(t * 0.05, -t * 0.07);
 	vec4 noise = texture(noiseTex, noiseUV);
 
 	// Lapping wave pulse moving toward the shore
-	float wavePulse = sin(shore * 14.0 - t * 2.2 + noise.r * 3.5);
-	wavePulse = smoothstep(0.2, 0.95, wavePulse * wavePulse);
+	float wavePulse = sin(shore * 16.0 - t * 2.8 + noise.r * 4.0);
+	wavePulse = smoothstep(0.15, 0.9, wavePulse * wavePulse);
 
 	// Organic cellular foam texture near the waterline
-	float cellularFoam = smoothstep(0.35, 0.75, noise.g * (1.0 - shore * 0.7));
-	float foamCombine = max(wavePulse * 0.75, cellularFoam);
+	float cellularFoam = smoothstep(0.3, 0.7, noise.g * (1.1 - shore * 0.6));
+	
+	// Edge accumulation ring right at the beach line
+	float edgeRing = smoothstep(0.65, 0.98, shore);
 
+	float foamCombine = max(max(wavePulse * 0.85, cellularFoam * 0.9), edgeRing);
 	return foamCombine * shoreMask;
 }
 
@@ -57,14 +60,17 @@ float DepthIntersectionFoam(float depthBelow, vec2 worldXZ, sampler2D noiseTex, 
 		return 0.0;
 	}
 	float depthFactor = 1.0 - (depthBelow / foamDist);
-	vec2 noiseUV = worldXZ * (3.5 * TILING_SCALE) + vec2(t * 0.05, t * 0.03);
+	vec2 noiseUV = worldXZ * (4.0 * TILING_SCALE) + vec2(t * 0.06, t * 0.04);
 	float noiseVal = texture(noiseTex, noiseUV).r;
 	
 	// Animated foam wave rings along the depth contact line
-	float ring = sin(depthFactor * 12.0 - t * 3.0 + noiseVal * 4.0);
-	ring = smoothstep(0.3, 0.9, ring * ring);
+	float ring = sin(depthFactor * 16.0 - t * 3.5 + noiseVal * 4.5);
+	ring = smoothstep(0.25, 0.85, ring * ring);
 	
-	float foamStrength = smoothstep(0.0, 1.0, depthFactor * (noiseVal * 0.6 + 0.5) + ring * 0.4);
+	// Dense contact foam band
+	float contactBand = smoothstep(0.4, 0.98, depthFactor);
+	
+	float foamStrength = max(contactBand, ring * 0.8) * (noiseVal * 0.5 + 0.6);
 	return clamp(foamStrength, 0.0, 1.0);
 }
 
@@ -72,13 +78,13 @@ float DepthIntersectionFoam(float depthBelow, vec2 worldXZ, sampler2D noiseTex, 
 float River(vec2 riverUV, sampler2D noiseTex, float t) {
 	vec2 uv1 = riverUV;
 	uv1.x = uv1.x * 0.0625 + t * 0.005;
-	uv1.y -= t * 0.35;
+	uv1.y -= t * 0.38;
 	vec4 noise1 = texture(noiseTex, uv1);
 
 	vec2 uv2 = riverUV;
 	uv2.x = uv2.x * 0.0625 - t * 0.0052;
-	uv2.y -= t * 0.32;
+	uv2.y -= t * 0.35;
 	vec4 noise2 = texture(noiseTex, uv2);
 
-	return noise1.x * noise2.w * 1.4;
+	return noise1.x * noise2.w * 1.5;
 }
