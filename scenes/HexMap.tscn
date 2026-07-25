@@ -7,7 +7,8 @@
 [ext_resource type="Script" uid="uid://dammy3xxnlch2" path="res://scripts/ui/NewMapMenu.gd" id="5_d7rj5"]
 [ext_resource type="Script" uid="uid://dptloypri84gl" path="res://scripts/ui/SaveLoadMenu.gd" id="6_8vi7k"]
 [ext_resource type="Script" uid="uid://c7abtlos3736b" path="res://scripts/HexGameUI.cs" id="7_gameui"]
-[ext_resource type="Script" path="res://scripts/HexCellTooltip.cs" id="8_f1nq5"]
+[ext_resource type="Script" uid="uid://bwhjuu00hm2b1" path="res://scripts/HexCellTooltip.cs" id="8_f1nq5"]
+[ext_resource type="Script" uid="uid://b5i7y7ekafqu7" path="res://scripts/FpsCounter.cs" id="9_70kdl"]
 
 [node name="HexMap" type="Node3D" unique_id=2046321642]
 
@@ -54,3 +55,6 @@ script = ExtResource("7_gameui")
 
 [node name="HexCellTooltip" type="Node" parent="." unique_id=538728301]
 script = ExtResource("8_f1nq5")
+
+[node name="FpsCounter" type="Node" parent="." unique_id=1355097146]
+script = ExtResource("9_70kdl")

@@ -12,8 +12,8 @@ public partial class HexCellTooltip : Node
     [Export] public HexGrid Grid;
     [Export] public NodePath GridPath = "../HexGrid";
 
-    /// <summary>Tint of the hover highlight. Deliberately faint.</summary>
-    [Export] public Color HighlightColor = new(1f, 1f, 1f, 0.35f);
+    /// <summary>Tint of the hover outline.</summary>
+    [Export] public Color HighlightColor = new(1f, 0.95f, 0.6f, 0.85f);
 
     /// <summary>Gap between the cursor and the tooltip's corner, in pixels.</summary>
     [Export] public Vector2 CursorOffset = new(18f, 14f);
@@ -21,6 +21,7 @@ public partial class HexCellTooltip : Node
     private PanelContainer _panel;
     private Label _label;
     private HexCell _hovered;
+    private HexCellOutline _outline;
 
     private static readonly string[] BiomeNames =
     {
@@ -34,6 +35,11 @@ public partial class HexCellTooltip : Node
             Grid = GetNodeOrNull<HexGrid>(GridPath);
         }
         BuildUi();
+
+        // Lives under the grid so it shares the map's transform, and is rebuilt
+        // per hover rather than being a child of any one cell.
+        _outline = new HexCellOutline { Name = "HoverOutline", LineColor = HighlightColor };
+        (Grid as Node ?? this).AddChild(_outline);
     }
 
     private void BuildUi()
@@ -75,9 +81,15 @@ public partial class HexCellTooltip : Node
         HexCell cell = GetCellUnderCursor();
         if (cell != _hovered)
         {
-            _hovered?.DisableHighlight();
             _hovered = cell;
-            _hovered?.EnableHighlight(HighlightColor);
+            if (cell != null)
+            {
+                _outline.ShowFor(cell);
+            }
+            else
+            {
+                _outline.Hide();
+            }
         }
 
         if (cell == null)

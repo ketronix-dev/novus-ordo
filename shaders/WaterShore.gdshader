@@ -5,7 +5,9 @@ render_mode blend_mix, cull_disabled, diffuse_burley, specular_schlick_ggx;
 #include "res://shaders/HexCellData.gdshaderinc"
 
 uniform sampler2D noise_tex : repeat_enable;
-uniform vec4 water_color : source_color = vec4(0.1, 0.35, 0.75, 0.65);
+uniform vec4 water_color : source_color = vec4(0.22, 0.55, 0.68, 0.6);
+/// Matches the open-water shader so the coast doesn't read as a different sea.
+uniform float wave_strength = 0.3;
 
 varying vec3 world_pos;
 varying float visibility;
@@ -30,9 +32,14 @@ void fragment() {
 	float waves = Waves(world_pos.xz, noise_tex, TIME);
 	waves *= 1.0 - shore;
 
+	vec3 n = WaveNormal(world_pos.xz, noise_tex, TIME, wave_strength);
+	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
+	float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 4.0);
+
 	vec4 c = clamp(water_color + max(foam, waves), 0.0, 1.0);
-	ALBEDO = c.rgb * visibility;
-	ALPHA = c.a * explored;
-	SPECULAR = 0.5 * explored;
-	ROUGHNESS = 0.25;
+	ALBEDO = clamp(c.rgb + fresnel * 0.2, 0.0, 1.0) * visibility;
+	// Thin at the waterline, so the beach shows through.
+	ALPHA = clamp(c.a * shore + foam * 0.6 + fresnel * 0.25, 0.0, 1.0) * explored;
+	SPECULAR = (0.5 + fresnel * 0.5) * explored;
+	ROUGHNESS = 0.08;
 }
