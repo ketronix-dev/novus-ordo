@@ -3,8 +3,19 @@ using Godot;
 namespace NovusOrdo;
 
 /// <summary>
-/// Camera rig: a root that moves/rotates, a swivel that pitches, and a stick
-/// that sets distance. Scroll to zoom, WASD/arrows to move, Q/E to rotate.
+/// RTS-style camera rig: a root that holds the focus point on the ground, a
+/// swivel that pitches, and a stick that sets viewing distance.
+///
+/// Controls follow the genre conventions:
+///   - mouse wheel zooms towards the cursor, so the ground under the pointer
+///     stays put instead of drifting to the screen centre;
+///   - middle mouse drags the map, keeping the grabbed point under the cursor;
+///   - the screen edges scroll the view;
+///   - WASD / arrow keys pan, Q / E rotate, Shift accelerates.
+///
+/// Keyboard and edge panning are velocity-smoothed so starts and stops glide
+/// rather than snap. Dragging and zooming stay exact, because those must track
+/// the cursor precisely.
 /// </summary>
 public partial class HexMapCamera : Node3D
 {
@@ -16,13 +27,36 @@ public partial class HexMapCamera : Node3D
     [Export] public float MoveSpeedMaxZoom = 100f;
     [Export] public float RotationSpeed = 180f;
 
+    /// <summary>Zoom applied per wheel notch.</summary>
+    [Export] public float ZoomStep = 0.06f;
+
+    /// <summary>Multiplier while Shift is held.</summary>
+    [Export] public float FastMoveMultiplier = 2.5f;
+
+    /// <summary>Distance from a screen edge, in pixels, that starts scrolling.</summary>
+    [Export] public int EdgeScrollMargin = 12;
+
+    [Export] public bool EdgeScrollEnabled = true;
+
+    /// <summary>How quickly panning reaches full speed. Higher is snappier.</summary>
+    [Export] public float MoveSmoothing = 12f;
+
     [Export] public HexGrid Grid;
     [Export] public NodePath GridPath = "../HexGrid";
 
     private Node3D _swivel;
     private Node3D _stick;
+    private Camera3D _camera;
+
     private float _zoom = 1f;
     private float _rotationAngle;
+
+    // Smoothed pan velocity in world space (XZ).
+    private Vector3 _panVelocity;
+
+    // Middle-mouse drag state: the world point grabbed under the cursor.
+    private bool _dragging;
+    private Vector3 _dragAnchor;
 
     private static HexMapCamera _instance;
 
@@ -34,6 +68,11 @@ public partial class HexMapCamera : Node3D
             if (_instance != null)
             {
                 _instance.SetProcess(!value);
+                if (value)
+                {
+                    _instance._dragging = false;
+                    _instance._panVelocity = Vector3.Zero;
+                }
             }
         }
     }
@@ -41,7 +80,7 @@ public partial class HexMapCamera : Node3D
     /// <summary>Re-clamp the camera to the current map bounds (after resizing).</summary>
     public static void ValidatePosition()
     {
-        _instance?.AdjustPosition(0f, 0f, 0f);
+        _instance?.ApplyPosition(_instance.Position);
     }
 
     public override void _Ready()
@@ -49,12 +88,13 @@ public partial class HexMapCamera : Node3D
         _instance = this;
         _swivel = GetNode<Node3D>("Swivel");
         _stick = GetNode<Node3D>("Swivel/Stick");
+        _camera = GetNodeOrNull<Camera3D>("Swivel/Stick/Camera3D");
         if (Grid == null && !GridPath.IsEmpty)
         {
             Grid = GetNodeOrNull<HexGrid>(GridPath);
         }
 
-        AdjustZoom(0f);
+        ApplyZoom();
 
         // Start looking near the map center.
         if (Grid != null)
@@ -69,16 +109,33 @@ public partial class HexMapCamera : Node3D
 
     public override void _UnhandledInput(InputEvent @event)
     {
-        if (@event is InputEventMouseButton mb && mb.Pressed)
+        if (@event is InputEventMouseButton mb)
         {
-            if (mb.ButtonIndex == MouseButton.WheelUp)
+            if (mb.ButtonIndex == MouseButton.WheelUp && mb.Pressed)
             {
-                AdjustZoom(0.05f);
+                ZoomAt(mb.Position, ZoomStep);
             }
-            else if (mb.ButtonIndex == MouseButton.WheelDown)
+            else if (mb.ButtonIndex == MouseButton.WheelDown && mb.Pressed)
             {
-                AdjustZoom(-0.05f);
+                ZoomAt(mb.Position, -ZoomStep);
             }
+            else if (mb.ButtonIndex == MouseButton.Middle)
+            {
+                if (mb.Pressed && TryGroundPoint(mb.Position, out Vector3 anchor))
+                {
+                    _dragging = true;
+                    _dragAnchor = anchor;
+                    _panVelocity = Vector3.Zero;
+                }
+                else
+                {
+                    _dragging = false;
+                }
+            }
+        }
+        else if (@event is InputEventMouseMotion mm && _dragging)
+        {
+            DragTo(mm.Position);
         }
     }
 
@@ -92,12 +149,93 @@ public partial class HexMapCamera : Node3D
             AdjustRotation(rotationDelta, dt);
         }
 
-        float xDelta = Axis2(Key.D, Key.Right, Key.A, Key.Left);
-        float zDelta = Axis2(Key.S, Key.Down, Key.W, Key.Up);
-        if (xDelta != 0f || zDelta != 0f)
+        // Dragging owns the position outright; smoothed panning would fight it.
+        if (_dragging)
         {
-            AdjustPosition(xDelta, zDelta, dt);
+            return;
         }
+
+        Vector2 input = ReadPanInput();
+
+        float speed = Mathf.Lerp(MoveSpeedMinZoom, MoveSpeedMaxZoom, _zoom);
+        if (Input.IsPhysicalKeyPressed(Key.Shift))
+        {
+            speed *= FastMoveMultiplier;
+        }
+
+        // Pan relative to where the camera is facing, not to world axes.
+        var basis = Basis.FromEuler(new Vector3(0f, Mathf.DegToRad(_rotationAngle), 0f));
+        Vector3 target = basis * new Vector3(input.X, 0f, input.Y) * speed;
+
+        _panVelocity = _panVelocity.Lerp(target, Mathf.Min(1f, MoveSmoothing * dt));
+        if (_panVelocity.LengthSquared() > 0.01f)
+        {
+            ApplyPosition(Position + _panVelocity * dt);
+        }
+        else
+        {
+            _panVelocity = Vector3.Zero;
+        }
+    }
+
+    /// <summary>Combined keyboard and screen-edge pan input, clamped to unit length.</summary>
+    private Vector2 ReadPanInput()
+    {
+        var input = new Vector2(
+            Axis2(Key.D, Key.Right, Key.A, Key.Left),
+            Axis2(Key.S, Key.Down, Key.W, Key.Up));
+
+        if (EdgeScrollEnabled && input == Vector2.Zero)
+        {
+            input = ReadEdgeScroll();
+        }
+
+        return input.LengthSquared() > 1f ? input.Normalized() : input;
+    }
+
+    private Vector2 ReadEdgeScroll()
+    {
+        Viewport viewport = GetViewport();
+        if (viewport == null)
+        {
+            return Vector2.Zero;
+        }
+
+        // Don't scroll while the pointer is over the editor panel, otherwise the
+        // UI along the left edge would constantly drag the view.
+        if (viewport.GuiGetHoveredControl() != null)
+        {
+            return Vector2.Zero;
+        }
+
+        Vector2 mouse = viewport.GetMousePosition();
+        Vector2 size = viewport.GetVisibleRect().Size;
+        if (mouse.X < 0f || mouse.Y < 0f || mouse.X > size.X || mouse.Y > size.Y)
+        {
+            return Vector2.Zero; // pointer left the window
+        }
+
+        var edge = Vector2.Zero;
+        if (mouse.X <= EdgeScrollMargin)
+        {
+            edge.X = -1f;
+        }
+        else if (mouse.X >= size.X - EdgeScrollMargin)
+        {
+            edge.X = 1f;
+        }
+        // The camera looks down -Z, so the top of the screen is -Z, matching what
+        // W produces on the keyboard.
+        if (mouse.Y <= EdgeScrollMargin)
+        {
+            edge.Y = -1f;
+        }
+        else if (mouse.Y >= size.Y - EdgeScrollMargin)
+        {
+            edge.Y = 1f;
+        }
+
+        return edge;
     }
 
     private static float Axis(Key positive, Key negative)
@@ -113,10 +251,34 @@ public partial class HexMapCamera : Node3D
         return p - n;
     }
 
-    private void AdjustZoom(float delta)
+    /// <summary>
+    /// Zoom while keeping the ground point under the cursor in place, which is
+    /// what makes wheel zoom feel like it targets what you're looking at.
+    /// </summary>
+    private void ZoomAt(Vector2 screenPosition, float delta)
     {
-        _zoom = Mathf.Clamp(_zoom + delta, 0f, 1f);
+        float previousZoom = _zoom;
+        bool hadAnchor = TryGroundPoint(screenPosition, out Vector3 before);
 
+        _zoom = Mathf.Clamp(_zoom + delta, 0f, 1f);
+        if (Mathf.IsEqualApprox(_zoom, previousZoom))
+        {
+            return;
+        }
+        ApplyZoom();
+
+        if (hadAnchor && TryGroundPoint(screenPosition, out Vector3 after))
+        {
+            ApplyPosition(Position + (before - after));
+        }
+        else
+        {
+            ApplyPosition(Position);
+        }
+    }
+
+    private void ApplyZoom()
+    {
         float distance = Mathf.Lerp(StickMinZoom, StickMaxZoom, _zoom);
         _stick.Position = new Vector3(0f, 0f, distance);
 
@@ -124,6 +286,10 @@ public partial class HexMapCamera : Node3D
         // rotation tilts the opposite way from Unity).
         float angle = Mathf.Lerp(SwivelMinZoom, SwivelMaxZoom, _zoom);
         _swivel.RotationDegrees = new Vector3(-angle, 0f, 0f);
+
+        // The ray helpers below read the camera's global transform, which must
+        // reflect the stick and swivel we just moved.
+        _camera?.ForceUpdateTransform();
     }
 
     private void AdjustRotation(float delta, float dt)
@@ -138,17 +304,54 @@ public partial class HexMapCamera : Node3D
             _rotationAngle -= 360f;
         }
         RotationDegrees = new Vector3(0f, _rotationAngle, 0f);
+        _camera?.ForceUpdateTransform();
     }
 
-    private void AdjustPosition(float xDelta, float zDelta, float dt)
+    /// <summary>Move so the point grabbed on mouse-down sits under the cursor again.</summary>
+    private void DragTo(Vector2 screenPosition)
     {
-        var basis = Basis.FromEuler(new Vector3(0f, Mathf.DegToRad(_rotationAngle), 0f));
-        Vector3 direction = (basis * new Vector3(xDelta, 0f, zDelta)).Normalized();
-        float damping = Mathf.Max(Mathf.Abs(xDelta), Mathf.Abs(zDelta));
-        float distance = Mathf.Lerp(MoveSpeedMinZoom, MoveSpeedMaxZoom, _zoom) * damping * dt;
+        if (TryGroundPoint(screenPosition, out Vector3 current))
+        {
+            ApplyPosition(Position + (_dragAnchor - current));
+        }
+    }
 
-        Vector3 target = Position + direction * distance;
-        Position = Grid != null && Grid.Wrapping ? WrapPosition(target) : ClampPosition(target);
+    /// <summary>Where the ray through a screen point meets the ground plane (y = 0).</summary>
+    private bool TryGroundPoint(Vector2 screenPosition, out Vector3 point)
+    {
+        point = Vector3.Zero;
+        if (_camera == null)
+        {
+            return false;
+        }
+
+        Vector3 from = _camera.ProjectRayOrigin(screenPosition);
+        Vector3 direction = _camera.ProjectRayNormal(screenPosition);
+        if (Mathf.Abs(direction.Y) < 0.0001f)
+        {
+            return false; // ray parallel to the ground
+        }
+
+        float t = -from.Y / direction.Y;
+        if (t <= 0f)
+        {
+            return false; // plane is behind the camera
+        }
+
+        point = from + direction * t;
+        return true;
+    }
+
+    /// <summary>Commit a new focus position, wrapped or clamped to the map.</summary>
+    private void ApplyPosition(Vector3 position)
+    {
+        if (Grid == null)
+        {
+            Position = position;
+            return;
+        }
+        Position = Grid.Wrapping ? WrapPosition(position) : ClampPosition(position);
+        _camera?.ForceUpdateTransform();
     }
 
     private Vector3 ClampPosition(Vector3 position)
