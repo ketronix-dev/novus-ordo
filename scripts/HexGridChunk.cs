@@ -396,7 +396,11 @@ public partial class HexGridChunk : Node3D
 
         if (cell.HasRiverThroughEdge(direction))
         {
-            TriangulateEstuary(e1, e2, cell.IncomingRiver == direction, indices);
+            // Must confirm an incoming river exists: at a river's *start* the
+            // direction can match while the flow is actually outgoing, which
+            // would reverse the estuary's animation.
+            TriangulateEstuary(
+                e1, e2, cell.HasIncomingRiver && cell.IncomingRiver == direction, indices);
         }
         else
         {
@@ -592,6 +596,7 @@ public partial class HexGridChunk : Node3D
                 _rivers.AddTriangleUV(
                     new Vector2(0.5f, 0.4f), new Vector2(0f, 0.6f), new Vector2(1f, 0.6f));
             }
+            _rivers.AddTriangleCellData(indices, Color1);
         }
     }
 
