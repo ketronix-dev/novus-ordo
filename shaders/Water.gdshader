@@ -1,12 +1,10 @@
 shader_type spatial;
 render_mode blend_mix, cull_disabled, diffuse_burley, specular_schlick_ggx;
 
-// Murky / Turbid water shader with rich, beautiful seafoam:
-//   - Turbid water absorption: silty greenish-teal shallow water quickly fading into deep murky dark teal
-//   - Rapid depth extinction (depth_fade = 3.5) for thick, turbid water weight
-//   - Turbid subsurface scattering: sunlight glowing through suspended silt in waves
-//   - Screen refraction: hazy underwater seabed distortion
-//   - Crisp, beautiful shoreline & depth-intersection foam
+// Murky / Turbid open water shader with smooth foam-water color transition (zero black lines):
+//   - Refraction shoreline fade to prevent sampling solid land / black background
+//   - Smooth gradient blend between foam white and murky water teal
+//   - Turbid Beer-Lambert absorption & subsurface scattering glow
 
 #include "res://shaders/Water.gdshaderinc"
 #include "res://shaders/HexCellData.gdshaderinc"
@@ -20,7 +18,7 @@ uniform vec4 deep_color : source_color = vec4(0.03, 0.16, 0.22, 0.98);
 uniform vec4 foam_color : source_color = vec4(0.96, 0.98, 1.0, 0.98);
 uniform vec4 sss_color : source_color = vec4(0.12, 0.42, 0.38, 1.0);
 
-/// Distance over which water reaches deep colour absorption (lower = murkier).
+/// Distance over which water reaches deep colour absorption.
 uniform float depth_fade = 3.5;
 /// Wave normal perturbation strength.
 uniform float wave_strength = 0.48;
@@ -46,7 +44,7 @@ void vertex() {
 }
 
 void fragment() {
-	// 1. Calculate depth below water surface using the scene depth buffer
+	// 1. Calculate depth below water surface using scene depth buffer
 	float scene_raw = texture(depth_texture, SCREEN_UV).r;
 	vec3 ndc = vec3(SCREEN_UV * 2.0 - 1.0, scene_raw);
 	vec4 view_pos = INV_PROJECTION_MATRIX * vec4(ndc, 1.0);
@@ -57,42 +55,45 @@ void fragment() {
 	vec3 n = WaveNormal(world_pos.xz, noise_tex, TIME, wave_strength);
 	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
 
-	// 3. Screen-space refraction for turbid underwater distortion
-	vec2 refract_offset = n.xz * refraction_strength * clamp(depth_below * 0.5, 0.0, 1.0);
+	// 3. Faded refraction near shallow water to eliminate black land sampling
+	float ref_fade = smoothstep(0.1, 0.5, depth_below);
+	vec2 refract_offset = n.xz * refraction_strength * ref_fade;
 	vec2 refract_uv = SCREEN_UV + refract_offset;
+
 	float refract_depth_raw = texture(depth_texture, refract_uv).r;
 	vec3 refract_ndc = vec3(refract_uv * 2.0 - 1.0, refract_depth_raw);
 	vec4 refract_view = INV_PROJECTION_MATRIX * vec4(refract_ndc, 1.0);
 	refract_view.xyz /= refract_view.w;
 	float refract_depth_below = -refract_view.z - (-VERTEX.z);
 	
-	if (refract_depth_below < 0.0) {
+	if (refract_depth_below < 0.02) {
 		refract_uv = SCREEN_UV;
 	}
-	vec3 underwater_scene = texture(screen_texture, refract_uv).rgb;
+	vec3 underwater_scene = max(texture(screen_texture, refract_uv).rgb, shallow_color.rgb * 0.4);
 
 	// 4. Color attenuation via Beer-Lambert absorption for murky water
 	float depth_factor = 1.0 - exp(-depth_below / max(0.01, depth_fade));
 	vec4 water_base = mix(shallow_color, deep_color, depth_factor);
-	vec3 water_color_blend = mix(underwater_scene, water_base.rgb, water_base.a);
+	vec3 water_surface_rgb = mix(underwater_scene, water_base.rgb, water_base.a);
 
-	// 5. Turbid Subsurface Scattering & Wave Crest Glow
+	// 5. Subsurface Scattering & Wave Crest Glow
 	float crest = Waves(world_pos.xz, noise_tex, TIME);
-	vec3 sss = sss_color.rgb * crest * 0.45;
+	vec3 sss = sss_color.rgb * crest * 0.35;
 
-	// 6. Fresnel reflection
-	float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 4.2);
-
-	// 7. Beautiful Shoreline & Depth-Intersection Foam
+	// 6. Smooth Shoreline & Depth-Intersection Foam Blend
 	float depth_foam = DepthIntersectionFoam(depth_below, world_pos.xz, noise_tex, TIME, foam_distance);
-	float total_foam = clamp(depth_foam + crest * 0.4, 0.0, 1.0);
+	float total_foam = clamp(depth_foam + crest * 0.35, 0.0, 1.0);
+	float foam_blend = smoothstep(0.02, 0.95, total_foam);
 
-	// 8. Final Albedo & Composition
-	vec3 final_rgb = mix(water_color_blend + sss, foam_color.rgb, total_foam * foam_color.a);
-	final_rgb += fresnel * 0.22; // Grazing sheen
+	// 7. Direct smooth gradient transition (foam white -> murky water teal) with ZERO black line
+	vec3 final_rgb = mix(water_surface_rgb + sss, foam_color.rgb, foam_blend * foam_color.a);
+	
+	// 8. Fresnel reflection
+	float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 4.2);
+	final_rgb += fresnel * 0.22;
 
 	ALBEDO = clamp(final_rgb, 0.0, 1.0) * visibility;
-	ALPHA = clamp(water_base.a + fresnel * 0.3 + total_foam * 0.6, 0.0, 1.0) * explored;
+	ALPHA = clamp(water_base.a + fresnel * 0.3 + foam_blend * 0.6, 0.0, 1.0) * explored;
 	SPECULAR = (0.55 + fresnel * 0.45) * explored;
 	ROUGHNESS = mix(0.05, 0.22, depth_factor);
 }
