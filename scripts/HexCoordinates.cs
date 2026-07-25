@@ -15,6 +15,20 @@ public struct HexCoordinates
 
     public HexCoordinates(int x, int z)
     {
+        // On a wrapping map, columns teleport at most half a map in either
+        // direction, so a single correction brings X back into range.
+        if (HexMetrics.Wrapping)
+        {
+            int oX = x + z / 2;
+            if (oX < 0)
+            {
+                x += HexMetrics.WrapSize;
+            }
+            else if (oX >= HexMetrics.WrapSize)
+            {
+                x -= HexMetrics.WrapSize;
+            }
+        }
         X = x;
         Z = z;
     }
@@ -34,7 +48,7 @@ public struct HexCoordinates
     /// </summary>
     public static HexCoordinates FromPosition(Vector3 position)
     {
-        float x = position.X / (HexMetrics.InnerRadius * 2f);
+        float x = position.X / HexMetrics.InnerDiameter;
         float y = -x;
 
         float offset = position.Z / (HexMetrics.OuterRadius * 3f);
@@ -66,10 +80,30 @@ public struct HexCoordinates
 
     public int DistanceTo(HexCoordinates other)
     {
-        return
-            (Mathf.Abs(X - other.X) +
-             Mathf.Abs(Y - other.Y) +
-             Mathf.Abs(Z - other.Z)) / 2;
+        int xy = Mathf.Abs(X - other.X) + Mathf.Abs(Y - other.Y);
+
+        // On a wrapping map the way around the seam may be shorter, so try
+        // wrapping the other coordinate both ways and keep the best.
+        if (HexMetrics.Wrapping)
+        {
+            other.X += HexMetrics.WrapSize;
+            int xyWrapped = Mathf.Abs(X - other.X) + Mathf.Abs(Y - other.Y);
+            if (xyWrapped < xy)
+            {
+                xy = xyWrapped;
+            }
+            else
+            {
+                other.X -= 2 * HexMetrics.WrapSize;
+                xyWrapped = Mathf.Abs(X - other.X) + Mathf.Abs(Y - other.Y);
+                if (xyWrapped < xy)
+                {
+                    xy = xyWrapped;
+                }
+            }
+        }
+
+        return (xy + Mathf.Abs(Z - other.Z)) / 2;
     }
 
     public override string ToString()

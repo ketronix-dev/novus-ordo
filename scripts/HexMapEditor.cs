@@ -403,15 +403,23 @@ public partial class HexMapEditor : Node
         }
     }
 
+    private bool _wrapping = true;
+
+    /// <summary>Whether new maps join their east and west edges into a cylinder.</summary>
+    public void SetWrapping(bool toggle)
+    {
+        _wrapping = toggle;
+    }
+
     public void CreateNewMap(int x, int z)
     {
         if (_generateMaps)
         {
-            _mapGenerator.GenerateMap(x, z);
+            _mapGenerator.GenerateMap(x, z, _wrapping);
             HexMapCamera.ValidatePosition();
             HexGrid.ShowUI(false);
         }
-        else if (HexGrid.CreateMap(x, z))
+        else if (HexGrid.CreateMap(x, z, _wrapping))
         {
             HexMapCamera.ValidatePosition();
             HexGrid.ShowUI(false);
@@ -421,9 +429,10 @@ public partial class HexMapEditor : Node
     /// <summary>
     /// Map format version: 1 added the map size, 2 added units, 3 added the
     /// per-cell exploration state, 4 offsets elevation so generated maps can
-    /// store negative (sunken) values. Older files still load.
+    /// store negative (sunken) values, 5 records east-west wrapping. Older files
+    /// still load.
     /// </summary>
-    private const int MapFileVersion = 4;
+    private const int MapFileVersion = 5;
 
     /// <summary>Save the current map to user://maps/&lt;name&gt;.map.</summary>
     public void SaveMap(string mapName)

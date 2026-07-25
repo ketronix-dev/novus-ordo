@@ -7,6 +7,7 @@ render_mode blend_mix, cull_disabled, diffuse_burley, specular_schlick_ggx;
 // vertices are nudged up along their normal to avoid z-fighting with terrain.
 
 #include "res://shaders/HexCellData.gdshaderinc"
+#include "res://shaders/HexMetrics.gdshaderinc"
 
 uniform sampler2D noise_tex : repeat_enable;
 uniform vec4 road_color : source_color = vec4(0.42, 0.3, 0.22, 1.0);
@@ -28,7 +29,7 @@ void vertex() {
 }
 
 void fragment() {
-	vec4 noise = texture(noise_tex, world_pos.xz * 0.025);
+	vec4 noise = texture(noise_tex, world_pos.xz * (3.0 * TILING_SCALE));
 	float blend = UV.x;
 	blend *= noise.x + 0.5;
 	blend = smoothstep(0.4, 0.7, blend);

@@ -17,6 +17,14 @@ public static class HexMetrics
     // Inner radius = outer radius * sqrt(3)/2.
     public const float InnerRadius = OuterRadius * OuterToInner;
 
+    /// <summary>Width of one cell; the natural unit for horizontal wrapping math.</summary>
+    public const float InnerDiameter = InnerRadius * 2f;
+
+    /// <summary>Map width in cells when the map wraps east-west, otherwise 0.</summary>
+    public static int WrapSize;
+
+    public static bool Wrapping => WrapSize > 0;
+
     // Fraction of the hexagon that stays a solid color; the rest is a blend ring.
     public const float SolidFactor = 0.8f;
     public const float BlendFactor = 1f - SolidFactor;
@@ -280,7 +288,20 @@ public static class HexMetrics
     public static Vector4 SampleNoise(Vector3 position)
     {
         InitializeNoise();
-        return SampleBilinear(position.X * NoiseScale, position.Z * NoiseScale);
+        Vector4 sample = SampleBilinear(position.X * NoiseScale, position.Z * NoiseScale);
+
+        // On a wrapping map the noise must agree across the seam. Rather than
+        // forcing the noise to tile (which would need a much coarser scale), blend
+        // into the west edge's sample across the width of one cell. Offset by half
+        // a cell so the transition stays clear of negative X coordinates.
+        if (Wrapping && position.X < InnerDiameter)
+        {
+            Vector4 sample2 = SampleBilinear(
+                (position.X + WrapSize * InnerDiameter) * NoiseScale,
+                position.Z * NoiseScale);
+            sample = sample2.Lerp(sample, position.X * (1f / InnerDiameter) - 0.5f);
+        }
+        return sample;
     }
 
     private static Vector4 SampleBilinear(float u, float v)

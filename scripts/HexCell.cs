@@ -29,6 +29,9 @@ public partial class HexCell : Node3D
     /// <summary>Flat index into the map's cell list; also this cell's pixel in the shader data texture.</summary>
     public int Index { get; set; }
 
+    /// <summary>Which chunk column owns this cell; columns are what teleport when the map wraps.</summary>
+    public int ColumnIndex { get; set; }
+
     /// <summary>Per-cell shader data (terrain type + visibility) texture manager.</summary>
     public HexCellShaderData ShaderData { get; set; }
 
