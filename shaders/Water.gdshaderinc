@@ -1,41 +1,20 @@
-// Shared water helpers: animated waves, shore foam, and river flow. Each takes
-// the current time `t` explicitly so they work from any shader stage.
+// Shared water helpers: dual-layer animated waves, organic shoreline foam,
+// depth-intersection foam, and flowing rivers.
 
-// Only the water-family shaders include this file, and none of them include
-// HexMetrics directly, so this pulls the tiling constants in exactly once.
 #include "res://shaders/HexMetrics.gdshaderinc"
 
-float Waves(vec2 worldXZ, sampler2D noiseTex, float t) {
-	vec2 uv1 = worldXZ;
-	uv1.y += t;
-	vec4 noise1 = texture(noiseTex, uv1 * (3.0 * TILING_SCALE));
-
-	vec2 uv2 = worldXZ;
-	uv2.x += t;
-	vec4 noise2 = texture(noiseTex, uv2 * (3.0 * TILING_SCALE));
-
-	float blendWave = sin((worldXZ.x + worldXZ.y) * 0.1 + (noise1.y + noise2.z) + t);
-	blendWave *= blendWave;
-
-	float waves =
-		mix(noise1.z, noise1.w, blendWave) +
-		mix(noise2.x, noise2.y, blendWave);
-	return smoothstep(0.75, 2.0, waves);
-}
-
-// A ripple field used purely to shape the surface normal. Two noise samples
-// drifting against each other give the interference you get on open water,
-// without which the surface stays mirror-flat and reads as plastic.
+// Multi-directional height field combining two wave vectors drifting against each other.
 float WaveHeight(vec2 worldXZ, sampler2D noiseTex, float t) {
-	vec2 uv1 = worldXZ * (2.0 * TILING_SCALE) + vec2(0.0, t * 0.015);
-	vec2 uv2 = worldXZ * (3.0 * TILING_SCALE) + vec2(t * 0.011, 0.0);
-	return texture(noiseTex, uv1).x + texture(noiseTex, uv2).y;
+	vec2 uv1 = worldXZ * (2.5 * TILING_SCALE) + vec2(t * 0.025, t * 0.015);
+	vec2 uv2 = worldXZ * (4.0 * TILING_SCALE) + vec2(-t * 0.018, t * 0.032);
+	vec4 n1 = texture(noiseTex, uv1);
+	vec4 n2 = texture(noiseTex, uv2);
+	return (n1.r + n2.g * 0.7) * 0.588;
 }
 
-// Central differences on that field, turned into a world-space normal. `strength`
-// trades ripple sharpness against a calm surface.
+// Surface normal derived from wave height field.
 vec3 WaveNormal(vec2 worldXZ, sampler2D noiseTex, float t, float strength) {
-	float e = 1.5;
+	float e = 0.8;
 	float hL = WaveHeight(worldXZ - vec2(e, 0.0), noiseTex, t);
 	float hR = WaveHeight(worldXZ + vec2(e, 0.0), noiseTex, t);
 	float hD = WaveHeight(worldXZ - vec2(0.0, e), noiseTex, t);
@@ -43,33 +22,63 @@ vec3 WaveNormal(vec2 worldXZ, sampler2D noiseTex, float t, float strength) {
 	return normalize(vec3((hL - hR) * strength, 1.0, (hD - hU) * strength));
 }
 
-float Foam(float shore, vec2 worldXZ, sampler2D noiseTex, float t) {
-	shore = sqrt(shore) * 0.9;
-
-	vec2 noiseUV = worldXZ + t * 0.25;
-	vec4 noise = texture(noiseTex, noiseUV * (2.0 * TILING_SCALE));
-
-	float distortion1 = noise.x * (1.0 - shore);
-	float foam1 = sin((shore + distortion1) * 10.0 - t);
-	foam1 *= foam1;
-
-	float distortion2 = noise.y * (1.0 - shore);
-	float foam2 = sin((shore + distortion2) * 10.0 + t + 2.0);
-	foam2 *= foam2 * 0.7;
-
-	return max(foam1, foam2) * shore;
+// Wave crest peaks for whitecaps and translucency.
+float Waves(vec2 worldXZ, sampler2D noiseTex, float t) {
+	vec2 uv1 = worldXZ * (1.5 * TILING_SCALE) + vec2(0.0, t * 0.15);
+	vec2 uv2 = worldXZ * (2.2 * TILING_SCALE) + vec2(t * 0.12, 0.0);
+	float n1 = texture(noiseTex, uv1).b;
+	float n2 = texture(noiseTex, uv2).a;
+	float wavePulse = sin((worldXZ.x * 0.2 + worldXZ.y * 0.15) + t * 1.8) * 0.5 + 0.5;
+	float crest = (n1 * 0.6 + n2 * 0.4) * wavePulse;
+	return smoothstep(0.45, 0.85, crest);
 }
 
+// Organic coastal shoreline foam: combines wave surge pulses lapping against the shore
+// with noise distortion and soft bubble edges.
+float Foam(float shore, vec2 worldXZ, sampler2D noiseTex, float t) {
+	float shoreMask = smoothstep(0.02, 0.95, shore);
+	vec2 noiseUV = worldXZ * (3.0 * TILING_SCALE) + vec2(t * 0.04, -t * 0.06);
+	vec4 noise = texture(noiseTex, noiseUV);
+
+	// Lapping wave pulse moving toward the shore
+	float wavePulse = sin(shore * 14.0 - t * 2.2 + noise.r * 3.5);
+	wavePulse = smoothstep(0.2, 0.95, wavePulse * wavePulse);
+
+	// Organic cellular foam texture near the waterline
+	float cellularFoam = smoothstep(0.35, 0.75, noise.g * (1.0 - shore * 0.7));
+	float foamCombine = max(wavePulse * 0.75, cellularFoam);
+
+	return foamCombine * shoreMask;
+}
+
+// Depth-buffer intersection foam for submerged terrain & coastlines.
+float DepthIntersectionFoam(float depthBelow, vec2 worldXZ, sampler2D noiseTex, float t, float foamDist) {
+	if (depthBelow <= 0.0 || depthBelow > foamDist) {
+		return 0.0;
+	}
+	float depthFactor = 1.0 - (depthBelow / foamDist);
+	vec2 noiseUV = worldXZ * (3.5 * TILING_SCALE) + vec2(t * 0.05, t * 0.03);
+	float noiseVal = texture(noiseTex, noiseUV).r;
+	
+	// Animated foam wave rings along the depth contact line
+	float ring = sin(depthFactor * 12.0 - t * 3.0 + noiseVal * 4.0);
+	ring = smoothstep(0.3, 0.9, ring * ring);
+	
+	float foamStrength = smoothstep(0.0, 1.0, depthFactor * (noiseVal * 0.6 + 0.5) + ring * 0.4);
+	return clamp(foamStrength, 0.0, 1.0);
+}
+
+// River surface flow helper.
 float River(vec2 riverUV, sampler2D noiseTex, float t) {
-	vec2 uv = riverUV;
-	uv.x = uv.x * 0.0625 + t * 0.005;
-	uv.y -= t * 0.25;
-	vec4 noise = texture(noiseTex, uv);
+	vec2 uv1 = riverUV;
+	uv1.x = uv1.x * 0.0625 + t * 0.005;
+	uv1.y -= t * 0.35;
+	vec4 noise1 = texture(noiseTex, uv1);
 
 	vec2 uv2 = riverUV;
 	uv2.x = uv2.x * 0.0625 - t * 0.0052;
-	uv2.y -= t * 0.23;
+	uv2.y -= t * 0.32;
 	vec4 noise2 = texture(noiseTex, uv2);
 
-	return noise.x * noise2.w;
+	return noise1.x * noise2.w * 1.4;
 }

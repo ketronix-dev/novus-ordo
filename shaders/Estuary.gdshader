@@ -1,11 +1,16 @@
 shader_type spatial;
 render_mode blend_mix, cull_disabled, diffuse_burley, specular_schlick_ggx;
 
+// Realistic estuary shader: blends flowing river water into coastal shore water.
+
 #include "res://shaders/Water.gdshaderinc"
 #include "res://shaders/HexCellData.gdshaderinc"
 
 uniform sampler2D noise_tex : repeat_enable;
-uniform vec4 water_color : source_color = vec4(0.1, 0.35, 0.75, 0.65);
+uniform vec4 water_color : source_color = vec4(0.18, 0.58, 0.78, 0.65);
+uniform vec4 foam_color : source_color = vec4(0.95, 0.98, 1.0, 0.9);
+
+uniform float wave_strength = 0.35;
 
 varying vec3 world_pos;
 varying float visibility;
@@ -24,18 +29,23 @@ void vertex() {
 
 void fragment() {
 	float shore = UV.y;
-	float foam = Foam(shore, world_pos.xz, noise_tex, TIME);
-	float waves = Waves(world_pos.xz, noise_tex, TIME);
-	waves *= 1.0 - shore;
-	float shoreWater = max(foam, waves);
+	float coastal_foam = Foam(shore, world_pos.xz, noise_tex, TIME);
+	float waves = Waves(world_pos.xz, noise_tex, TIME) * (1.0 - shore);
+	float shoreWater = max(coastal_foam, waves);
 
 	// UV2 carries the river-flow coordinates; UV.x blends shore vs. river.
 	float river = River(UV2, noise_tex, TIME);
 	float water = mix(shoreWater, river, UV.x);
 
-	vec4 c = clamp(water_color + water, 0.0, 1.0);
-	ALBEDO = c.rgb * visibility;
-	ALPHA = c.a * explored;
-	SPECULAR = 0.5 * explored;
-	ROUGHNESS = 0.25;
+	vec3 n = WaveNormal(world_pos.xz, noise_tex, TIME, wave_strength);
+	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
+	float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 4.0);
+
+	vec4 c = clamp(water_color + water * 0.4, 0.0, 1.0);
+	vec3 final_rgb = mix(c.rgb, foam_color.rgb, water * 0.5) + fresnel * 0.2;
+
+	ALBEDO = clamp(final_rgb, 0.0, 1.0) * visibility;
+	ALPHA = clamp(c.a + fresnel * 0.25 + water * 0.35, 0.0, 1.0) * explored;
+	SPECULAR = (0.5 + fresnel * 0.5) * explored;
+	ROUGHNESS = 0.12;
 }
