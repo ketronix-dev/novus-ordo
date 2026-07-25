@@ -94,6 +94,21 @@ public partial class HexMapGenerator : Node
     /// <summary>Steps below the surface for the rocky deep shelf; sand sits one step down.</summary>
     [Export(PropertyHint.Range, "2,6")] public int DeepWaterDepth = 4;
 
+    // --- Mountain ranges ----------------------------------------------------
+
+    /// <summary>Share of land to cover with mountain ranges. The cap still applies on top.</summary>
+    [Export(PropertyHint.Range, "0,40")] public int MountainPercentage = 18;
+
+    /// <summary>Cells walked along a single range before it ends.</summary>
+    [Export(PropertyHint.Range, "4,60")] public int RangeLengthMin = 24;
+    [Export(PropertyHint.Range, "4,60")] public int RangeLengthMax = 48;
+
+    /// <summary>Half-width at the range's thickest point, in cells.</summary>
+    [Export(PropertyHint.Range, "0,4")] public int RangeHalfWidth = 1;
+
+    /// <summary>Chance per step that a range veers one direction off its heading.</summary>
+    [Export(PropertyHint.Range, "0,1")] public float RangeWanderProbability = 0.15f;
+
     /// <summary>
     /// Ceiling on mountains — the rock and snow biomes — as a share of land, so a
     /// map stays navigable no matter how cold or dry the climate turned out.
@@ -174,9 +189,12 @@ public partial class HexMapGenerator : Node
     // Moisture across (dry -> wet), temperature down (cold -> hot). Dry is always
     // desert regardless of temperature; otherwise cold is snow, then tundra, then
     // grass, with plants thickening as it gets warmer and wetter.
+    // Rock and snow are absent here on purpose: mountains are carved as ranges
+    // rather than emerging wherever the climate happens to be cold, which is what
+    // produced blotches. Climate decides desert versus grass and how much grows.
     private static readonly Biome[] Biomes =
     {
-        new(0, 0), new(4, 0), new(4, 0), new(4, 0),
+        new(0, 0), new(1, 0), new(1, 0), new(1, 0),
         new(0, 0), new(1, 0), new(1, 1), new(1, 2),
         new(0, 0), new(1, 0), new(1, 1), new(1, 2),
         new(0, 0), new(1, 1), new(1, 2), new(1, 3),
@@ -221,6 +239,7 @@ public partial class HexMapGenerator : Node
         // last means they run downhill across the finished terraces instead of
         // being invalidated when the ground moves under them.
         SetTerrainType();
+        CreateMountainRanges();
         CapMountains();
         RestrictSnowPeaks();
         FlattenToBiomes();
@@ -686,6 +705,132 @@ public partial class HexMapGenerator : Node
     }
 
     /// <summary>
+    /// Lay mountains down as ranges rather than letting them emerge from climate.
+    /// Each range walks from a random inland cell along a heading that only ever
+    /// veers one step at a time, which is what produces a continuous ridge instead
+    /// of a blotch, and its width swells in the middle and tapers at both ends so
+    /// the range reads as a spine with foothills.
+    /// </summary>
+    private void CreateMountainRanges()
+    {
+        int landCells = 0;
+        for (int i = 0; i < _cellCount; i++)
+        {
+            if (!Grid.GetCellByIndex(i).IsUnderwater)
+            {
+                landCells++;
+            }
+        }
+        if (landCells == 0 || _regions.Count == 0)
+        {
+            return;
+        }
+
+        int target = Mathf.RoundToInt(landCells * MountainPercentage * 0.01f);
+        int placed = 0;
+
+        // A range can fail to start (open sea, or already mountainous), so cap the
+        // attempts instead of looping until the target is met.
+        int attempts = 200;
+        while (placed < target && attempts-- > 0)
+        {
+            HexCell start = FindRangeStart();
+            if (start == null)
+            {
+                continue;
+            }
+            var heading = (HexDirection)_rng.RandiRange(0, 5);
+            int length = _rng.RandiRange(RangeLengthMin, RangeLengthMax);
+            placed += CarveRange(start, heading, length, target - placed);
+        }
+    }
+
+    /// <summary>A land cell that isn't mountain yet, to anchor a range on.</summary>
+    private HexCell FindRangeStart()
+    {
+        for (int tries = 0; tries < 40; tries++)
+        {
+            HexCell cell = GetRandomCell(_regions[_rng.RandiRange(0, _regions.Count - 1)]);
+            if (!cell.IsUnderwater && !IsMountain(cell.TerrainTypeIndex))
+            {
+                return cell;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>Walk one ridge, painting its cross-section. Returns cells converted.</summary>
+    private int CarveRange(HexCell start, HexDirection heading, int length, int budget)
+    {
+        HexCell cell = start;
+        int placed = 0;
+
+        for (int step = 0; step < length && cell != null && placed < budget; step++)
+        {
+            // Swell towards the middle, taper to a single cell at either end.
+            float along = length > 1 ? (float)step / (length - 1) : 0.5f;
+            int halfWidth = Mathf.RoundToInt(RangeHalfWidth * Mathf.Sin(along * Mathf.Pi));
+            placed += PaintRidge(cell, halfWidth, budget - placed);
+
+            // Veer at most one direction per step; sharper turns would break the
+            // ridge into disconnected clumps.
+            if (_rng.Randf() < RangeWanderProbability)
+            {
+                heading = _rng.Randf() < 0.5f ? heading.Previous() : heading.Next();
+            }
+
+            HexCell next = cell.GetNeighbor(heading);
+            if (next == null || next.IsUnderwater)
+            {
+                break; // ranges stop at the coast
+            }
+            cell = next;
+        }
+        return placed;
+    }
+
+    /// <summary>Turn a cell and everything within <paramref name="radius"/> into rock.</summary>
+    private int PaintRidge(HexCell center, int radius, int budget)
+    {
+        if (budget <= 0)
+        {
+            return 0;
+        }
+
+        int placed = 0;
+        var frontier = new List<HexCell> { center };
+        var visited = new System.Collections.Generic.HashSet<HexCell> { center };
+
+        for (int ring = 0; ring <= radius && frontier.Count > 0; ring++)
+        {
+            var next = new List<HexCell>();
+            foreach (HexCell cell in frontier)
+            {
+                if (!cell.IsUnderwater && !IsMountain(cell.TerrainTypeIndex) && placed < budget)
+                {
+                    cell.TerrainTypeIndex = 3; // rock
+                    cell.PlantLevel = 0;
+                    placed++;
+                }
+                if (ring == radius)
+                {
+                    continue;
+                }
+                for (HexDirection d = HexDirection.NE; d <= HexDirection.NW; d++)
+                {
+                    HexCell neighbor = cell.GetNeighbor(d);
+                    if (neighbor != null && visited.Add(neighbor))
+                    {
+                        next.Add(neighbor);
+                    }
+                }
+            }
+            frontier = next;
+        }
+        return placed;
+    }
+
+    /// <summary>
     /// Snow marks the interior of a range and nothing else: a mountain cell ends
     /// up white exactly when every neighbour is also mountain, and rock otherwise.
     ///
@@ -1145,9 +1290,6 @@ public partial class HexMapGenerator : Node
     {
         _temperatureJitterChannel = _rng.RandiRange(0, 3);
 
-        // Above this height, deserts are bare rock rather than loose sand.
-        int rockDesertElevation = ElevationMaximum - (ElevationMaximum - WaterLevel) / 2;
-
         for (int i = 0; i < _cellCount; i++)
         {
             HexCell cell = Grid.GetCellByIndex(i);
@@ -1175,23 +1317,6 @@ public partial class HexMapGenerator : Node
 
                 Biome cellBiome = Biomes[t * 4 + m];
 
-                if (cellBiome.Terrain == 0)
-                {
-                    if (cell.Elevation >= rockDesertElevation)
-                    {
-                        cellBiome.Terrain = 3;
-                    }
-                }
-                else if (cell.Elevation == ElevationMaximum)
-                {
-                    // Snowcaps crown the highest peaks even at the equator.
-                    cellBiome.Terrain = 4;
-                }
-
-                if (cellBiome.Terrain == 4)
-                {
-                    cellBiome.Plant = 0; // nothing grows on snow
-                }
                 // Rivers don't exist yet at this point; BoostPlantsAlongRivers
                 // thickens their banks once they've been carved.
 
