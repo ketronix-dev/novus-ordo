@@ -40,6 +40,7 @@ public partial class HexGrid : Node3D
     private int _cellCountZ;
 
     private HexCellShaderData _cellShaderData;
+    private HexMapBorder _border;
 
     private int _searchFrontierPhase;
     private HexCellPriorityQueue _searchFrontier;
@@ -59,6 +60,10 @@ public partial class HexGrid : Node3D
 
         _cellShaderData = new HexCellShaderData { Grid = this };
         AddChild(_cellShaderData);
+
+        // Not parented to a chunk column: the frame must not teleport around.
+        _border = new HexMapBorder { Name = "MapBorder" };
+        AddChild(_border);
 
         CreateMap(CellCountX, CellCountZ, Wrapping);
 
@@ -105,6 +110,7 @@ public partial class HexGrid : Node3D
         CreateChunks();
         _cellShaderData.Initialize(_cellCountX, _cellCountZ);
         CreateCells();
+        _border?.Build(_cellCountX, _cellCountZ, Wrapping);
         return true;
     }
 
