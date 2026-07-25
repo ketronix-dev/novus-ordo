@@ -124,7 +124,8 @@ public partial class HexCell : Node3D
 
     public void DisableHighlight()
     {
-        if (_highlight != null)
+        // Guard against a highlight destroyed with the cell it belonged to.
+        if (_highlight != null && GodotObject.IsInstanceValid(_highlight))
         {
             _highlight.Visible = false;
         }
@@ -132,6 +133,10 @@ public partial class HexCell : Node3D
 
     public void EnableHighlight(Color color)
     {
+        if (_highlight != null && !GodotObject.IsInstanceValid(_highlight))
+        {
+            _highlight = null;
+        }
         if (_highlight == null)
         {
             _highlight = new Sprite3D
