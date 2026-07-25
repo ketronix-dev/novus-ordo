@@ -48,6 +48,29 @@ public partial class HexMapGenerator : Node
     /// <summary>Share of the initial cliffs to grind away. 100 removes them all.</summary>
     [Export(PropertyHint.Range, "0,100")] public int ErosionPercentage = 50;
 
+    // --- Water cycle --------------------------------------------------------
+
+    /// <summary>Moisture every land cell starts with, so maps aren't bone dry.</summary>
+    [Export(PropertyHint.Range, "0,1")] public float StartingMoisture = 0.1f;
+
+    /// <summary>Share of a cell's moisture that turns into clouds each cycle.</summary>
+    [Export(PropertyHint.Range, "0,1")] public float EvaporationFactor = 0.5f;
+
+    /// <summary>Share of a cell's clouds that falls as rain each cycle.</summary>
+    [Export(PropertyHint.Range, "0,1")] public float PrecipitationFactor = 0.25f;
+
+    /// <summary>Share of moisture draining to lower neighbors.</summary>
+    [Export(PropertyHint.Range, "0,1")] public float RunoffFactor = 0.25f;
+
+    /// <summary>Share of moisture spreading to equally high neighbors.</summary>
+    [Export(PropertyHint.Range, "0,1")] public float SeepageFactor = 0.125f;
+
+    /// <summary>Direction the prevailing wind blows *from*.</summary>
+    [Export] public HexDirection WindDirection = HexDirection.NW;
+
+    /// <summary>Cloud drift in the wind direction relative to the other five, creating rain shadows.</summary>
+    [Export(PropertyHint.Range, "1,10")] public float WindStrength = 4f;
+
     /// <summary>Reuse <see cref="Seed"/> instead of picking a new one, to regenerate the same map.</summary>
     [Export] public bool UseFixedSeed = false;
 
@@ -66,6 +89,16 @@ public partial class HexMapGenerator : Node
     }
 
     private List<MapRegion> _regions;
+
+    /// <summary>Per-cell water state used only while generating.</summary>
+    private struct ClimateData
+    {
+        public float Clouds;
+        public float Moisture;
+    }
+
+    private List<ClimateData> _climate = new();
+    private List<ClimateData> _nextClimate = new();
 
     public void GenerateMap(int x, int z)
     {
@@ -96,6 +129,7 @@ public partial class HexMapGenerator : Node
         CreateRegions();
         CreateLand();
         ErodeLand();
+        CreateClimate();
         SetTerrainType();
 
         // Generation walks the same search fields the pathfinder uses, so rewind
@@ -432,16 +466,153 @@ public partial class HexMapGenerator : Node
         return target;
     }
 
-    /// <summary>Stratify terrain by height so elevation is readable at a glance.</summary>
+    /// <summary>
+    /// Run a simplified water cycle: water evaporates into clouds, clouds drift
+    /// (biased by the prevailing wind) and rain out, and the resulting moisture
+    /// drains downhill and seeps sideways. Only a partial cycle — waterbodies are
+    /// an infinite source — but it produces believable wet and arid regions.
+    /// </summary>
+    private void CreateClimate()
+    {
+        _climate.Clear();
+        _nextClimate.Clear();
+
+        var initialData = new ClimateData { Moisture = StartingMoisture };
+        var clearData = new ClimateData();
+        for (int i = 0; i < _cellCount; i++)
+        {
+            _climate.Add(initialData);
+            _nextClimate.Add(clearData);
+        }
+
+        // Enough cycles for moisture to reach deep inland.
+        for (int cycle = 0; cycle < 40; cycle++)
+        {
+            for (int i = 0; i < _cellCount; i++)
+            {
+                EvolveClimate(i);
+            }
+            // Cells are evolved into a second buffer and swapped, so the whole map
+            // advances in lockstep instead of leaking a cycle's changes westward.
+            (_climate, _nextClimate) = (_nextClimate, _climate);
+        }
+    }
+
+    private void EvolveClimate(int cellIndex)
+    {
+        HexCell cell = Grid.GetCellByIndex(cellIndex);
+        ClimateData cellClimate = _climate[cellIndex];
+
+        if (cell.IsUnderwater)
+        {
+            cellClimate.Moisture = 1f;
+            cellClimate.Clouds += EvaporationFactor;
+        }
+        else
+        {
+            float evaporation = cellClimate.Moisture * EvaporationFactor;
+            cellClimate.Moisture -= evaporation;
+            cellClimate.Clouds += evaporation;
+        }
+
+        float precipitation = cellClimate.Clouds * PrecipitationFactor;
+        cellClimate.Clouds -= precipitation;
+        cellClimate.Moisture += precipitation;
+
+        // Air holds less water the higher it goes, so tall cells force the excess
+        // to rain out before clouds can pass — this is what casts rain shadows.
+        float cloudMaximum = 1f - cell.ViewElevation / (ElevationMaximum + 1f);
+        if (cellClimate.Clouds > cloudMaximum)
+        {
+            cellClimate.Moisture += cellClimate.Clouds - cloudMaximum;
+            cellClimate.Clouds = cloudMaximum;
+        }
+
+        HexDirection mainDispersalDirection = WindDirection.Opposite();
+        float cloudDispersal = cellClimate.Clouds * (1f / (5f + WindStrength));
+        float runoff = cellClimate.Moisture * RunoffFactor * (1f / 6f);
+        float seepage = cellClimate.Moisture * SeepageFactor * (1f / 6f);
+
+        for (HexDirection d = HexDirection.NE; d <= HexDirection.NW; d++)
+        {
+            HexCell neighbor = cell.GetNeighbor(d);
+            if (neighbor == null)
+            {
+                continue;
+            }
+
+            ClimateData neighborClimate = _nextClimate[neighbor.Index];
+            neighborClimate.Clouds += d == mainDispersalDirection
+                ? cloudDispersal * WindStrength
+                : cloudDispersal;
+
+            // Water flows downhill, and spreads across flat ground.
+            int elevationDelta = neighbor.ViewElevation - cell.ViewElevation;
+            if (elevationDelta < 0)
+            {
+                cellClimate.Moisture -= runoff;
+                neighborClimate.Moisture += runoff;
+            }
+            else if (elevationDelta == 0)
+            {
+                cellClimate.Moisture -= seepage;
+                neighborClimate.Moisture += seepage;
+            }
+
+            _nextClimate[neighbor.Index] = neighborClimate;
+        }
+
+        ClimateData nextCellClimate = _nextClimate[cellIndex];
+        nextCellClimate.Moisture += cellClimate.Moisture;
+        if (nextCellClimate.Moisture > 1f)
+        {
+            nextCellClimate.Moisture = 1f;
+        }
+        _nextClimate[cellIndex] = nextCellClimate;
+        _climate[cellIndex] = new ClimateData();
+    }
+
+    /// <summary>
+    /// Pick a biome per cell from its moisture: snow for bone-dry, sand for arid,
+    /// stone, then grass, and mud for soaked or submerged land. The thresholds are
+    /// deliberately uneven — evenly spaced bands look nothing like nature.
+    /// </summary>
     private void SetTerrainType()
     {
         for (int i = 0; i < _cellCount; i++)
         {
             HexCell cell = Grid.GetCellByIndex(i);
+            float moisture = _climate[i].Moisture;
+
             if (!cell.IsUnderwater)
             {
-                cell.TerrainTypeIndex = cell.Elevation - cell.WaterLevel;
+                if (moisture < 0.05f)
+                {
+                    cell.TerrainTypeIndex = 4; // snow
+                }
+                else if (moisture < 0.12f)
+                {
+                    cell.TerrainTypeIndex = 0; // sand
+                }
+                else if (moisture < 0.28f)
+                {
+                    cell.TerrainTypeIndex = 3; // stone
+                }
+                else if (moisture < 0.85f)
+                {
+                    cell.TerrainTypeIndex = 1; // grass
+                }
+                else
+                {
+                    cell.TerrainTypeIndex = 2; // mud
+                }
             }
+            else
+            {
+                cell.TerrainTypeIndex = 2; // mud
+            }
+
+            cell.SetMapData(moisture);
         }
     }
 

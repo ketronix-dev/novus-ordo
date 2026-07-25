@@ -77,6 +77,18 @@ public partial class HexCellShaderData : Node
     }
 
     /// <summary>
+    /// Publish an arbitrary 0-1 value for the terrain shader's data-visualization
+    /// mode (used to inspect map generation). Capped at 254 because 255 in this
+    /// channel marks a cell as mid visibility-transition.
+    /// </summary>
+    public void SetMapData(HexCell cell, float data)
+    {
+        _cellData[cell.Index * 4 + 2] =
+            data < 0f ? (byte)0 : (data < 1f ? (byte)(data * 254f) : (byte)254);
+        SetProcess(true);
+    }
+
+    /// <summary>
     /// A cell's view elevation changed, which can affect what any unit can see.
     /// Working out the delta is hard, so schedule one full recompute instead.
     /// </summary>

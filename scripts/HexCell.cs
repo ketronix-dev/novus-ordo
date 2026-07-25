@@ -53,6 +53,12 @@ public partial class HexCell : Node3D
     /// <summary>Height that matters for line of sight: land height, or the water surface.</summary>
     public int ViewElevation => _elevation >= _waterLevel ? _elevation : _waterLevel;
 
+    /// <summary>Publish a debug value for the terrain shader's data-visualization mode.</summary>
+    public void SetMapData(float data)
+    {
+        ShaderData?.SetMapData(this, data);
+    }
+
     /// <summary>Drop all vision of this cell; callers then re-apply unit vision.</summary>
     public void ResetVisibility()
     {

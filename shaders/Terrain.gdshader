@@ -15,11 +15,15 @@ uniform bool show_grid = false;
 // Unexplored cells are made to match the background so they read as unknown
 // rather than as black terrain.
 uniform vec3 background_color : source_color = vec3(0.3, 0.3, 0.3);
+// Debug view: render the generator's per-cell scalar (blue channel) instead of
+// terrain textures, to inspect elevation / moisture / climate while tuning.
+uniform bool show_map_data = false;
 
 varying vec3 world_pos;
 varying vec3 terrain_idx;
 varying vec3 visibility;
 varying float explored;
+varying float map_data;
 
 void vertex() {
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -38,6 +42,8 @@ void vertex() {
 
 	// Exploration blends per-cell like visibility, but as a single factor.
 	explored = cell0.y * COLOR.r + cell1.y * COLOR.g + cell2.y * COLOR.b;
+
+	map_data = cell0.z * COLOR.r + cell1.z * COLOR.g + cell2.z * COLOR.b;
 }
 
 void fragment() {
@@ -57,6 +63,10 @@ void fragment() {
 
 	// Unexplored: no albedo, no specular highlights, no reflections, and emit the
 	// background color so the cell is indistinguishable from empty space.
+	if (show_map_data) {
+		c = vec3(map_data);
+	}
+
 	ALBEDO = c * grid * explored;
 	SPECULAR = 0.5 * explored;
 	ROUGHNESS = 0.9;

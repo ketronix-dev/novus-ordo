@@ -189,6 +189,12 @@ public partial class HexGridChunk : Node3D
         HexFeatureManager.SetBackgroundColor(background);
     }
 
+    /// <summary>Toggle the terrain shader's raw-data debug view.</summary>
+    public static void SetShowMapData(bool show)
+    {
+        _terrainMaterial?.SetShaderParameter("show_map_data", show);
+    }
+
     public static void SetShowGrid(bool show)
     {
         _terrainMaterial?.SetShaderParameter("show_grid", show);

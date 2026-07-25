@@ -99,6 +99,7 @@ func _ready() -> void:
 	var view_sec := _section(body, "View", false)
 	_check(view_sec, "Show grid", false, "ShowGrid")
 	_check(view_sec, "Show labels", false, "ShowUI")
+	_check(view_sec, "Show map data", false, "ShowMapData")
 
 	root.add_child(_hsep())
 
@@ -157,7 +158,8 @@ func _terrain_row() -> Control:
 	grid.add_theme_constant_override("h_separation", 3)
 	grid.add_theme_constant_override("v_separation", 3)
 
-	var names := ["Sand", "Grass", "Water", "Mud", "Snow", "None"]
+	# Must match the terrain texture array order in HexMetrics.GetTerrainTextures().
+	var names := ["Sand", "Grass", "Mud", "Stone", "Snow", "None"]
 	var group := ButtonGroup.new()
 	for i in names.size():
 		var idx := -1 if i == 5 else i

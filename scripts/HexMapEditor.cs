@@ -348,6 +348,11 @@ public partial class HexMapEditor : Node
         _gameUI?.SetEditMode(toggle);
     }
 
+    public void ShowMapData(bool visible)
+    {
+        HexGridChunk.SetShowMapData(visible);
+    }
+
     public void ShowGrid(bool visible)
     {
         HexGridChunk.SetShowGrid(visible);
