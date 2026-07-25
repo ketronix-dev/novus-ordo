@@ -34,6 +34,8 @@ public partial class HexGameUI : Node
             Grid.ShowUI(!toggle);
             Grid.ClearPath();
         }
+        // Editing an invisible map is impractical, so reveal everything while editing.
+        HexGridChunk.SetEditMode(toggle);
     }
 
     public override void _Ready()
@@ -91,7 +93,7 @@ public partial class HexGameUI : Node
         {
             if (_currentCell != null && _selectedUnit != null && _selectedUnit.IsValidDestination(_currentCell))
             {
-                Grid.FindPath(_selectedUnit.Location, _currentCell, 24);
+                Grid.FindPath(_selectedUnit.Location, _currentCell, _selectedUnit);
             }
             else
             {

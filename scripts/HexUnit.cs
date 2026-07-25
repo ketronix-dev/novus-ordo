@@ -287,9 +287,42 @@ public partial class HexUnit : Node3D
         QueueFree();
     }
 
+    /// <summary>How far this unit can move in one turn.</summary>
+    public int Speed => 24;
+
+    /// <summary>Units only path through terrain they know about.</summary>
     public bool IsValidDestination(HexCell cell)
     {
-        return !cell.IsUnderwater && cell.Unit == null;
+        return cell.IsExplored && !cell.IsUnderwater && cell.Unit == null;
+    }
+
+    /// <summary>
+    /// Cost of stepping from one cell to an adjacent one, or -1 when the move is
+    /// impossible. Lives on the unit so different unit types can move differently.
+    /// </summary>
+    public int GetMoveCost(HexCell fromCell, HexCell toCell, HexDirection direction)
+    {
+        HexEdgeType edgeType = fromCell.GetEdgeType(toCell);
+        if (edgeType == HexEdgeType.Cliff)
+        {
+            return -1;
+        }
+
+        int moveCost;
+        if (fromCell.HasRoadThroughEdge(direction))
+        {
+            moveCost = 1;
+        }
+        else if (fromCell.Walled != toCell.Walled)
+        {
+            return -1;
+        }
+        else
+        {
+            moveCost = edgeType == HexEdgeType.Flat ? 5 : 10;
+            moveCost += toCell.UrbanLevel + toCell.FarmLevel + toCell.PlantLevel;
+        }
+        return moveCost;
     }
 
     public void Save(System.IO.BinaryWriter writer)

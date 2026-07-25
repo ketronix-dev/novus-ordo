@@ -12,10 +12,14 @@ render_mode diffuse_burley, specular_schlick_ggx;
 uniform sampler2DArray terrain_textures : source_color, filter_linear_mipmap, repeat_enable;
 uniform sampler2D grid_tex : source_color, filter_linear_mipmap, repeat_enable;
 uniform bool show_grid = false;
+// Unexplored cells are made to match the background so they read as unknown
+// rather than as black terrain.
+uniform vec3 background_color : source_color = vec3(0.3, 0.3, 0.3);
 
 varying vec3 world_pos;
 varying vec3 terrain_idx;
 varying vec3 visibility;
+varying float explored;
 
 void vertex() {
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -31,6 +35,9 @@ void vertex() {
 	// terrain is dim but still readable (fog of war).
 	visibility = vec3(cell0.x, cell1.x, cell2.x);
 	visibility = mix(vec3(0.25), vec3(1.0), visibility);
+
+	// Exploration blends per-cell like visibility, but as a single factor.
+	explored = cell0.y * COLOR.r + cell1.y * COLOR.g + cell2.y * COLOR.b;
 }
 
 void fragment() {
@@ -48,6 +55,12 @@ void fragment() {
 		grid = texture(grid_tex, grid_uv).rgb;
 	}
 
-	ALBEDO = c * grid;
+	// Unexplored: no albedo, no specular highlights, no reflections, and emit the
+	// background color so the cell is indistinguishable from empty space.
+	ALBEDO = c * grid * explored;
+	SPECULAR = 0.5 * explored;
 	ROUGHNESS = 0.9;
+	AO = explored;
+	AO_LIGHT_AFFECT = 1.0;
+	EMISSION = background_color * (1.0 - explored);
 }

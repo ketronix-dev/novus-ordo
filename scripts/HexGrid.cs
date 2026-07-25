@@ -204,15 +204,15 @@ public partial class HexGrid : Node3D
         }
     }
 
-    public void FindPath(HexCell fromCell, HexCell toCell, int speed)
+    public void FindPath(HexCell fromCell, HexCell toCell, HexUnit unit)
     {
         ClearPath();
         _currentPathFrom = fromCell;
         _currentPathTo = toCell;
-        _currentPathExists = Search(fromCell, toCell, speed);
+        _currentPathExists = Search(fromCell, toCell, unit);
         if (_currentPathExists)
         {
-            ShowPath(speed);
+            ShowPath(unit.Speed);
         }
     }
 
@@ -313,8 +313,9 @@ public partial class HexGrid : Node3D
 
     public bool HasPath => _currentPathExists;
 
-    private bool Search(HexCell fromCell, HexCell toCell, int speed)
+    private bool Search(HexCell fromCell, HexCell toCell, HexUnit unit)
     {
+        int speed = unit.Speed;
         _searchFrontierPhase += 2;
         if (_searchFrontier == null)
         {
@@ -346,33 +347,21 @@ public partial class HexGrid : Node3D
             for (HexDirection d = HexDirection.NE; d <= HexDirection.NW; d++)
             {
                 HexCell neighbor = current.GetNeighbor(d);
-                // Skip cells that don't exist, have already left the frontier, or
-                // are underwater. Unit occupancy is validated at the destination
-                // (IsValidDestination), not here, so paths may pass through cells.
-                if (neighbor == null || neighbor.SearchPhase > _searchFrontierPhase || neighbor.IsUnderwater)
+                if (neighbor == null || neighbor.SearchPhase > _searchFrontierPhase)
                 {
                     continue;
                 }
 
-                HexEdgeType edgeType = current.GetEdgeType(neighbor);
-                if (edgeType == HexEdgeType.Cliff)
+                // The unit decides what it can enter (explored, not underwater,
+                // unoccupied) and what each step costs.
+                if (!unit.IsValidDestination(neighbor))
                 {
                     continue;
                 }
-
-                int moveCost;
-                if (current.HasRoadThroughEdge(d))
-                {
-                    moveCost = 1;
-                }
-                else if (current.Walled != neighbor.Walled)
+                int moveCost = unit.GetMoveCost(current, neighbor, d);
+                if (moveCost < 0)
                 {
                     continue;
-                }
-                else
-                {
-                    moveCost = edgeType == HexEdgeType.Flat ? 5 : 10;
-                    moveCost += neighbor.UrbanLevel + neighbor.FarmLevel + neighbor.PlantLevel;
                 }
 
                 int distance = current.Distance + moveCost;
@@ -515,7 +504,7 @@ public partial class HexGrid : Node3D
 
         foreach (HexCell cell in _cells)
         {
-            cell.Load(reader);
+            cell.Load(reader, header);
         }
         foreach (HexGridChunk chunk in _chunks)
         {
