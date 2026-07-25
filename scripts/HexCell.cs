@@ -515,7 +515,8 @@ public partial class HexCell : Node3D
     public void Save(System.IO.BinaryWriter writer)
     {
         writer.Write((byte)_terrainTypeIndex);
-        writer.Write((byte)_elevation);
+        // Offset by 127 so generated maps can store negative (sunken) elevations.
+        writer.Write((byte)(_elevation + 127));
         writer.Write((byte)_waterLevel);
         writer.Write((byte)_urbanLevel);
         writer.Write((byte)_farmLevel);
@@ -546,6 +547,10 @@ public partial class HexCell : Node3D
         _terrainTypeIndex = reader.ReadByte();
         ShaderData?.RefreshTerrain(this);
         _elevation = reader.ReadByte();
+        if (header >= 4)
+        {
+            _elevation -= 127;
+        }
         RefreshPosition();
         _waterLevel = reader.ReadByte();
         _urbanLevel = reader.ReadByte();
