@@ -39,7 +39,13 @@ public partial class HexMapCamera : Node3D
     [Export] public bool EdgeScrollEnabled = true;
 
     /// <summary>How quickly panning reaches full speed. Higher is snappier.</summary>
-    [Export] public float MoveSmoothing = 12f;
+    [Export] public float MoveSmoothing = 6f;
+
+    /// <summary>How quickly zoom follows the wheel. Higher is snappier.</summary>
+    [Export] public float ZoomSmoothing = 8f;
+
+    /// <summary>How quickly rotation follows Q/E. Higher is snappier.</summary>
+    [Export] public float RotationSmoothing = 8f;
 
     [Export] public HexGrid Grid;
     [Export] public NodePath GridPath = "../HexGrid";
@@ -51,8 +57,16 @@ public partial class HexMapCamera : Node3D
     private float _zoom = 1f;
     private float _rotationAngle;
 
-    // Smoothed pan velocity in world space (XZ).
+    // Zoom eases towards the wheel's target rather than jumping per notch. The
+    // anchor keeps the grabbed ground point under the cursor for the whole glide.
+    private float _zoomTarget = 1f;
+    private Vector2 _zoomAnchorScreen;
+    private Vector3 _zoomAnchorWorld;
+    private bool _zoomAnchorValid;
+
+    // Smoothed pan velocity in world space (XZ), and angular velocity for Q/E.
     private Vector3 _panVelocity;
+    private float _rotationVelocity;
 
     // Middle-mouse drag state: the world point grabbed under the cursor.
     private bool _dragging;
@@ -94,6 +108,7 @@ public partial class HexMapCamera : Node3D
             Grid = GetNodeOrNull<HexGrid>(GridPath);
         }
 
+        _zoomTarget = _zoom;
         ApplyZoom();
 
         // Start looking near the map center.
@@ -113,11 +128,11 @@ public partial class HexMapCamera : Node3D
         {
             if (mb.ButtonIndex == MouseButton.WheelUp && mb.Pressed)
             {
-                ZoomAt(mb.Position, ZoomStep);
+                RequestZoom(mb.Position, ZoomStep);
             }
             else if (mb.ButtonIndex == MouseButton.WheelDown && mb.Pressed)
             {
-                ZoomAt(mb.Position, -ZoomStep);
+                RequestZoom(mb.Position, -ZoomStep);
             }
             else if (mb.ButtonIndex == MouseButton.Middle)
             {
@@ -126,6 +141,7 @@ public partial class HexMapCamera : Node3D
                     _dragging = true;
                     _dragAnchor = anchor;
                     _panVelocity = Vector3.Zero;
+                    _zoomAnchorValid = false; // the drag decides where we look now
                 }
                 else
                 {
@@ -143,11 +159,8 @@ public partial class HexMapCamera : Node3D
     {
         float dt = (float)delta;
 
-        float rotationDelta = Axis(Key.E, Key.Q);
-        if (rotationDelta != 0f)
-        {
-            AdjustRotation(rotationDelta, dt);
-        }
+        UpdateRotation(dt);
+        UpdateZoom(dt);
 
         // Dragging owns the position outright; smoothed panning would fight it.
         if (_dragging)
@@ -156,6 +169,13 @@ public partial class HexMapCamera : Node3D
         }
 
         Vector2 input = ReadPanInput();
+
+        // Panning steers the view away from whatever the zoom was pinned to, so
+        // stop re-anchoring rather than having the two tug against each other.
+        if (input != Vector2.Zero)
+        {
+            _zoomAnchorValid = false;
+        }
 
         float speed = Mathf.Lerp(MoveSpeedMinZoom, MoveSpeedMaxZoom, _zoom);
         if (Input.IsPhysicalKeyPressed(Key.Shift))
@@ -252,24 +272,41 @@ public partial class HexMapCamera : Node3D
     }
 
     /// <summary>
-    /// Zoom while keeping the ground point under the cursor in place, which is
-    /// what makes wheel zoom feel like it targets what you're looking at.
+    /// Queue a zoom step. The actual zoom eases in over the following frames,
+    /// anchored so the ground point under the cursor stays put the whole way.
     /// </summary>
-    private void ZoomAt(Vector2 screenPosition, float delta)
+    private void RequestZoom(Vector2 screenPosition, float delta)
     {
-        float previousZoom = _zoom;
-        bool hadAnchor = TryGroundPoint(screenPosition, out Vector3 before);
+        _zoomTarget = Mathf.Clamp(_zoomTarget + delta, 0f, 1f);
+        _zoomAnchorScreen = screenPosition;
+        _zoomAnchorValid = TryGroundPoint(screenPosition, out _zoomAnchorWorld);
+    }
 
-        _zoom = Mathf.Clamp(_zoom + delta, 0f, 1f);
-        if (Mathf.IsEqualApprox(_zoom, previousZoom))
+    /// <summary>Ease the zoom towards its target, re-pinning the anchor each step.</summary>
+    private void UpdateZoom(float dt)
+    {
+        if (Mathf.Abs(_zoomTarget - _zoom) < 0.0005f)
         {
+            if (_zoom != _zoomTarget)
+            {
+                _zoom = _zoomTarget;
+                ApplyZoom();
+                ReanchorZoom();
+            }
             return;
         }
-        ApplyZoom();
 
-        if (hadAnchor && TryGroundPoint(screenPosition, out Vector3 after))
+        _zoom = Mathf.Lerp(_zoom, _zoomTarget, Mathf.Min(1f, ZoomSmoothing * dt));
+        ApplyZoom();
+        ReanchorZoom();
+    }
+
+    /// <summary>Shift the rig so the anchored world point sits under its screen point again.</summary>
+    private void ReanchorZoom()
+    {
+        if (_zoomAnchorValid && TryGroundPoint(_zoomAnchorScreen, out Vector3 current))
         {
-            ApplyPosition(Position + (before - after));
+            ApplyPosition(Position + (_zoomAnchorWorld - current));
         }
         else
         {
@@ -292,9 +329,23 @@ public partial class HexMapCamera : Node3D
         _camera?.ForceUpdateTransform();
     }
 
-    private void AdjustRotation(float delta, float dt)
+    /// <summary>Ease the turn rate towards the Q/E input so rotation starts and stops gently.</summary>
+    private void UpdateRotation(float dt)
     {
-        _rotationAngle += delta * RotationSpeed * dt;
+        float target = Axis(Key.E, Key.Q) * RotationSpeed;
+        _rotationVelocity = Mathf.Lerp(_rotationVelocity, target, Mathf.Min(1f, RotationSmoothing * dt));
+
+        if (Mathf.Abs(_rotationVelocity) < 0.01f)
+        {
+            _rotationVelocity = 0f;
+            return;
+        }
+        AdjustRotation(_rotationVelocity * dt);
+    }
+
+    private void AdjustRotation(float delta)
+    {
+        _rotationAngle += delta;
         if (_rotationAngle < 0f)
         {
             _rotationAngle += 360f;

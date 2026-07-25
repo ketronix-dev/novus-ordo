@@ -57,7 +57,7 @@ func _build_ui() -> void:
 	# Wrapping joins the east and west edges into a cylinder (a "planet").
 	var wrap := CheckBox.new()
 	wrap.text = "Wrapping"
-	wrap.button_pressed = true
+	wrap.button_pressed = false
 	wrap.toggled.connect(func(pressed: bool):
 		if _editor != null:
 			_editor.SetWrapping(pressed))
