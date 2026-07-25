@@ -174,7 +174,7 @@ public partial class HexMapGenerator : Node
     private static readonly Biome[] Biomes =
     {
         new(0, 0), new(4, 0), new(4, 0), new(4, 0),
-        new(0, 0), new(2, 0), new(2, 1), new(2, 2),
+        new(0, 0), new(1, 0), new(1, 1), new(1, 2),
         new(0, 0), new(1, 0), new(1, 1), new(1, 2),
         new(0, 0), new(1, 1), new(1, 2), new(1, 3),
     };
@@ -219,6 +219,7 @@ public partial class HexMapGenerator : Node
         // being invalidated when the ground moves under them.
         SetTerrainType();
         CapMountains();
+        RestrictSnowPeaks();
         FlattenToBiomes();
         CreateRivers();
         BoostPlantsAlongRivers();
@@ -678,6 +679,62 @@ public partial class HexMapGenerator : Node
         }
         _nextClimate[cellIndex] = nextCellClimate;
         _climate[cellIndex] = new ClimateData();
+    }
+
+    /// <summary>
+    /// Snow marks the interior of a range and nothing else: a mountain cell ends
+    /// up white exactly when every neighbour is also mountain, and rock otherwise.
+    ///
+    /// This both strips snow that would show against grass, sand or water and
+    /// grants it to enclosed rock, because climate alone almost never places snow
+    /// precisely at a range's core — left to itself the rule erased snow entirely.
+    /// </summary>
+    private void RestrictSnowPeaks()
+    {
+        // Decide from the original layout, then apply, so one cell's change can't
+        // disqualify the cell beside it within the same pass.
+        var toSnow = new List<HexCell>();
+        var toRock = new List<HexCell>();
+
+        for (int i = 0; i < _cellCount; i++)
+        {
+            HexCell cell = Grid.GetCellByIndex(i);
+            if (cell.IsUnderwater || !IsMountain(cell.TerrainTypeIndex))
+            {
+                continue;
+            }
+
+            bool enclosed = true;
+            for (HexDirection d = HexDirection.NE; d <= HexDirection.NW; d++)
+            {
+                HexCell neighbor = cell.GetNeighbor(d);
+                if (neighbor == null || neighbor.IsUnderwater ||
+                    !IsMountain(neighbor.TerrainTypeIndex))
+                {
+                    enclosed = false;
+                    break;
+                }
+            }
+
+            if (enclosed && cell.TerrainTypeIndex != 4)
+            {
+                toSnow.Add(cell);
+            }
+            else if (!enclosed && cell.TerrainTypeIndex == 4)
+            {
+                toRock.Add(cell);
+            }
+        }
+
+        foreach (HexCell cell in toSnow)
+        {
+            cell.TerrainTypeIndex = 4;
+            cell.PlantLevel = 0; // nothing grows on snow
+        }
+        foreach (HexCell cell in toRock)
+        {
+            cell.TerrainTypeIndex = 3;
+        }
     }
 
     /// <summary>
@@ -1163,13 +1220,13 @@ public partial class HexMapGenerator : Node
                 }
                 else
                 {
-                    terrain = 2;
+                    terrain = 0; // sandy seabed
                 }
 
                 // Keep green out of the coldest waters.
                 if (terrain == 1 && temperature < TemperatureBands[0])
                 {
-                    terrain = 2;
+                    terrain = 3;
                 }
                 cell.TerrainTypeIndex = terrain;
             }

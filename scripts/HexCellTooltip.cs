@@ -65,6 +65,13 @@ public partial class HexCellTooltip : Node
 
     public override void _Process(double delta)
     {
+        // The remembered cell is destroyed whenever a new map is generated, so it
+        // must be revalidated before being touched again.
+        if (_hovered != null && !GodotObject.IsInstanceValid(_hovered))
+        {
+            _hovered = null;
+        }
+
         HexCell cell = GetCellUnderCursor();
         if (cell != _hovered)
         {
