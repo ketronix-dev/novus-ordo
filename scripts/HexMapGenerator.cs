@@ -91,6 +91,12 @@ public partial class HexMapGenerator : Node
     /// <summary>Chance a land cell rises one step above its plateau, forming a hill.</summary>
     [Export(PropertyHint.Range, "0,0.5")] public float HillProbability = 0.07f;
 
+    /// <summary>
+    /// Ceiling on mountains — the rock and snow biomes — as a share of land, so a
+    /// map stays navigable no matter how cold or dry the climate turned out.
+    /// </summary>
+    [Export(PropertyHint.Range, "0,100")] public int MountainMaxPercentage = 30;
+
     // --- Temperature --------------------------------------------------------
 
     /// <summary>Temperature at the poles.</summary>
@@ -142,7 +148,12 @@ public partial class HexMapGenerator : Node
 
     // Band upper bounds; a value falls in the first band it is below.
     private static readonly float[] TemperatureBands = { 0.1f, 0.3f, 0.6f };
-    private static readonly float[] MoistureBands = { 0.12f, 0.28f, 0.85f };
+
+    /// <summary>
+    /// Upper bounds of the moisture bands. The first one is the desert line: the
+    /// drier a cell must be to escape it, the more desert appears.
+    /// </summary>
+    [Export] public float[] MoistureBands = { 0.16f, 0.28f, 0.85f };
 
     /// <summary>What a climate cell looks like: its terrain texture and plant density.</summary>
     private struct Biome
@@ -207,6 +218,7 @@ public partial class HexMapGenerator : Node
         // last means they run downhill across the finished terraces instead of
         // being invalidated when the ground moves under them.
         SetTerrainType();
+        CapMountains();
         FlattenToBiomes();
         CreateRivers();
         BoostPlantsAlongRivers();
@@ -666,6 +678,113 @@ public partial class HexMapGenerator : Node
         }
         _nextClimate[cellIndex] = nextCellClimate;
         _climate[cellIndex] = new ClimateData();
+    }
+
+    /// <summary>
+    /// Hold mountains (rock and snow) to a share of the land. Excess is trimmed
+    /// from the edges of the ranges inward, each cell taking on the commonest
+    /// non-mountain biome beside it, so ranges shrink naturally instead of
+    /// developing holes in the middle.
+    /// </summary>
+    private void CapMountains()
+    {
+        int landCells = 0;
+        var mountains = new List<HexCell>();
+        for (int i = 0; i < _cellCount; i++)
+        {
+            HexCell cell = Grid.GetCellByIndex(i);
+            if (cell.IsUnderwater)
+            {
+                continue;
+            }
+            landCells++;
+            if (IsMountain(cell.TerrainTypeIndex))
+            {
+                mountains.Add(cell);
+            }
+        }
+
+        int limit = Mathf.RoundToInt(landCells * MountainMaxPercentage * 0.01f);
+        if (mountains.Count <= limit)
+        {
+            return;
+        }
+
+        // Each pass demotes the current outer rim; repeat until under the cap.
+        int guard = mountains.Count + 1;
+        while (mountains.Count > limit && guard-- > 0)
+        {
+            var rim = new List<HexCell>();
+            foreach (HexCell cell in mountains)
+            {
+                if (HasNonMountainNeighbor(cell))
+                {
+                    rim.Add(cell);
+                }
+            }
+            if (rim.Count == 0)
+            {
+                break; // fully enclosed by other mountains, nothing to erode
+            }
+
+            foreach (HexCell cell in rim)
+            {
+                if (mountains.Count <= limit)
+                {
+                    break;
+                }
+                DemoteToNeighborBiome(cell);
+                mountains.Remove(cell);
+            }
+        }
+    }
+
+    private static bool IsMountain(int terrainType)
+    {
+        return terrainType == 3 || terrainType == 4; // rock, snow
+    }
+
+    private static bool HasNonMountainNeighbor(HexCell cell)
+    {
+        for (HexDirection d = HexDirection.NE; d <= HexDirection.NW; d++)
+        {
+            HexCell neighbor = cell.GetNeighbor(d);
+            if (neighbor != null && !neighbor.IsUnderwater && !IsMountain(neighbor.TerrainTypeIndex))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>Take on the commonest non-mountain biome next door, plants included.</summary>
+    private void DemoteToNeighborBiome(HexCell cell)
+    {
+        var tally = new System.Collections.Generic.Dictionary<int, int>();
+        int bestTerrain = 1; // grassland, if nothing better presents itself
+        int bestCount = 0;
+        int plant = 0;
+
+        for (HexDirection d = HexDirection.NE; d <= HexDirection.NW; d++)
+        {
+            HexCell neighbor = cell.GetNeighbor(d);
+            if (neighbor == null || neighbor.IsUnderwater || IsMountain(neighbor.TerrainTypeIndex))
+            {
+                continue;
+            }
+            int terrain = neighbor.TerrainTypeIndex;
+            tally.TryGetValue(terrain, out int count);
+            tally[terrain] = ++count;
+            if (count > bestCount)
+            {
+                bestCount = count;
+                bestTerrain = terrain;
+                plant = neighbor.PlantLevel;
+            }
+        }
+
+        cell.TerrainTypeIndex = bestTerrain;
+        cell.PlantLevel = plant;
     }
 
     /// <summary>
