@@ -32,9 +32,12 @@ void fragment() {
 	float waves = Waves(world_pos.xz, noise_tex, TIME);
 	waves *= 1.0 - shore;
 
-	vec3 n = WaveNormal(world_pos.xz, noise_tex, TIME, wave_strength);
+	// Same wave model as open water, damped towards the beach so the surf lies
+	// down where it meets the sand.
+	vec3 n = WaveNormal(world_pos.xz, TIME, wave_strength * (1.0 - shore * 0.7), 26.0);
 	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
-	float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 4.0);
+	float cos_theta = clamp(dot(NORMAL, VIEW), 0.0, 1.0);
+	float fresnel = 0.02 + 0.98 * pow(1.0 - cos_theta, 5.0);
 
 	vec4 c = clamp(water_color + max(foam, waves), 0.0, 1.0);
 	ALBEDO = clamp(c.rgb + fresnel * 0.2, 0.0, 1.0) * visibility;

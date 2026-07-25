@@ -23,24 +23,83 @@ float Waves(vec2 worldXZ, sampler2D noiseTex, float t) {
 	return smoothstep(0.75, 2.0, waves);
 }
 
-// A ripple field used purely to shape the surface normal. Two noise samples
-// drifting against each other give the interference you get on open water,
-// without which the surface stays mirror-flat and reads as plastic.
-float WaveHeight(vec2 worldXZ, sampler2D noiseTex, float t) {
-	vec2 uv1 = worldXZ * (2.0 * TILING_SCALE) + vec2(0.0, t * 0.015);
-	vec2 uv2 = worldXZ * (3.0 * TILING_SCALE) + vec2(t * 0.011, 0.0);
-	return texture(noiseTex, uv1).x + texture(noiseTex, uv2).y;
+// --- Surface waves ---------------------------------------------------------
+//
+// Following the sum-of-sines model from GPU Gems 1, ch.1 (Finch, Cyan Worlds).
+// Three things from that chapter matter here:
+//
+//   * plain sines roll too much; offsetting the sine to be non-negative and
+//     raising it to a power sharpens the crests and widens the troughs, which is
+//     what real wind waves look like;
+//   * the gradient is differentiated analytically rather than sampled with
+//     finite differences, so the normal is exact and costs no extra samples;
+//   * wave speed follows the deep-water dispersion relation, so long swells move
+//     faster than short chop instead of every wave sliding at one rate. That
+//     relative motion is what stops the surface looking like a scrolling texture.
+//
+// Amplitude is kept proportional to wavelength, since surface orientation is
+// dominated by the amplitude-to-wavelength ratio, so a constant ratio spends the
+// few waves we can afford where they show.
+
+const float WAVE_GRAVITY = 9.81;
+
+// Accumulates one wave's gradient and returns its height.
+float HexWave(
+	vec2 pos, vec2 dir, float wavelength, float amplitude, float sharpness,
+	float t, inout vec2 grad
+) {
+	float w = TAU / wavelength;
+	float speed = sqrt(WAVE_GRAVITY * wavelength / TAU) * w;
+	float phase = dot(dir, pos) * w + t * speed;
+
+	// sin folded into 0..1 so the power sharpens crests instead of clipping.
+	float s = sin(phase) * 0.5 + 0.5;
+	float shaped = pow(s, sharpness);
+
+	// d/dpos of amplitude * s^k  =  amplitude * k * s^(k-1) * 0.5cos(phase) * w * dir
+	grad += dir * (amplitude * sharpness * pow(s, sharpness - 1.0) * 0.5 * cos(phase) * w);
+	return amplitude * shaped;
 }
 
-// Central differences on that field, turned into a world-space normal. `strength`
-// trades ripple sharpness against a calm surface.
-vec3 WaveNormal(vec2 worldXZ, sampler2D noiseTex, float t, float strength) {
-	float e = 1.5;
-	float hL = WaveHeight(worldXZ - vec2(e, 0.0), noiseTex, t);
-	float hR = WaveHeight(worldXZ + vec2(e, 0.0), noiseTex, t);
-	float hD = WaveHeight(worldXZ - vec2(0.0, e), noiseTex, t);
-	float hU = WaveHeight(worldXZ + vec2(0.0, e), noiseTex, t);
-	return normalize(vec3((hL - hR) * strength, 1.0, (hD - hU) * strength));
+// Six directional waves spread around the compass, each roughly half the
+// wavelength of the last, giving a broad spectrum from swell down to chop.
+// `strength` scales the whole gradient: 0 is glass, 1 is choppy.
+vec3 WaveNormal(vec2 worldXZ, float t, float strength, float baseWavelength) {
+	vec2 grad = vec2(0.0);
+	float wavelength = baseWavelength;
+	float amplitude = baseWavelength * 0.03; // constant amplitude/length ratio
+
+	// Directions deliberately not evenly spaced, or the sum forms a visible
+	// lattice instead of open water.
+	// Wavelength ratios are deliberately non-harmonic. Halving each octave, or
+	// anything close to it, makes the sum repeat and the surface shows a lattice.
+	HexWave(worldXZ, normalize(vec2( 1.00,  0.16)), wavelength, amplitude, 1.6, t, grad);
+	wavelength *= 0.73; amplitude *= 0.73;
+	HexWave(worldXZ, normalize(vec2( 0.42,  0.91)), wavelength, amplitude, 1.8, t, grad);
+	wavelength *= 0.41; amplitude *= 0.41;
+	HexWave(worldXZ, normalize(vec2(-0.77,  0.64)), wavelength, amplitude, 2.0, t, grad);
+	wavelength *= 0.67; amplitude *= 0.67;
+	HexWave(worldXZ, normalize(vec2(-0.31, -0.95)), wavelength, amplitude, 2.2, t, grad);
+	wavelength *= 0.38; amplitude *= 0.38;
+	HexWave(worldXZ, normalize(vec2( 0.88, -0.47)), wavelength, amplitude, 2.4, t, grad);
+	wavelength *= 0.61; amplitude *= 0.61;
+	HexWave(worldXZ, normalize(vec2(-0.95, -0.22)), wavelength, amplitude, 2.6, t, grad);
+
+	// A height field's normal is (-dh/dx, 1, -dh/dz).
+	return normalize(vec3(-grad.x * strength, 1.0, -grad.y * strength));
+}
+
+// Height of the same field, used to find crests for foam.
+float WaveCrest(vec2 worldXZ, float t, float baseWavelength) {
+	vec2 grad = vec2(0.0);
+	float wavelength = baseWavelength;
+	float amplitude = 1.0;
+	float h = HexWave(worldXZ, normalize(vec2(1.0, 0.16)), wavelength, amplitude, 2.0, t, grad);
+	wavelength *= 0.62; amplitude *= 0.62;
+	h += HexWave(worldXZ, normalize(vec2(0.42, 0.91)), wavelength, amplitude, 2.4, t, grad);
+	wavelength *= 0.58; amplitude *= 0.58;
+	h += HexWave(worldXZ, normalize(vec2(-0.77, 0.64)), wavelength, amplitude, 2.8, t, grad);
+	return h;
 }
 
 float Foam(float shore, vec2 worldXZ, sampler2D noiseTex, float t) {
