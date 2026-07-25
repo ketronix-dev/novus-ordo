@@ -1,11 +1,13 @@
 shader_type spatial;
 render_mode blend_mix, cull_disabled, diffuse_burley, specular_schlick_ggx;
 
-// Ultra-realistic open water shader with expansive seafoam & underwater caustics:
-//   - Expansive shoreline & depth-intersection foam (foam_distance = 2.8)
-//   - Animated underwater light caustics
-//   - Dynamic depth-based screen blur (textureLod 1.5 - 4.2)
-//   - 10% more transparent light aquamarine murky water tone
+// Open water.
+//
+// The sea here is about 1.5 world units thick, so every depth constant is sized
+// to that. The seabed reaches the eye through the screen texture rather than
+// through alpha blending: sampling it directly and keeping the surface opaque
+// means the refraction offset and the absorption are the only things deciding
+// what shows, instead of them fighting the blend for the same pixels.
 
 #include "res://shaders/Water.gdshaderinc"
 #include "res://shaders/HexCellData.gdshaderinc"
@@ -14,19 +16,21 @@ uniform sampler2D noise_tex : repeat_enable;
 uniform sampler2D depth_texture : hint_depth_texture, filter_linear_mipmap;
 uniform sampler2D screen_texture : hint_screen_texture, filter_linear_mipmap;
 
-uniform vec4 shallow_color : source_color = vec4(0.36, 0.72, 0.72, 0.85);
-uniform vec4 deep_color : source_color = vec4(0.16, 0.46, 0.50, 0.90);
-uniform vec4 foam_color : source_color = vec4(0.96, 0.98, 1.0, 0.98);
-uniform vec4 sss_color : source_color = vec4(0.32, 0.75, 0.72, 1.0);
+uniform vec4 shallow_color : source_color = vec4(0.30, 0.66, 0.66, 1.0);
+uniform vec4 deep_color : source_color = vec4(0.05, 0.24, 0.36, 1.0);
+uniform vec4 foam_color : source_color = vec4(0.95, 0.98, 1.0, 1.0);
+/// Stands in for the sky the surface reflects.
+uniform vec4 sky_color : source_color = vec4(0.55, 0.68, 0.78, 1.0);
 
-/// Distance over which water reaches deep colour absorption.
-uniform float depth_fade = 2.2;
-/// Wave normal perturbation strength.
-uniform float wave_strength = 0.05;
-/// Underwater screen refraction distortion strength.
-uniform float refraction_strength = 0.012;
-/// Distance threshold for expansive foam lines (2.8 = large, rich foam).
-uniform float foam_distance = 2.8;
+/// Water thickness over which the deep colour is reached.
+uniform float depth_fade = 1.1;
+/// Surface ripple strength.
+uniform float wave_strength = 0.45;
+uniform float refraction_strength = 0.02;
+/// Foam band width. Must stay well under the water thickness, or foam covers
+/// the whole sea instead of tracing the coast.
+uniform float foam_distance = 0.45;
+uniform float caustic_strength = 0.5;
 
 varying vec3 world_pos;
 varying float visibility;
@@ -44,61 +48,57 @@ void vertex() {
 	explored = cell0.y * COLOR.r + cell1.y * COLOR.g + cell2.y * COLOR.b;
 }
 
-void fragment() {
-	// 1. Calculate depth below water surface using scene depth buffer
-	float scene_raw = texture(depth_texture, SCREEN_UV).r;
-	vec3 ndc = vec3(SCREEN_UV * 2.0 - 1.0, scene_raw);
-	vec4 view_pos = INV_PROJECTION_MATRIX * vec4(ndc, 1.0);
-	view_pos.xyz /= view_pos.w;
-	float depth_below = max(0.0, -view_pos.z - (-VERTEX.z));
+float scene_depth_at(vec2 uv, mat4 inv_projection) {
+	float raw = texture(depth_texture, uv).r;
+	vec4 view = inv_projection * vec4(vec3(uv * 2.0 - 1.0, raw), 1.0);
+	return -(view.z / view.w);
+}
 
-	// 2. Animated wave normal
+void fragment() {
+	float surface_z = -VERTEX.z;
+	float depth_below = max(0.0, scene_depth_at(SCREEN_UV, INV_PROJECTION_MATRIX) - surface_z);
+
 	vec3 n = WaveNormal(world_pos.xz, noise_tex, TIME, wave_strength);
 	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
 
-	// 3. Refraction with faded offset near shallow water
-	float ref_fade = smoothstep(0.1, 0.5, depth_below);
-	vec2 refract_offset = n.xz * refraction_strength * ref_fade;
-	vec2 refract_uv = SCREEN_UV + refract_offset;
-
-	float refract_depth_raw = texture(depth_texture, refract_uv).r;
-	vec3 refract_ndc = vec3(refract_uv * 2.0 - 1.0, refract_depth_raw);
-	vec4 refract_view = INV_PROJECTION_MATRIX * vec4(refract_ndc, 1.0);
-	refract_view.xyz /= refract_view.w;
-	float refract_depth_below = -refract_view.z - (-VERTEX.z);
-	
-	if (refract_depth_below < 0.02) {
-		refract_uv = SCREEN_UV;
+	// Refract the floor, easing the offset off as the water thins so the
+	// distortion can't drag the beach out over the waterline.
+	float ref_fade = smoothstep(0.0, 0.6, depth_below);
+	vec2 refract_uv = SCREEN_UV + n.xz * refraction_strength * ref_fade;
+	float refract_depth = scene_depth_at(refract_uv, INV_PROJECTION_MATRIX) - surface_z;
+	if (refract_depth <= 0.0) {
+		refract_uv = SCREEN_UV;      // offset landed on dry ground
+		refract_depth = depth_below;
 	}
-	
-	// 4. Color attenuation via Beer-Lambert absorption
-	float depth_factor = 1.0 - exp(-depth_below / max(0.01, depth_fade));
-	vec4 water_base = mix(shallow_color, deep_color, depth_factor);
 
-	// Dynamic depth blur (LOD 1.5 -> 4.2) dissolves underwater terrain step edges
-	float blur_lod = mix(1.5, 4.2, depth_factor);
-	vec3 underwater_scene = max(textureLod(screen_texture, refract_uv, blur_lod).rgb, shallow_color.rgb * 0.5);
-	vec3 water_surface_rgb = mix(underwater_scene, water_base.rgb, water_base.a);
+	// Sampled at a low mip only: pulling from a heavily blurred mip bleeds the
+	// land's colour out across the shoreline.
+	vec3 seabed = textureLod(screen_texture, refract_uv, 0.5).rgb;
 
-	// 5. Caustics & Subsurface Scattering
-	float caustics = Caustics(world_pos.xz, depth_below, noise_tex, TIME);
+	// Sunlight focused on the floor, so it belongs on the seabed term.
+	seabed += Caustics(world_pos.xz, refract_depth, noise_tex, TIME) * caustic_strength;
+
+	// Beer-Lambert: how much of the floor survives the trip up.
+	float absorbed = 1.0 - exp(-refract_depth / max(0.01, depth_fade));
+	vec3 tint = mix(shallow_color.rgb, deep_color.rgb, absorbed);
+	vec3 body = mix(seabed * tint, tint, absorbed);
+
+	// Schlick: near-transparent looking down, near-mirror at grazing angles.
+	float fresnel = 0.02 + 0.98 * pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 5.0);
+	vec3 surface = mix(body, sky_color.rgb, fresnel * 0.65);
+
+	// Foam only where geometry breaks the surface, plus a hint on the crests.
 	float crest = Waves(world_pos.xz, noise_tex, TIME);
-	vec3 sss = sss_color.rgb * (crest * 0.1 + caustics * 0.35);
+	float foam = clamp(
+		DepthIntersectionFoam(depth_below, world_pos.xz, noise_tex, TIME, foam_distance)
+		+ crest * 0.10,
+		0.0, 1.0);
+	surface = mix(surface, foam_color.rgb, foam);
 
-	// 6. Large, Expansive Shoreline & Depth-Intersection Foam Blend
-	float depth_foam = DepthIntersectionFoam(depth_below, world_pos.xz, noise_tex, TIME, foam_distance);
-	float total_foam = clamp(depth_foam + crest * 0.12, 0.0, 1.0);
-	float foam_blend = smoothstep(0.02, 0.95, total_foam);
-
-	// 7. Direct smooth gradient transition (foam white -> light murky water)
-	vec3 final_rgb = mix(water_surface_rgb + sss, foam_color.rgb, foam_blend * foam_color.a);
-	
-	// 8. Fresnel reflection
-	float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 4.0);
-	final_rgb += fresnel * 0.18;
-
-	ALBEDO = clamp(final_rgb, 0.0, 1.0) * visibility;
-	ALPHA = clamp(water_base.a + fresnel * 0.15 + foam_blend * 0.35, 0.85, 0.96) * explored;
-	SPECULAR = (0.45 + fresnel * 0.35) * explored;
-	ROUGHNESS = mix(0.04, 0.14, depth_factor);
+	ALBEDO = clamp(surface, 0.0, 1.0) * visibility;
+	// Opaque where explored: the floor arrives through the screen sample above,
+	// so alpha is free to carry the fog of war alone.
+	ALPHA = explored;
+	SPECULAR = mix(0.4, 1.0, fresnel);
+	ROUGHNESS = mix(0.03, 0.12, absorbed) + foam * 0.5;
 }
