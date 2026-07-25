@@ -36,12 +36,16 @@ public partial class HexCell : Node3D
 
     public bool IsVisible => _visibility > 0;
 
+    /// <summary>Has any unit ever seen this cell? Once explored, it stays explored.</summary>
+    public bool IsExplored { get; private set; }
+
     /// <summary>An entity gained sight of this cell; first viewer flips it visible.</summary>
     public void IncreaseVisibility()
     {
         _visibility += 1;
         if (_visibility == 1)
         {
+            IsExplored = true;
             ShaderData?.RefreshVisibility(this);
         }
     }
@@ -499,9 +503,11 @@ public partial class HexCell : Node3D
             }
         }
         writer.Write((byte)roadFlags);
+
+        writer.Write(IsExplored);
     }
 
-    public void Load(System.IO.BinaryReader reader)
+    public void Load(System.IO.BinaryReader reader, int header)
     {
         _terrainTypeIndex = reader.ReadByte();
         ShaderData?.RefreshTerrain(this);
@@ -527,6 +533,10 @@ public partial class HexCell : Node3D
         {
             _roads[i] = (roadFlags & (1 << i)) != 0;
         }
+
+        // Exploration was added in map format 3; older maps start unexplored.
+        IsExplored = header >= 3 && reader.ReadBoolean();
+        ShaderData?.RefreshVisibility(this);
     }
 
     public void SetLabel(string text)

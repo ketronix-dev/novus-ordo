@@ -24,11 +24,41 @@ public partial class HexFeatureManager : Node3D
     private static Texture2D _cellDataTexture;
     private static Vector4 _cellDataTexel;
 
+    private static bool _editMode;
+
     public static void SetCellData(Texture2D texture, Vector4 texel)
     {
         _cellDataTexture = texture;
         _cellDataTexel = texel;
         ApplyFeatureCellData();
+    }
+
+    private static Color _backgroundColor = new(0.3f, 0.3f, 0.3f);
+
+    /// <summary>Background color that unexplored features fade into.</summary>
+    public static void SetBackgroundColor(Color color)
+    {
+        _backgroundColor = color;
+        foreach (ShaderMaterial m in new[]
+        {
+            _urbanMaterial, _farmMaterial, _plantMaterial, _wallMaterial,
+        })
+        {
+            m?.SetShaderParameter("background_color", _backgroundColor);
+        }
+    }
+
+    /// <summary>Mirror of <see cref="HexGridChunk.SetEditMode"/> for feature materials.</summary>
+    public static void SetEditMode(bool editMode)
+    {
+        _editMode = editMode;
+        foreach (ShaderMaterial m in new[]
+        {
+            _urbanMaterial, _farmMaterial, _plantMaterial, _wallMaterial,
+        })
+        {
+            m?.SetShaderParameter("hex_map_edit_mode", _editMode);
+        }
     }
 
     private static void ApplyFeatureCellData()
@@ -178,6 +208,8 @@ public partial class HexFeatureManager : Node3D
         _plantMaterial = FeatureMaterial(new Color(0.15f, 0.45f, 0.2f), 0.9f);
         _wallMaterial = FeatureMaterial(new Color(0.55f, 0.45f, 0.4f), 0.95f);
         ApplyFeatureCellData();
+        SetEditMode(_editMode);
+        SetBackgroundColor(_backgroundColor);
 
         // [type][level 0..2 low->high][variants]. Buildings grow taller with level;
         // farms are flat plots; plants are tall boxes suggesting trees/shrubs.

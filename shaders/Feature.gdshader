@@ -11,8 +11,10 @@ render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
 uniform vec4 albedo_color : source_color = vec4(1.0, 1.0, 1.0, 1.0);
 uniform float roughness : hint_range(0.0, 1.0) = 0.9;
 uniform sampler2D grid_coordinates : filter_nearest, repeat_enable;
+uniform vec3 background_color : source_color = vec3(0.3, 0.3, 0.3);
 
 varying float visibility;
+varying float explored;
 
 void vertex() {
 	vec3 wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -25,11 +27,16 @@ void vertex() {
 		floor(grid_uv) + textureLod(grid_coordinates, grid_uv, 0.0).rg;
 	cell_data_coordinates *= 2.0;
 
-	visibility = hex_get_cell_data_coord(cell_data_coordinates).x;
-	visibility = mix(0.25, 1.0, visibility);
+	vec4 cell_data = hex_get_cell_data_coord(cell_data_coordinates);
+	visibility = mix(0.25, 1.0, cell_data.x);
+	explored = cell_data.y;
 }
 
 void fragment() {
-	ALBEDO = albedo_color.rgb * visibility;
+	ALBEDO = albedo_color.rgb * visibility * explored;
+	SPECULAR = 0.5 * explored;
 	ROUGHNESS = roughness;
+	AO = explored;
+	AO_LIGHT_AFFECT = 1.0;
+	EMISSION = background_color * (1.0 - explored);
 }

@@ -372,7 +372,13 @@ public partial class HexMapEditor : Node
         }
     }
 
-    /// <summary>Save the current map to user://maps/&lt;name&gt;.map (format version 1).</summary>
+    /// <summary>
+    /// Map format version: 1 added the map size, 2 added units, 3 added the
+    /// per-cell exploration state. Older files still load.
+    /// </summary>
+    private const int MapFileVersion = 3;
+
+    /// <summary>Save the current map to user://maps/&lt;name&gt;.map.</summary>
     public void SaveMap(string mapName)
     {
         if (string.IsNullOrEmpty(mapName))
@@ -384,7 +390,7 @@ public partial class HexMapEditor : Node
         using var memory = new System.IO.MemoryStream();
         using (var writer = new System.IO.BinaryWriter(memory))
         {
-            writer.Write(2); // format version 2 (includes units)
+            writer.Write(MapFileVersion);
             HexGrid.Save(writer);
         }
         byte[] data = memory.ToArray();
@@ -415,7 +421,7 @@ public partial class HexMapEditor : Node
         using var memory = new System.IO.MemoryStream(data);
         using var reader = new System.IO.BinaryReader(memory);
         int header = reader.ReadInt32();
-        if (header <= 2)
+        if (header <= MapFileVersion)
         {
             HexGrid.Load(reader, header);
             HexMapCamera.ValidatePosition();

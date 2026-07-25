@@ -35,6 +35,7 @@ public partial class HexGridChunk : Node3D
     // HexCellShaderData. Stored statically so materials created later can pick it up.
     private static Texture2D _cellDataTexture;
     private static Vector4 _cellDataTexel;
+    private static bool _editMode;
 
     /// <summary>Publish the cell-data texture to every terrain/water material.</summary>
     public static void SetCellData(Texture2D texture, Vector4 texel)
@@ -42,6 +43,30 @@ public partial class HexGridChunk : Node3D
         _cellDataTexture = texture;
         _cellDataTexel = texel;
         ApplyCellDataToMaterials();
+    }
+
+    /// <summary>
+    /// While editing, shaders ignore visibility/exploration so the whole map is
+    /// visible. Godot has no global shader keywords, so this is a uniform pushed
+    /// to every material.
+    /// </summary>
+    public static void SetEditMode(bool editMode)
+    {
+        _editMode = editMode;
+        ApplyEditModeToMaterials();
+    }
+
+    private static void ApplyEditModeToMaterials()
+    {
+        foreach (ShaderMaterial m in new[]
+        {
+            _terrainMaterial, _riverMaterial, _roadMaterial,
+            _waterMaterial, _waterShoreMaterial, _estuaryMaterial,
+        })
+        {
+            m?.SetShaderParameter("hex_map_edit_mode", _editMode);
+        }
+        HexFeatureManager.SetEditMode(_editMode);
     }
 
     private static void ApplyCellDataToMaterials()
@@ -153,8 +178,15 @@ public partial class HexGridChunk : Node3D
         // Rivers should draw on top of the water surface (for waterfalls).
         _riverMaterial.RenderPriority = 2;
 
-        // Materials may be created after the cell-data texture was published.
+        // Materials may be created after the cell-data texture / edit mode was set.
         ApplyCellDataToMaterials();
+        ApplyEditModeToMaterials();
+
+        // Unexplored terrain emits the viewport's clear color so it blends into
+        // the background instead of reading as black terrain.
+        Color background = RenderingServer.GetDefaultClearColor();
+        _terrainMaterial.SetShaderParameter("background_color", background);
+        HexFeatureManager.SetBackgroundColor(background);
     }
 
     public static void SetShowGrid(bool show)

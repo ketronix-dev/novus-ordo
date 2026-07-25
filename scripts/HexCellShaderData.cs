@@ -7,7 +7,8 @@ namespace NovusOrdo;
 /// shaders. Each pixel maps to one cell (by <see cref="HexCell.Index"/>):
 ///   - alpha  = terrain type index (0-255), so changing terrain no longer needs
 ///              re-triangulation;
-///   - red    = visibility (255 visible, 0 hidden) for fog of war.
+///   - red    = visibility (255 visible, 0 hidden) for fog of war;
+///   - green  = exploration (255 once seen, and it stays set).
 /// Writes are buffered and flushed to the GPU at most once per frame.
 /// </summary>
 public partial class HexCellShaderData : Node
@@ -47,7 +48,9 @@ public partial class HexCellShaderData : Node
 
     public void RefreshVisibility(HexCell cell)
     {
-        _cellData[cell.Index * 4] = cell.IsVisible ? (byte)255 : (byte)0;
+        int i = cell.Index * 4;
+        _cellData[i] = cell.IsVisible ? (byte)255 : (byte)0;
+        _cellData[i + 1] = cell.IsExplored ? (byte)255 : (byte)0;
         _dirty = true;
         SetProcess(true);
     }

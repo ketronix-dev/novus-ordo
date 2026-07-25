@@ -13,6 +13,7 @@ uniform vec4 road_color : source_color = vec4(0.42, 0.3, 0.22, 1.0);
 
 varying vec3 world_pos;
 varying float visibility;
+varying float explored;
 
 void vertex() {
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -23,6 +24,7 @@ void vertex() {
 	vec4 cell1 = hex_get_cell_data(indices, 1);
 	visibility = cell0.x * COLOR.r + cell1.x * COLOR.g;
 	visibility = mix(0.25, 1.0, visibility);
+	explored = cell0.y * COLOR.r + cell1.y * COLOR.g;
 }
 
 void fragment() {
@@ -33,6 +35,7 @@ void fragment() {
 
 	vec3 c = road_color.rgb * (noise.y * 0.75 + 0.25) * visibility;
 	ALBEDO = c;
-	ALPHA = blend;
+	ALPHA = blend * explored;
+	SPECULAR = 0.5 * explored;
 	ROUGHNESS = 0.9;
 }
