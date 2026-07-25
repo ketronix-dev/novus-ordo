@@ -243,6 +243,7 @@ public partial class HexMapGenerator : Node
         CapMountains();
         RestrictSnowPeaks();
         FlattenToBiomes();
+        SmoothElevations();
         CreateRivers();
         BoostPlantsAlongRivers();
         NormalizeSeabed();
@@ -1032,6 +1033,43 @@ public partial class HexMapGenerator : Node
             else
             {
                 cell.Elevation = baseElevation;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Smooth land elevation transitions across neighboring cells so that mountains
+    /// slope down gradually through foothills rather than dropping sharply.
+    /// </summary>
+    private void SmoothElevations()
+    {
+        for (int pass = 0; pass < 2; pass++)
+        {
+            for (int i = 0; i < _cellCount; i++)
+            {
+                HexCell cell = Grid.GetCellByIndex(i);
+                if (cell.IsUnderwater)
+                {
+                    continue;
+                }
+
+                for (HexDirection d = HexDirection.NE; d <= HexDirection.NW; d++)
+                {
+                    HexCell neighbor = cell.GetNeighbor(d);
+                    if (neighbor == null || neighbor.IsUnderwater)
+                    {
+                        continue;
+                    }
+
+                    if (cell.Elevation - neighbor.Elevation > 1)
+                    {
+                        neighbor.Elevation = cell.Elevation - 1;
+                        if (neighbor.TerrainTypeIndex == 1) // grass
+                        {
+                            neighbor.IsHill = true;
+                        }
+                    }
+                }
             }
         }
     }

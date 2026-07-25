@@ -26,7 +26,7 @@ public static class HexMetrics
     public static bool Wrapping => WrapSize > 0;
 
     // Fraction of the hexagon that stays a solid color; the rest is a blend ring.
-    public const float SolidFactor = 0.8f;
+    public const float SolidFactor = 0.65f;
     public const float BlendFactor = 1f - SolidFactor;
 
     // Vertical size of one elevation level.
@@ -101,8 +101,8 @@ public static class HexMetrics
     public const float WaterFactor = 0.6f;
     public const float WaterBlendFactor = 1f - WaterFactor;
 
-    // Terracing: each slope is split into flat terraces separated by short risers.
-    public const int TerracesPerSlope = 2;
+    // Slope triangulation: split slopes into smooth fine subdivisions.
+    public const int TerracesPerSlope = 4;
     public const int TerraceSteps = TerracesPerSlope * 2 + 1;
     public const float HorizontalTerraceStepSize = 1f / TerraceSteps;
     public const float VerticalTerraceStepSize = 1f / (TerracesPerSlope + 1);
@@ -210,12 +210,12 @@ public static class HexMetrics
     }
 
     /// <summary>
-    /// Interpolate along a slope smoothly using S-curve easing to avoid stair-step terraces.
+    /// Interpolate along a slope smoothly using quintic C2 Smootherstep easing.
     /// </summary>
     public static Vector3 TerraceLerp(Vector3 a, Vector3 b, int step)
     {
         float h = step * HorizontalTerraceStepSize;
-        float v = h * h * (3f - 2f * h);
+        float v = h * h * h * (h * (h * 6f - 15f) + 10f);
         a.X += (b.X - a.X) * h;
         a.Y += (b.Y - a.Y) * v;
         a.Z += (b.Z - a.Z) * h;
@@ -225,7 +225,7 @@ public static class HexMetrics
     public static Color TerraceLerp(Color a, Color b, int step)
     {
         float h = step * HorizontalTerraceStepSize;
-        float v = h * h * (3f - 2f * h);
+        float v = h * h * h * (h * (h * 6f - 15f) + 10f);
         return a.Lerp(b, v);
     }
 
