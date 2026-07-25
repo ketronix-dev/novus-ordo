@@ -45,7 +45,7 @@ public partial class HexGrid : Node3D
         HexMetrics.InitializeNoise();
         HexMetrics.InitializeHashGrid(Seed);
 
-        _cellShaderData = new HexCellShaderData();
+        _cellShaderData = new HexCellShaderData { Grid = this };
         AddChild(_cellShaderData);
 
         CreateMap(CellCountX, CellCountZ);
@@ -126,6 +126,9 @@ public partial class HexGrid : Node3D
             Coordinates = HexCoordinates.FromOffsetCoordinates(x, z),
             Index = i,
             ShaderData = _cellShaderData,
+            // Border cells stay unexplorable so the map fades out at its edge
+            // instead of ending in mid-air.
+            Explorable = x > 0 && z > 0 && x < _cellCountX - 1 && z < _cellCountZ - 1,
         };
         _cells[i] = cell;
 
@@ -413,7 +416,29 @@ public partial class HexGrid : Node3D
         ListPool<HexCell>.Add(cells);
     }
 
-    /// <summary>All cells within <paramref name="range"/> steps of <paramref name="fromCell"/> (Dijkstra flood).</summary>
+    /// <summary>Drop all vision, then re-apply every unit's sight from scratch.</summary>
+    public void ResetVisibility()
+    {
+        if (_cells == null)
+        {
+            return;
+        }
+        for (int i = 0; i < _cells.Length; i++)
+        {
+            _cells[i].ResetVisibility();
+        }
+        for (int i = 0; i < _units.Count; i++)
+        {
+            HexUnit unit = _units[i];
+            IncreaseVisibility(unit.Location, unit.VisionRange);
+        }
+    }
+
+    /// <summary>
+    /// All cells visible from <paramref name="fromCell"/>. Sight travels along
+    /// shortest paths only, its reach is extended by the viewer's elevation, and
+    /// tall cells shorten it — so they block the view of lower ground behind them.
+    /// </summary>
     private List<HexCell> GetVisibleCells(HexCell fromCell, int range)
     {
         List<HexCell> visibleCells = ListPool<HexCell>.Get();
@@ -428,6 +453,10 @@ public partial class HexGrid : Node3D
             _searchFrontier.Clear();
         }
 
+        // A high vantage point sees further.
+        range += fromCell.ViewElevation;
+        HexCoordinates fromCoordinates = fromCell.Coordinates;
+
         fromCell.SearchPhase = _searchFrontierPhase;
         fromCell.Distance = 0;
         _searchFrontier.Enqueue(fromCell);
@@ -441,13 +470,18 @@ public partial class HexGrid : Node3D
             for (HexDirection d = HexDirection.NE; d <= HexDirection.NW; d++)
             {
                 HexCell neighbor = current.GetNeighbor(d);
-                if (neighbor == null || neighbor.SearchPhase > _searchFrontierPhase)
+                if (neighbor == null ||
+                    neighbor.SearchPhase > _searchFrontierPhase ||
+                    !neighbor.Explorable)
                 {
                     continue;
                 }
 
                 int distance = current.Distance + 1;
-                if (distance > range)
+                // Tall cells eat into the remaining range (so they block sight),
+                // and vision may not bend around obstacles: only shortest paths.
+                if (distance + neighbor.ViewElevation > range ||
+                    distance > fromCoordinates.DistanceTo(neighbor.Coordinates))
                 {
                     continue;
                 }
@@ -502,6 +536,11 @@ public partial class HexGrid : Node3D
             return;
         }
 
+        // A saved map already represents settled visibility, so snap instead of
+        // animating every cell (which would also be slow on large maps).
+        bool originalImmediateMode = _cellShaderData.ImmediateMode;
+        _cellShaderData.ImmediateMode = true;
+
         foreach (HexCell cell in _cells)
         {
             cell.Load(reader, header);
@@ -518,5 +557,7 @@ public partial class HexGrid : Node3D
                 HexUnit.Load(reader, this);
             }
         }
+
+        _cellShaderData.ImmediateMode = originalImmediateMode;
     }
 }
