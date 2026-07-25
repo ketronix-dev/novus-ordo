@@ -58,6 +58,26 @@ public partial class HexMapEditor : Node
         // The generator is owned by the editor, so no scene wiring is required.
         _mapGenerator = new HexMapGenerator { Name = "HexMapGenerator", Grid = HexGrid };
         AddChild(_mapGenerator);
+
+        if (GenerateMapOnStart)
+        {
+            // Deferred so the whole scene (grid, camera, UI) has finished _Ready
+            // before we replace the grid's blank starting map.
+            CallDeferred(nameof(GenerateStartupMap));
+        }
+    }
+
+    /// <summary>Start on a generated landscape rather than a blank slab of sand.</summary>
+    [Export] public bool GenerateMapOnStart = true;
+
+    private void GenerateStartupMap()
+    {
+        if (HexGrid == null || _mapGenerator == null)
+        {
+            return;
+        }
+        CreateNewMap(HexGrid.CellCountXValue, HexGrid.CellCountZValue);
+        GD.Print($"Generated starting map (seed {_mapGenerator.Seed}).");
     }
 
     public override void _UnhandledInput(InputEvent @event)

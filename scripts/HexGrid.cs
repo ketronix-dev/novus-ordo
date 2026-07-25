@@ -10,8 +10,8 @@ namespace NovusOrdo;
 /// </summary>
 public partial class HexGrid : Node3D
 {
-    [Export] public int CellCountX = 60;
-    [Export] public int CellCountZ = 45;
+    [Export] public int CellCountX = 40;
+    [Export] public int CellCountZ = 30;
 
     /// <summary>
     /// Whether the east and west map edges are joined into a cylinder. Off by
