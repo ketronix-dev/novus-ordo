@@ -19,7 +19,10 @@ float WaveHeight(vec2 worldXZ, sampler2D noiseTex, float t) {
 		+ texture(noiseTex, uv3).b * 0.15;
 }
 
-// Surface normal by central differences on that field.
+// Surface normal by central differences on that field, plus a fine ripple layer
+// sampled at a much smaller step. The coarse layer gives the swell its shape;
+// the fine one is what catches the light and makes the surface glitter instead
+// of looking like tinted glass.
 vec3 WaveNormal(vec2 worldXZ, sampler2D noiseTex, float t, float strength) {
 	float e = 0.7;
 	float hL = WaveHeight(worldXZ - vec2(e, 0.0), noiseTex, t);
@@ -28,7 +31,17 @@ vec3 WaveNormal(vec2 worldXZ, sampler2D noiseTex, float t, float strength) {
 	float hU = WaveHeight(worldXZ + vec2(0.0, e), noiseTex, t);
 	// Divided by the sample distance so `strength` means the same thing
 	// regardless of how far apart the taps are.
-	return normalize(vec3((hL - hR) / e * strength, 1.0, (hD - hU) / e * strength));
+	vec2 slope = vec2(hL - hR, hD - hU) / e;
+
+	float f = 0.18;
+	vec2 ripple_uv = worldXZ * (13.0 * TILING_SCALE) + vec2(t * 0.06, -t * 0.045);
+	float rL = texture(noiseTex, ripple_uv - vec2(f * TILING_SCALE, 0.0)).r;
+	float rR = texture(noiseTex, ripple_uv + vec2(f * TILING_SCALE, 0.0)).r;
+	float rD = texture(noiseTex, ripple_uv - vec2(0.0, f * TILING_SCALE)).r;
+	float rU = texture(noiseTex, ripple_uv + vec2(0.0, f * TILING_SCALE)).r;
+	slope += vec2(rL - rR, rD - rU) * 2.5;
+
+	return normalize(vec3(slope.x * strength, 1.0, slope.y * strength));
 }
 
 // Crest mask for sparkle and whitecaps. Deliberately noise-only: driving this
@@ -55,10 +68,12 @@ float Foam(float shore, vec2 worldXZ, sampler2D noiseTex, float t) {
 	// Lace of foam cells, thinning as it leaves the beach.
 	float lace = smoothstep(0.45, 0.85, noise.g) * shore;
 
-	// The band itself: strong at the waterline, gone a third of the way out.
-	float band = smoothstep(0.30, 0.95, shore);
+	// The band starts at the very waterline. Beginning it further up leaves a
+	// gap of bright, un-foamed shallow water between the sea and the surf, which
+	// reads as a pale ring around every lake.
+	float band = smoothstep(0.02, 0.75, shore);
 
-	return clamp(max(band * 0.85, max(surge * band, lace * 0.6)), 0.0, 1.0);
+	return clamp(max(band * 0.9, max(surge * band, lace * 0.6)), 0.0, 1.0);
 }
 
 // Foam where the water surface meets geometry poking through it. `foamDist` must

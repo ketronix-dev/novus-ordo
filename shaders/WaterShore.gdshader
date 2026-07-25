@@ -11,8 +11,10 @@ uniform sampler2D noise_tex : repeat_enable;
 uniform sampler2D depth_texture : hint_depth_texture, filter_linear_mipmap;
 uniform sampler2D screen_texture : hint_screen_texture, filter_linear_mipmap;
 
-uniform vec4 shallow_color : source_color = vec4(0.34, 0.70, 0.68, 1.0);
-uniform vec4 deep_color : source_color = vec4(0.08, 0.32, 0.42, 1.0);
+// Kept identical to the open-sea shader: any difference between the two shows
+// up as a band along the seam where the two meshes meet.
+uniform vec4 shallow_color : source_color = vec4(0.30, 0.66, 0.66, 1.0);
+uniform vec4 deep_color : source_color = vec4(0.05, 0.24, 0.36, 1.0);
 uniform vec4 foam_color : source_color = vec4(0.95, 0.98, 1.0, 1.0);
 uniform vec4 sky_color : source_color = vec4(0.55, 0.68, 0.78, 1.0);
 
@@ -21,6 +23,8 @@ uniform float wave_strength = 0.35;
 uniform float refraction_strength = 0.014;
 uniform float foam_distance = 0.45;
 uniform float caustic_strength = 0.6;
+/// Matches the open sea; see the note there.
+uniform float min_absorption : hint_range(0.0, 1.0) = 0.38;
 
 varying vec3 world_pos;
 varying float visibility;
@@ -63,15 +67,27 @@ void fragment() {
 		refract_depth = depth_below;
 	}
 
-	vec3 seabed = textureLod(screen_texture, refract_uv, 0.5).rgb;
+	float absorbed = 1.0 - exp(-refract_depth / max(0.01, depth_fade));
+	// Thin water at the beach still reads as water, and the surf zone is aerated
+	// anyway, so absorption never drops to nothing.
+	absorbed = mix(min_absorption, 1.0, max(absorbed, shore * 0.5));
+
+	// Dynamic depth blur: crystal clear at the shoreline, soft underwater diffusion further out.
+	float blur_lod = mix(0.2, 2.0, absorbed);
+	vec3 seabed = textureLod(screen_texture, refract_uv, blur_lod).rgb;
 	seabed += Caustics(world_pos.xz, refract_depth, noise_tex, TIME) * caustic_strength;
 
-	float absorbed = 1.0 - exp(-refract_depth / max(0.01, depth_fade));
 	vec3 tint = mix(shallow_color.rgb, deep_color.rgb, absorbed);
 	vec3 body = mix(seabed * tint, tint, absorbed);
 
+	// Subsurface scattering
+	vec3 light_dir = vec3(0.3, 0.8, 0.4);
+	float sss_factor = max(0.0, dot(VIEW, -(NORMAL + light_dir * 0.4)));
+	float sss = pow(sss_factor, 3.0) * (1.0 - absorbed * 0.6);
+	body += shallow_color.rgb * 0.22 * sss;
+
 	float fresnel = 0.02 + 0.98 * pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 5.0);
-	vec3 surface = mix(body, sky_color.rgb, fresnel * 0.6);
+	vec3 surface = mix(body, sky_color.rgb, fresnel * 0.65);
 
 	// Surf: the beach gradient does most of the work here, with the depth
 	// contact band catching rocks that break the surface further out.
@@ -83,6 +99,6 @@ void fragment() {
 
 	ALBEDO = clamp(surface, 0.0, 1.0) * visibility;
 	ALPHA = explored;
-	SPECULAR = mix(0.4, 1.0, fresnel);
-	ROUGHNESS = mix(0.03, 0.12, absorbed) + foam * 0.5;
+	SPECULAR = mix(mix(0.4, 1.0, fresnel), 0.1, foam) * explored;
+	ROUGHNESS = mix(mix(0.03, 0.12, absorbed), 0.65, foam);
 }
