@@ -23,6 +23,26 @@ float Waves(vec2 worldXZ, sampler2D noiseTex, float t) {
 	return smoothstep(0.75, 2.0, waves);
 }
 
+// A ripple field used purely to shape the surface normal. Two noise samples
+// drifting against each other give the interference you get on open water,
+// without which the surface stays mirror-flat and reads as plastic.
+float WaveHeight(vec2 worldXZ, sampler2D noiseTex, float t) {
+	vec2 uv1 = worldXZ * (2.0 * TILING_SCALE) + vec2(0.0, t * 0.015);
+	vec2 uv2 = worldXZ * (3.0 * TILING_SCALE) + vec2(t * 0.011, 0.0);
+	return texture(noiseTex, uv1).x + texture(noiseTex, uv2).y;
+}
+
+// Central differences on that field, turned into a world-space normal. `strength`
+// trades ripple sharpness against a calm surface.
+vec3 WaveNormal(vec2 worldXZ, sampler2D noiseTex, float t, float strength) {
+	float e = 1.5;
+	float hL = WaveHeight(worldXZ - vec2(e, 0.0), noiseTex, t);
+	float hR = WaveHeight(worldXZ + vec2(e, 0.0), noiseTex, t);
+	float hD = WaveHeight(worldXZ - vec2(0.0, e), noiseTex, t);
+	float hU = WaveHeight(worldXZ + vec2(0.0, e), noiseTex, t);
+	return normalize(vec3((hL - hR) * strength, 1.0, (hD - hU) * strength));
+}
+
 float Foam(float shore, vec2 worldXZ, sampler2D noiseTex, float t) {
 	shore = sqrt(shore) * 0.9;
 

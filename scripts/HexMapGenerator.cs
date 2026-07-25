@@ -91,6 +91,9 @@ public partial class HexMapGenerator : Node
     /// <summary>Chance a land cell rises one step above its plateau, forming a hill.</summary>
     [Export(PropertyHint.Range, "0,0.5")] public float HillProbability = 0.07f;
 
+    /// <summary>Steps below the surface for the rocky deep shelf; sand sits one step down.</summary>
+    [Export(PropertyHint.Range, "2,6")] public int DeepWaterDepth = 4;
+
     /// <summary>
     /// Ceiling on mountains — the rock and snow biomes — as a share of land, so a
     /// map stays navigable no matter how cold or dry the climate turned out.
@@ -153,7 +156,7 @@ public partial class HexMapGenerator : Node
     /// Upper bounds of the moisture bands. The first one is the desert line: the
     /// drier a cell must be to escape it, the more desert appears.
     /// </summary>
-    [Export] public float[] MoistureBands = { 0.16f, 0.28f, 0.85f };
+    [Export] public float[] MoistureBands = { 0.28f, 0.42f, 0.85f };
 
     /// <summary>What a climate cell looks like: its terrain texture and plant density.</summary>
     private struct Biome
@@ -223,6 +226,7 @@ public partial class HexMapGenerator : Node
         FlattenToBiomes();
         CreateRivers();
         BoostPlantsAlongRivers();
+        NormalizeSeabed();
 
         // Generation walks the same search fields the pathfinder uses, so rewind
         // them or unit pathfinding would see stale phases.
@@ -865,8 +869,12 @@ public partial class HexMapGenerator : Node
 
             if (cell.IsUnderwater)
             {
-                // One flat sea floor, so coastlines read cleanly.
-                cell.Elevation = WaterLevel - 1;
+                // Two shelves rather than one flat floor: sand sits just below the
+                // surface, rock drops away. Without this the water is a uniform
+                // depth everywhere and its depth shading has nothing to show.
+                cell.Elevation = cell.TerrainTypeIndex == 3
+                    ? WaterLevel - DeepWaterDepth
+                    : WaterLevel - 1;
                 continue;
             }
 
@@ -891,6 +899,28 @@ public partial class HexMapGenerator : Node
             return 1;
         }
         return BiomeElevations[Mathf.Clamp(terrainType, 0, BiomeElevations.Length - 1)];
+    }
+
+    /// <summary>
+    /// Anything below water is sand or rock, never a land biome. Runs last because
+    /// river-carved lakes submerge cells after their biome was chosen, which would
+    /// otherwise leave grass sitting on a lake bed.
+    /// </summary>
+    private void NormalizeSeabed()
+    {
+        for (int i = 0; i < _cellCount; i++)
+        {
+            HexCell cell = Grid.GetCellByIndex(i);
+            if (!cell.IsUnderwater)
+            {
+                continue;
+            }
+            if (cell.TerrainTypeIndex != 0 && cell.TerrainTypeIndex != 3)
+            {
+                cell.TerrainTypeIndex = cell.Elevation < 0 ? 3 : 0;
+                cell.PlantLevel = 0;
+            }
+        }
     }
 
     /// <summary>
@@ -1173,46 +1203,24 @@ public partial class HexMapGenerator : Node
                 int terrain;
                 if (cell.Elevation == WaterLevel - 1)
                 {
-                    // Shallow coastal water: describe what it borders.
-                    int cliffs = 0, slopes = 0;
+                    // Shallow coastal water: is it backed by a cliff?
+                    int cliffs = 0;
                     for (HexDirection d = HexDirection.NE; d <= HexDirection.NW; d++)
                     {
                         HexCell neighbor = cell.GetNeighbor(d);
-                        if (neighbor == null)
-                        {
-                            continue;
-                        }
-                        int delta = neighbor.Elevation - cell.WaterLevel;
-                        if (delta == 0)
-                        {
-                            slopes += 1;
-                        }
-                        else if (delta > 0)
+                        if (neighbor != null && neighbor.Elevation - cell.WaterLevel > 0)
                         {
                             cliffs += 1;
                         }
                     }
 
-                    if (cliffs + slopes > 3)
-                    {
-                        terrain = 1; // mostly enclosed: a lake or inlet
-                    }
-                    else if (cliffs > 0)
-                    {
-                        terrain = 3; // rocky shore below a cliff
-                    }
-                    else if (slopes > 0)
-                    {
-                        terrain = 0; // gentle slope: a sandy beach
-                    }
-                    else
-                    {
-                        terrain = 1;
-                    }
+                    // Everything below the surface is either sand or rock, so a
+                    // cliff-backed shore is rocky and anything gentler is sand.
+                    terrain = cliffs > 0 ? 3 : 0;
                 }
                 else if (cell.Elevation >= WaterLevel)
                 {
-                    terrain = 1; // a lake carved out above sea level
+                    terrain = 0; // a lake carved out above sea level
                 }
                 else if (cell.Elevation < 0)
                 {
@@ -1223,11 +1231,6 @@ public partial class HexMapGenerator : Node
                     terrain = 0; // sandy seabed
                 }
 
-                // Keep green out of the coldest waters.
-                if (terrain == 1 && temperature < TemperatureBands[0])
-                {
-                    terrain = 3;
-                }
                 cell.TerrainTypeIndex = terrain;
             }
         }
