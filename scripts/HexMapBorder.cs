@@ -34,6 +34,13 @@ public partial class HexMapBorder : Node3D
     /// <summary>Height of the raised lip running along the rail's inner edge.</summary>
     [Export] public float TrimRise = 2.5f;
 
+    /// <summary>
+    /// How far the lip stands proud of the rail's inner face. Must stay above
+    /// zero: flush faces would be coplanar with the rail and z-fight, which
+    /// shows up as flickering while the camera moves.
+    /// </summary>
+    [Export] public float TrimProud = 0.8f;
+
     private static StandardMaterial3D _railMaterial;
     private static StandardMaterial3D _postMaterial;
     private static StandardMaterial3D _trimMaterial;
@@ -102,22 +109,33 @@ public partial class HexMapBorder : Node3D
 
         // A raised lip along the inner edge gives the rail a stepped profile, so
         // it reads as moulding rather than as a plain wall.
+        // The lip rests *on* the rail rather than inside it, and overhangs the
+        // inner edge by TrimProud. Sharing no volume with the rail means no
+        // coplanar faces, which is what caused flickering while the camera moved.
         float trimWidth = RailWidth * 0.34f;
-        float trimHeight = height + TrimRise;
-        float trimY = centerY + TrimRise * 0.5f;
-        AddBar(new Vector3(spanX + trimWidth * 2f, trimHeight, trimWidth),
-            new Vector3(midX, trimY, z0 - trimWidth * 0.5f), _trimMaterial);
-        AddBar(new Vector3(spanX + trimWidth * 2f, trimHeight, trimWidth),
-            new Vector3(midX, trimY, z1 + trimWidth * 0.5f), _trimMaterial);
-        AddBar(new Vector3(trimWidth, trimHeight, spanZ),
-            new Vector3(x0 - trimWidth * 0.5f, trimY, midZ), _trimMaterial);
-        AddBar(new Vector3(trimWidth, trimHeight, spanZ),
-            new Vector3(x1 + trimWidth * 0.5f, trimY, midZ), _trimMaterial);
+        float trimY = RailTop + TrimRise * 0.5f;
+        float trimOffset = trimWidth * 0.5f - TrimProud;
+
+        // North and south lips run the full width and close the corners; the east
+        // and west lips stop just short of them so the pieces butt instead of
+        // interpenetrating.
+        AddBar(new Vector3(spanX + trimWidth * 2f, TrimRise, trimWidth),
+            new Vector3(midX, trimY, z0 - trimOffset), _trimMaterial);
+        AddBar(new Vector3(spanX + trimWidth * 2f, TrimRise, trimWidth),
+            new Vector3(midX, trimY, z1 + trimOffset), _trimMaterial);
+
+        float sideTrimSpan = spanZ - TrimProud * 2f;
+        AddBar(new Vector3(trimWidth, TrimRise, sideTrimSpan),
+            new Vector3(x0 - trimOffset, trimY, midZ), _trimMaterial);
+        AddBar(new Vector3(trimWidth, TrimRise, sideTrimSpan),
+            new Vector3(x1 + trimOffset, trimY, midZ), _trimMaterial);
 
         // Corner posts: taller and thicker, so the frame reads as deliberate
         // rather than as four boxes that happen to meet.
+        // Grown at both ends so neither the top nor the bottom face lines up with
+        // the rails they intersect, again to avoid coplanar z-fighting.
         float postWidth = RailWidth * 1.45f;
-        float postHeight = height + CornerBonus;
+        float postHeight = height + CornerBonus + TrimProud;
         float postY = centerY + CornerBonus * 0.5f;
         foreach (Vector3 corner in new[]
         {
