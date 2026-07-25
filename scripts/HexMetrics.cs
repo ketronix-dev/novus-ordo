@@ -210,23 +210,23 @@ public static class HexMetrics
     }
 
     /// <summary>
-    /// Interpolate along a terraced slope. The vertical component only advances
-    /// on odd steps, producing flat terraces separated by risers.
+    /// Interpolate along a slope smoothly using S-curve easing to avoid stair-step terraces.
     /// </summary>
     public static Vector3 TerraceLerp(Vector3 a, Vector3 b, int step)
     {
         float h = step * HorizontalTerraceStepSize;
+        float v = h * h * (3f - 2f * h);
         a.X += (b.X - a.X) * h;
-        a.Z += (b.Z - a.Z) * h;
-        float v = ((step + 1) / 2) * VerticalTerraceStepSize;
         a.Y += (b.Y - a.Y) * v;
+        a.Z += (b.Z - a.Z) * h;
         return a;
     }
 
     public static Color TerraceLerp(Color a, Color b, int step)
     {
         float h = step * HorizontalTerraceStepSize;
-        return a.Lerp(b, h);
+        float v = h * h * (3f - 2f * h);
+        return a.Lerp(b, v);
     }
 
     public static HexEdgeType GetEdgeType(int elevation1, int elevation2)
@@ -235,12 +235,7 @@ public static class HexMetrics
         {
             return HexEdgeType.Flat;
         }
-        int delta = elevation2 - elevation1;
-        if (delta == 1 || delta == -1)
-        {
-            return HexEdgeType.Slope;
-        }
-        return HexEdgeType.Cliff;
+        return HexEdgeType.Slope;
     }
 
     // --- Noise --------------------------------------------------------------
