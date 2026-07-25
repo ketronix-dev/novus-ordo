@@ -22,7 +22,7 @@ public partial class HexMapCamera : Node3D
     // Zoom stays in RTS territory (0 A.D. and friends): the view never pulls far
     // enough back, nor tips far enough over, to become a flat map screen. The
     // pitch stays oblique at every zoom level so terrain keeps its relief.
-    [Export] public float StickMinZoom = 165f;
+    [Export] public float StickMinZoom = 220f;
     [Export] public float StickMaxZoom = 45f;
     [Export] public float SwivelMinZoom = 52f;
     [Export] public float SwivelMaxZoom = 38f;
