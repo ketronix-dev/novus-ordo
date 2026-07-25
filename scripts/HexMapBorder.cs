@@ -22,8 +22,11 @@ public partial class HexMapBorder : Node3D
     /// <summary>Bottom of the rail. Default reaches below the lowest terrain (-6).</summary>
     [Export] public float RailBottom = -9f;
 
-    /// <summary>How far the rail sits over the outermost cells, hiding their jagged edge.</summary>
-    [Export] public float Overlap = 6f;
+    /// <summary>
+    /// Safety margin on top of the overlap computed from the grid metrics, in
+    /// case a cell is perturbed further out than expected.
+    /// </summary>
+    [Export] public float ExtraOverlap = 1f;
 
     /// <summary>Extra height and girth of the corner posts.</summary>
     [Export] public float CornerBonus = 4f;
@@ -61,11 +64,21 @@ public partial class HexMapBorder : Node3D
         float minZ = -HexMetrics.OuterRadius;
         float maxZ = (cellCountZ - 1) * (1.5f * HexMetrics.OuterRadius) + HexMetrics.OuterRadius;
 
+        // The grid's outline is ragged in three separate ways, and the rail has to
+        // reach past all of them or daylight shows between frame and terrain:
+        //   - odd rows sit half a cell (one inner radius) further east, so the
+        //     east and west edges alternate by that much;
+        //   - the hexes are pointy-topped, so along the north and south edges the
+        //     outline alternates between a tip and a shoulder, half an outer radius apart;
+        //   - every vertex is randomly perturbed by up to CellPerturbStrength.
+        float overlapX = HexMetrics.InnerRadius + HexMetrics.CellPerturbStrength + ExtraOverlap;
+        float overlapZ = HexMetrics.OuterRadius * 0.5f + HexMetrics.CellPerturbStrength + ExtraOverlap;
+
         // Inner face of the frame, pulled in so the rail overlaps the edge cells.
-        float x0 = minX + Overlap;
-        float x1 = maxX - Overlap;
-        float z0 = minZ + Overlap;
-        float z1 = maxZ - Overlap;
+        float x0 = minX + overlapX;
+        float x1 = maxX - overlapX;
+        float z0 = minZ + overlapZ;
+        float z1 = maxZ - overlapZ;
 
         float height = RailTop - RailBottom;
         float centerY = (RailTop + RailBottom) * 0.5f;
