@@ -1,8 +1,10 @@
 shader_type spatial;
 render_mode blend_mix, cull_disabled, diffuse_burley, specular_schlick_ggx;
 
-// The band of water that meets the beach. Same model as the open sea, with the
-// mesh's shore gradient driving the surf on top of the depth-based foam.
+// Oceanic shoreline water shader:
+//   - Kept identical to open sea shader for seamless mesh boundaries
+//   - Less transparent, dense oceanic body (min_absorption = 0.72)
+//   - Oceanic palette: vibrant turquoise -> deep abyssal navy
 
 #include "res://shaders/Water.gdshaderinc"
 #include "res://shaders/HexCellData.gdshaderinc"
@@ -13,18 +15,18 @@ uniform sampler2D screen_texture : hint_screen_texture, filter_linear_mipmap;
 
 // Kept identical to the open-sea shader: any difference between the two shows
 // up as a band along the seam where the two meshes meet.
-uniform vec4 shallow_color : source_color = vec4(0.30, 0.66, 0.66, 1.0);
-uniform vec4 deep_color : source_color = vec4(0.05, 0.24, 0.36, 1.0);
-uniform vec4 foam_color : source_color = vec4(0.95, 0.98, 1.0, 1.0);
-uniform vec4 sky_color : source_color = vec4(0.55, 0.68, 0.78, 1.0);
+uniform vec4 shallow_color : source_color = vec4(0.12, 0.52, 0.60, 1.0);
+uniform vec4 deep_color : source_color = vec4(0.02, 0.12, 0.28, 1.0);
+uniform vec4 foam_color : source_color = vec4(0.96, 0.98, 1.0, 1.0);
+uniform vec4 sky_color : source_color = vec4(0.50, 0.66, 0.78, 1.0);
 
-uniform float depth_fade = 1.1;
-uniform float wave_strength = 0.35;
+uniform float depth_fade = 0.85;
+uniform float wave_strength = 0.45;
 uniform float refraction_strength = 0.014;
 uniform float foam_distance = 0.45;
 uniform float caustic_strength = 0.6;
 /// Matches the open sea; see the note there.
-uniform float min_absorption : hint_range(0.0, 1.0) = 0.38;
+uniform float min_absorption : hint_range(0.0, 1.0) = 0.72;
 
 varying vec3 world_pos;
 varying float visibility;

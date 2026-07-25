@@ -1,13 +1,11 @@
 shader_type spatial;
 render_mode blend_mix, cull_disabled, diffuse_burley, specular_schlick_ggx;
 
-// Open water.
-//
-// The sea here is about 1.5 world units thick, so every depth constant is sized
-// to that. The seabed reaches the eye through the screen texture rather than
-// through alpha blending: sampling it directly and keeping the surface opaque
-// means the refraction offset and the absorption are the only things deciding
-// what shows, instead of them fighting the blend for the same pixels.
+// Oceanic water shader:
+//   - Less transparent, rich oceanic body (min_absorption = 0.72, depth_fade = 0.85)
+//   - Oceanic palette: vibrant coastal turquoise -> deep abyssal navy
+//   - Stronger open-sea swells & glittering ripples (wave_strength = 0.55)
+//   - Crisp, aerated white seafoam
 
 #include "res://shaders/Water.gdshaderinc"
 #include "res://shaders/HexCellData.gdshaderinc"
@@ -16,24 +14,22 @@ uniform sampler2D noise_tex : repeat_enable;
 uniform sampler2D depth_texture : hint_depth_texture, filter_linear_mipmap;
 uniform sampler2D screen_texture : hint_screen_texture, filter_linear_mipmap;
 
-uniform vec4 shallow_color : source_color = vec4(0.30, 0.66, 0.66, 1.0);
-uniform vec4 deep_color : source_color = vec4(0.05, 0.24, 0.36, 1.0);
-uniform vec4 foam_color : source_color = vec4(0.95, 0.98, 1.0, 1.0);
+uniform vec4 shallow_color : source_color = vec4(0.12, 0.52, 0.60, 1.0);
+uniform vec4 deep_color : source_color = vec4(0.02, 0.12, 0.28, 1.0);
+uniform vec4 foam_color : source_color = vec4(0.96, 0.98, 1.0, 1.0);
 /// Stands in for the sky the surface reflects.
-uniform vec4 sky_color : source_color = vec4(0.55, 0.68, 0.78, 1.0);
+uniform vec4 sky_color : source_color = vec4(0.50, 0.66, 0.78, 1.0);
 
 /// Water thickness over which the deep colour is reached.
-uniform float depth_fade = 1.1;
-/// Surface ripple strength.
-uniform float wave_strength = 0.45;
-uniform float refraction_strength = 0.02;
-/// Foam band width. Must stay well under the water thickness, or foam covers
-/// the whole sea instead of tracing the coast.
+uniform float depth_fade = 0.85;
+/// Surface ripple strength for ocean swells.
+uniform float wave_strength = 0.55;
+uniform float refraction_strength = 0.018;
+/// Foam band width.
 uniform float foam_distance = 0.45;
 uniform float caustic_strength = 0.5;
-/// Floor on absorption. Without it, water thin enough shows the seabed almost
-/// unaltered, which puts a bright ring between the open water and the surf.
-uniform float min_absorption : hint_range(0.0, 1.0) = 0.38;
+/// Floor on absorption for less transparent, dense oceanic body.
+uniform float min_absorption : hint_range(0.0, 1.0) = 0.72;
 
 varying vec3 world_pos;
 varying float visibility;
@@ -102,7 +98,7 @@ void fragment() {
 	float crest = Waves(world_pos.xz, noise_tex, TIME);
 	float foam = clamp(
 		DepthIntersectionFoam(depth_below, world_pos.xz, noise_tex, TIME, foam_distance)
-		+ crest * 0.10,
+		+ crest * 0.12,
 		0.0, 1.0);
 	surface = mix(surface, foam_color.rgb, foam);
 
