@@ -158,6 +158,11 @@ public partial class HexMapGenerator : Node
 
     public void GenerateMap(int x, int z)
     {
+        GenerateMap(x, z, Grid?.Wrapping ?? false);
+    }
+
+    public void GenerateMap(int x, int z, bool wrapping)
+    {
         if (Grid == null)
         {
             GD.PushError("HexMapGenerator has no grid.");
@@ -174,7 +179,7 @@ public partial class HexMapGenerator : Node
         _rng.Seed = (ulong)Seed;
 
         _cellCount = x * z;
-        Grid.CreateMap(x, z);
+        Grid.CreateMap(x, z, wrapping);
         _searchFrontier ??= new HexCellPriorityQueue();
 
         for (int i = 0; i < _cellCount; i++)
@@ -215,13 +220,22 @@ public partial class HexMapGenerator : Node
 
         int cellCountX = Grid.CellCountXValue;
         int cellCountZ = Grid.CellCountZValue;
+
+        // A wrapping map has no east/west edge to keep land away from, so the
+        // X border only exists to hold neighbouring regions apart.
+        int borderX = Grid.Wrapping ? RegionBorder : MapBorderX;
         MapRegion region;
 
         switch (RegionCount)
         {
             default:
-                region.XMin = MapBorderX;
-                region.XMax = cellCountX - MapBorderX;
+                // One region spans the whole cylinder, so land may cross the seam.
+                if (Grid.Wrapping)
+                {
+                    borderX = 0;
+                }
+                region.XMin = borderX;
+                region.XMax = cellCountX - borderX;
                 region.ZMin = MapBorderZ;
                 region.ZMax = cellCountZ - MapBorderZ;
                 _regions.Add(region);
@@ -230,19 +244,25 @@ public partial class HexMapGenerator : Node
             case 2:
                 if (_rng.Randf() < 0.5f)
                 {
-                    region.XMin = MapBorderX;
+                    region.XMin = borderX;
                     region.XMax = cellCountX / 2 - RegionBorder;
                     region.ZMin = MapBorderZ;
                     region.ZMax = cellCountZ - MapBorderZ;
                     _regions.Add(region);
                     region.XMin = cellCountX / 2 + RegionBorder;
-                    region.XMax = cellCountX - MapBorderX;
+                    region.XMax = cellCountX - borderX;
                     _regions.Add(region);
                 }
                 else
                 {
-                    region.XMin = MapBorderX;
-                    region.XMax = cellCountX - MapBorderX;
+                    // Split north/south: nothing divides east from west, so land
+                    // may wrap across the seam here too.
+                    if (Grid.Wrapping)
+                    {
+                        borderX = 0;
+                    }
+                    region.XMin = borderX;
+                    region.XMax = cellCountX - borderX;
                     region.ZMin = MapBorderZ;
                     region.ZMax = cellCountZ / 2 - RegionBorder;
                     _regions.Add(region);
@@ -254,7 +274,7 @@ public partial class HexMapGenerator : Node
 
             case 3:
                 // A horizontal split would make these too narrow, so go vertical.
-                region.XMin = MapBorderX;
+                region.XMin = borderX;
                 region.XMax = cellCountX / 3 - RegionBorder;
                 region.ZMin = MapBorderZ;
                 region.ZMax = cellCountZ - MapBorderZ;
@@ -263,24 +283,24 @@ public partial class HexMapGenerator : Node
                 region.XMax = cellCountX * 2 / 3 - RegionBorder;
                 _regions.Add(region);
                 region.XMin = cellCountX * 2 / 3 + RegionBorder;
-                region.XMax = cellCountX - MapBorderX;
+                region.XMax = cellCountX - borderX;
                 _regions.Add(region);
                 break;
 
             case 4:
                 // One region per map corner.
-                region.XMin = MapBorderX;
+                region.XMin = borderX;
                 region.XMax = cellCountX / 2 - RegionBorder;
                 region.ZMin = MapBorderZ;
                 region.ZMax = cellCountZ / 2 - RegionBorder;
                 _regions.Add(region);
                 region.XMin = cellCountX / 2 + RegionBorder;
-                region.XMax = cellCountX - MapBorderX;
+                region.XMax = cellCountX - borderX;
                 _regions.Add(region);
                 region.ZMin = cellCountZ / 2 + RegionBorder;
                 region.ZMax = cellCountZ - MapBorderZ;
                 _regions.Add(region);
-                region.XMin = MapBorderX;
+                region.XMin = borderX;
                 region.XMax = cellCountX / 2 - RegionBorder;
                 _regions.Add(region);
                 break;

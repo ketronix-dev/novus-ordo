@@ -2,7 +2,9 @@
 // One pixel per cell, indexed by HexCell.Index. Sampled in the vertex stage,
 // so use textureLod (mipmap 0). Point-filtered, non-wrapping, linear (raw) data.
 
-uniform sampler2D hex_cell_data : filter_nearest, repeat_disable;
+// Repeat horizontally so features sampling by world position read the correct
+// cell across a wrapping map's seam; vertically there is nothing to wrap to.
+uniform sampler2D hex_cell_data : filter_nearest, repeat_enable;
 uniform vec4 hex_cell_data_texel_size; // (1/w, 1/h, w, h)
 
 // While editing the map we want to see everything, so visibility (.x) and

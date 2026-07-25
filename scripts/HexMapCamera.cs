@@ -59,9 +59,11 @@ public partial class HexMapCamera : Node3D
         // Start looking near the map center.
         if (Grid != null)
         {
-            float xMax = (Grid.CellCountXValue - 0.5f) * (2f * HexMetrics.InnerRadius);
+            float xMax = (Grid.CellCountXValue - 0.5f) * HexMetrics.InnerDiameter;
             float zMax = (Grid.CellCountZValue - 1f) * (1.5f * HexMetrics.OuterRadius);
             Position = new Vector3(xMax * 0.5f, 0f, zMax * 0.5f);
+            // Put the columns in their wrapped places before the first frame.
+            Grid.CenterMap(Position.X);
         }
     }
 
@@ -145,17 +147,41 @@ public partial class HexMapCamera : Node3D
         float damping = Mathf.Max(Mathf.Abs(xDelta), Mathf.Abs(zDelta));
         float distance = Mathf.Lerp(MoveSpeedMinZoom, MoveSpeedMaxZoom, _zoom) * damping * dt;
 
-        Position = ClampPosition(Position + direction * distance);
+        Vector3 target = Position + direction * distance;
+        Position = Grid != null && Grid.Wrapping ? WrapPosition(target) : ClampPosition(target);
     }
 
     private Vector3 ClampPosition(Vector3 position)
     {
-        float xMax = (Grid.CellCountXValue - 0.5f) * (2f * HexMetrics.InnerRadius);
+        float xMax = (Grid.CellCountXValue - 0.5f) * HexMetrics.InnerDiameter;
         position.X = Mathf.Clamp(position.X, 0f, xMax);
 
         float zMax = (Grid.CellCountZValue - 1f) * (1.5f * HexMetrics.OuterRadius);
         position.Z = Mathf.Clamp(position.Z, 0f, zMax);
 
+        return position;
+    }
+
+    /// <summary>
+    /// On a wrapping map the camera never hits an east/west edge; it rolls around
+    /// the cylinder instead, and the map re-centres itself beneath it.
+    /// </summary>
+    private Vector3 WrapPosition(Vector3 position)
+    {
+        float width = Grid.CellCountXValue * HexMetrics.InnerDiameter;
+        while (position.X < 0f)
+        {
+            position.X += width;
+        }
+        while (position.X > width)
+        {
+            position.X -= width;
+        }
+
+        float zMax = (Grid.CellCountZValue - 1f) * (1.5f * HexMetrics.OuterRadius);
+        position.Z = Mathf.Clamp(position.Z, 0f, zMax);
+
+        Grid.CenterMap(position.X);
         return position;
     }
 }

@@ -13,6 +13,9 @@ public partial class HexGrid : Node3D
     [Export] public int CellCountX = 20;
     [Export] public int CellCountZ = 15;
 
+    /// <summary>Whether the east and west map edges are joined into a cylinder.</summary>
+    [Export] public bool Wrapping = true;
+
     [Export] public int Seed = 1234;
     [Export] public PackedScene UnitPrefab { get; set; }
 
@@ -23,6 +26,11 @@ public partial class HexGrid : Node3D
 
     private HexCell[] _cells;
     private HexGridChunk[] _chunks;
+
+    // Chunks are grouped into columns so a whole column can be teleported to the
+    // other side of the map, keeping the view centred on the camera.
+    private Node3D[] _columns;
+    private int _currentCenterColumnIndex = -1;
 
     private int _cellCountX;
     private int _cellCountZ;
@@ -48,7 +56,7 @@ public partial class HexGrid : Node3D
         _cellShaderData = new HexCellShaderData { Grid = this };
         AddChild(_cellShaderData);
 
-        CreateMap(CellCountX, CellCountZ);
+        CreateMap(CellCountX, CellCountZ, Wrapping);
 
         // Hide labels by default; the editor UI can toggle them on.
         ShowUI(false);
@@ -56,6 +64,12 @@ public partial class HexGrid : Node3D
 
     /// <summary>Recreate the whole map at the given cell dimensions.</summary>
     public bool CreateMap(int x, int z)
+    {
+        return CreateMap(x, z, Wrapping);
+    }
+
+    /// <summary>Recreate the whole map, optionally joining its east and west edges.</summary>
+    public bool CreateMap(int x, int z, bool wrapping)
     {
         if (x <= 0 || x % HexMetrics.ChunkSizeX != 0 ||
             z <= 0 || z % HexMetrics.ChunkSizeZ != 0)
@@ -67,17 +81,20 @@ public partial class HexGrid : Node3D
         ClearPath();
         ClearUnits();
 
-        // Destroy old chunks (and their cells/features).
-        if (_chunks != null)
+        // Columns own the chunks, so freeing them frees everything below.
+        if (_columns != null)
         {
-            foreach (HexGridChunk chunk in _chunks)
+            foreach (Node3D column in _columns)
             {
-                chunk.QueueFree();
+                column.QueueFree();
             }
         }
 
         _cellCountX = x;
         _cellCountZ = z;
+        Wrapping = wrapping;
+        _currentCenterColumnIndex = -1;
+        HexMetrics.WrapSize = wrapping ? _cellCountX : 0;
         _chunkCountX = _cellCountX / HexMetrics.ChunkSizeX;
         _chunkCountZ = _cellCountZ / HexMetrics.ChunkSizeZ;
 
@@ -89,6 +106,14 @@ public partial class HexGrid : Node3D
 
     private void CreateChunks()
     {
+        _columns = new Node3D[_chunkCountX];
+        for (int x = 0; x < _chunkCountX; x++)
+        {
+            var column = new Node3D { Name = $"Column{x}" };
+            _columns[x] = column;
+            AddChild(column);
+        }
+
         _chunks = new HexGridChunk[_chunkCountX * _chunkCountZ];
         for (int z = 0, i = 0; z < _chunkCountZ; z++)
         {
@@ -96,7 +121,7 @@ public partial class HexGrid : Node3D
             {
                 var chunk = new HexGridChunk();
                 _chunks[i++] = chunk;
-                AddChild(chunk);
+                _columns[x].AddChild(chunk);
             }
         }
     }
@@ -116,7 +141,7 @@ public partial class HexGrid : Node3D
     private void CreateCell(int x, int z, int i)
     {
         var position = new Vector3(
-            (x + z * 0.5f - z / 2) * (HexMetrics.InnerRadius * 2f),
+            (x + z * 0.5f - z / 2) * HexMetrics.InnerDiameter,
             0f,
             z * (HexMetrics.OuterRadius * 1.5f));
 
@@ -125,17 +150,25 @@ public partial class HexGrid : Node3D
             Position = position,
             Coordinates = HexCoordinates.FromOffsetCoordinates(x, z),
             Index = i,
+            ColumnIndex = x / HexMetrics.ChunkSizeX,
             ShaderData = _cellShaderData,
             // Border cells stay unexplorable so the map fades out at its edge
-            // instead of ending in mid-air.
-            Explorable = x > 0 && z > 0 && x < _cellCountX - 1 && z < _cellCountZ - 1,
+            // instead of ending in mid-air. A wrapping map has no east/west edge.
+            Explorable = Wrapping
+                ? z > 0 && z < _cellCountZ - 1
+                : x > 0 && z > 0 && x < _cellCountX - 1 && z < _cellCountZ - 1,
         };
         _cells[i] = cell;
 
-        // Link to already-created neighbors (west and previous row).
+        // Link to already-created neighbors (west and previous row), plus the
+        // extra links that close the map into a cylinder when wrapping.
         if (x > 0)
         {
             cell.SetNeighbor(HexDirection.W, _cells[i - 1]);
+            if (Wrapping && x == _cellCountX - 1)
+            {
+                cell.SetNeighbor(HexDirection.E, _cells[i - x]);
+            }
         }
         if (z > 0)
         {
@@ -146,6 +179,10 @@ public partial class HexGrid : Node3D
                 {
                     cell.SetNeighbor(HexDirection.SW, _cells[i - _cellCountX - 1]);
                 }
+                else if (Wrapping)
+                {
+                    cell.SetNeighbor(HexDirection.SW, _cells[i - 1]);
+                }
             }
             else
             {
@@ -153,6 +190,10 @@ public partial class HexGrid : Node3D
                 if (x < _cellCountX - 1)
                 {
                     cell.SetNeighbor(HexDirection.SE, _cells[i - _cellCountX + 1]);
+                }
+                else if (Wrapping)
+                {
+                    cell.SetNeighbor(HexDirection.SE, _cells[i - _cellCountX * 2 + 1]);
                 }
             }
         }
@@ -179,6 +220,66 @@ public partial class HexGrid : Node3D
         Vector3 local = ToLocal(position);
         HexCoordinates coordinates = HexCoordinates.FromPosition(local);
         return GetCell(coordinates);
+    }
+
+    /// <summary>Reparent something (a unit) into the given chunk column so it wraps with it.</summary>
+    public void MakeChildOfColumn(Node3D child, int columnIndex)
+    {
+        if (_columns == null || columnIndex < 0 || columnIndex >= _columns.Length)
+        {
+            return;
+        }
+        Node3D column = _columns[columnIndex];
+        if (child.GetParent() == column)
+        {
+            return;
+        }
+        Transform3D t = child.Transform;
+        child.GetParent()?.RemoveChild(child);
+        column.AddChild(child);
+        child.Transform = t;
+    }
+
+    /// <summary>
+    /// Slide chunk columns around so the map stays centred on the given X
+    /// position. Columns more than half a map away teleport to the other side,
+    /// which is what makes a wrapping map look endless.
+    /// </summary>
+    public void CenterMap(float xPosition)
+    {
+        if (!Wrapping || _columns == null)
+        {
+            return;
+        }
+
+        int centerColumnIndex = (int)(xPosition / (HexMetrics.InnerDiameter * HexMetrics.ChunkSizeX));
+        if (centerColumnIndex == _currentCenterColumnIndex)
+        {
+            return;
+        }
+        _currentCenterColumnIndex = centerColumnIndex;
+
+        int minColumnIndex = centerColumnIndex - _chunkCountX / 2;
+        int maxColumnIndex = centerColumnIndex + _chunkCountX / 2;
+
+        float mapWidth = _chunkCountX * (HexMetrics.InnerDiameter * HexMetrics.ChunkSizeX);
+        var position = new Vector3(0f, 0f, 0f);
+        for (int i = 0; i < _columns.Length; i++)
+        {
+            if (i < minColumnIndex)
+            {
+                position.X = mapWidth;
+            }
+            else if (i > maxColumnIndex)
+            {
+                position.X = -mapWidth;
+            }
+            else
+            {
+                position.X = 0f;
+            }
+            _columns[i].Position = position;
+        }
     }
 
 
@@ -309,6 +410,7 @@ public partial class HexGrid : Node3D
         }
         _units.Add(unit);
         unit.Grid = this;
+        // Parented into its column by the Location setter, so it wraps with the map.
         AddChild(unit);
         unit.Location = location;
         unit.Orientation = orientation;
@@ -525,6 +627,7 @@ public partial class HexGrid : Node3D
     {
         writer.Write(_cellCountX);
         writer.Write(_cellCountZ);
+        writer.Write(Wrapping);
         foreach (HexCell cell in _cells)
         {
             cell.Save(writer);
@@ -546,7 +649,10 @@ public partial class HexGrid : Node3D
             x = reader.ReadInt32();
             z = reader.ReadInt32();
         }
-        if ((x != _cellCountX || z != _cellCountZ) && !CreateMap(x, z))
+        // Maps older than version 5 predate wrapping, so they don't wrap.
+        bool wrapping = header >= 5 && reader.ReadBoolean();
+        if ((x != _cellCountX || z != _cellCountZ || Wrapping != wrapping) &&
+            !CreateMap(x, z, wrapping))
         {
             return;
         }

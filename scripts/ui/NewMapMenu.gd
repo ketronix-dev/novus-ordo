@@ -54,6 +54,15 @@ func _build_ui() -> void:
 			_editor.SetGenerateMaps(pressed))
 	vbox.add_child(gen)
 
+	# Wrapping joins the east and west edges into a cylinder (a "planet").
+	var wrap := CheckBox.new()
+	wrap.text = "Wrapping"
+	wrap.button_pressed = true
+	wrap.toggled.connect(func(pressed: bool):
+		if _editor != null:
+			_editor.SetWrapping(pressed))
+	vbox.add_child(wrap)
+
 	_add_button(vbox, "Small (20x15)", func(): _create(20, 15))
 	_add_button(vbox, "Medium (40x30)", func(): _create(40, 30))
 	_add_button(vbox, "Large (80x60)", func(): _create(80, 60))

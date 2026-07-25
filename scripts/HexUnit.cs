@@ -34,6 +34,8 @@ public partial class HexUnit : Node3D
             {
                 value.Unit = this;
                 Grid?.IncreaseVisibility(value, VisionRange);
+                // Ride the chunk column so the unit teleports with a wrapping map.
+                Grid?.MakeChildOfColumn(this, value.ColumnIndex);
                 Position = value.Position;
             }
         }
@@ -96,6 +98,9 @@ public partial class HexUnit : Node3D
     // walks with the unit rather than teleporting to the destination.
     private HexCell _travelVisCell;
 
+    /// <summary>Chunk column the unit currently belongs to while traveling.</summary>
+    private int _travelColumn = -1;
+
     public void Travel(System.Collections.Generic.List<HexCell> path)
     {
         if (path == null || path.Count == 0)
@@ -126,6 +131,7 @@ public partial class HexUnit : Node3D
         Position = path[0].Position;
         _seg = 1;
         _c = path[0].Position;
+        _travelColumn = path[0].ColumnIndex;
         PrepareNextSpan();
 
         // First turn to face the next cell, then start moving.
@@ -168,6 +174,21 @@ public partial class HexUnit : Node3D
 
     private void StartRotation(Vector3 target)
     {
+        // On a wrapping map two directions lead to the same cell; face the closer
+        // one, which is also the way the unit will actually travel.
+        if (HexMetrics.Wrapping)
+        {
+            float xDistance = target.X - Position.X;
+            if (xDistance < -HexMetrics.InnerRadius * HexMetrics.WrapSize)
+            {
+                target.X += HexMetrics.InnerDiameter * HexMetrics.WrapSize;
+            }
+            else if (xDistance > HexMetrics.InnerRadius * HexMetrics.WrapSize)
+            {
+                target.X -= HexMetrics.InnerDiameter * HexMetrics.WrapSize;
+            }
+        }
+
         target.Y = Position.Y;
         Vector3 direction = target - Position;
         if (direction.LengthSquared() < 0.0001f)
@@ -245,9 +266,33 @@ public partial class HexUnit : Node3D
         int n = _pathToTravel.Count;
         if (_seg < n)
         {
+            HexCell next = _pathToTravel[_seg];
+
+            // Crossing the wrap seam: the next cell's column has teleported, so
+            // shift this span's control points to follow it instead of racing
+            // back across the whole map.
+            int nextColumn = next.ColumnIndex;
+            if (_travelColumn >= 0 && nextColumn != _travelColumn)
+            {
+                if (nextColumn < _travelColumn - 1)
+                {
+                    _a.X -= HexMetrics.InnerDiameter * HexMetrics.WrapSize;
+                    _b.X -= HexMetrics.InnerDiameter * HexMetrics.WrapSize;
+                    _c.X -= HexMetrics.InnerDiameter * HexMetrics.WrapSize;
+                }
+                else if (nextColumn > _travelColumn + 1)
+                {
+                    _a.X += HexMetrics.InnerDiameter * HexMetrics.WrapSize;
+                    _b.X += HexMetrics.InnerDiameter * HexMetrics.WrapSize;
+                    _c.X += HexMetrics.InnerDiameter * HexMetrics.WrapSize;
+                }
+                Grid?.MakeChildOfColumn(this, nextColumn);
+                _travelColumn = nextColumn;
+            }
+
             _a = _c;
             _b = _pathToTravel[_seg - 1].Position;
-            _c = (_b + _pathToTravel[_seg].Position) * 0.5f;
+            _c = (_b + next.Position) * 0.5f;
             _seg++;
             return true;
         }

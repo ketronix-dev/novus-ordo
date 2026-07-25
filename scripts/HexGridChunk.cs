@@ -388,7 +388,17 @@ public partial class HexGridChunk : Node3D
         _water.AddTriangleCellData(indices, Color1);
 
         // Build the far edge from the neighbor's solid edge so land meets water cleanly.
+        // Across the wrap seam the neighbor's raw position is a whole map away, so
+        // bring it alongside before using it.
         Vector3 center2 = neighbor.Position;
+        if (neighbor.ColumnIndex < cell.ColumnIndex - 1)
+        {
+            center2.X += HexMetrics.WrapSize * HexMetrics.InnerDiameter;
+        }
+        else if (neighbor.ColumnIndex > cell.ColumnIndex + 1)
+        {
+            center2.X -= HexMetrics.WrapSize * HexMetrics.InnerDiameter;
+        }
         center2.Y = center.Y;
         var e2 = new EdgeVertices(
             center2 + HexMetrics.GetSecondSolidCorner(direction.Opposite()),
@@ -421,7 +431,16 @@ public partial class HexGridChunk : Node3D
         HexCell nextNeighbor = cell.GetNeighbor(direction.Next());
         if (nextNeighbor != null)
         {
-            Vector3 v3 = nextNeighbor.Position + (nextNeighbor.IsUnderwater
+            Vector3 center3 = nextNeighbor.Position;
+            if (nextNeighbor.ColumnIndex < cell.ColumnIndex - 1)
+            {
+                center3.X += HexMetrics.WrapSize * HexMetrics.InnerDiameter;
+            }
+            else if (nextNeighbor.ColumnIndex > cell.ColumnIndex + 1)
+            {
+                center3.X -= HexMetrics.WrapSize * HexMetrics.InnerDiameter;
+            }
+            Vector3 v3 = center3 + (nextNeighbor.IsUnderwater
                 ? HexMetrics.GetFirstWaterCorner(direction.Previous())
                 : HexMetrics.GetFirstSolidCorner(direction.Previous()));
             v3.Y = center.Y;

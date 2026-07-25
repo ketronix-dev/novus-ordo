@@ -8,6 +8,7 @@ render_mode diffuse_burley, specular_schlick_ggx;
 // World XZ position gives stable UVs regardless of elevation.
 
 #include "res://shaders/HexCellData.gdshaderinc"
+#include "res://shaders/HexMetrics.gdshaderinc"
 
 uniform sampler2DArray terrain_textures : source_color, filter_linear_mipmap, repeat_enable;
 uniform sampler2D grid_tex : source_color, filter_linear_mipmap, repeat_enable;
@@ -47,7 +48,7 @@ void vertex() {
 }
 
 void fragment() {
-	vec2 uv = world_pos.xz * 0.02;
+	vec2 uv = world_pos.xz * (2.0 * TILING_SCALE);
 	vec3 c =
 		texture(terrain_textures, vec3(uv, terrain_idx.x)).rgb * COLOR.r * visibility.x +
 		texture(terrain_textures, vec3(uv, terrain_idx.y)).rgb * COLOR.g * visibility.y +
