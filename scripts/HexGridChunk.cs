@@ -822,11 +822,13 @@ public partial class HexGridChunk : Node3D
                     // surface across this quad instead of snapping straight to
                     // it, or the join shows as a hard step against the cell's
                     // interior river mesh, which still sits at cell.RiverSurfaceY.
+                    // The far end fades out (mouth fade 1) because this quad
+                    // reaches past the lake's own water edge onto open water.
                     TriangulateRiverQuad(
                         e1.V2, e1.V4, e2.V2, e2.V4,
                         cell.RiverSurfaceY, neighbor.WaterSurfaceY, 0.8f,
                         cell.HasIncomingRiver && cell.IncomingRiver == direction,
-                        riverIndices, RiverSeaBlend(cell), 1f);
+                        riverIndices, RiverSeaBlend(cell), 1f, 0f, 1f);
                 }
             }
             else if (!neighbor.IsUnderwater && neighbor.Elevation > cell.WaterLevel)
@@ -842,7 +844,7 @@ public partial class HexGridChunk : Node3D
                     e2.V4, e2.V2, e1.V4, e1.V2,
                     neighbor.RiverSurfaceY, cell.WaterSurfaceY, 0.8f,
                     cell.HasIncomingRiver && cell.IncomingRiver == direction,
-                    riverIndices, RiverSeaBlend(neighbor), 1f);
+                    riverIndices, RiverSeaBlend(neighbor), 1f, 0f, 1f);
             }
         }
 
@@ -1157,6 +1159,13 @@ public partial class HexGridChunk : Node3D
     // --- River water --------------------------------------------------------
 
     /// <summary>
+    /// How far a waterfall's plume spreads across the surface it lands on, in
+    /// world units. Long enough to disperse rather than stop dead, short enough
+    /// to stay a plume rather than a slick.
+    /// </summary>
+    private const float MouthSpread = 2.5f;
+
+    /// <summary>
     /// 1 right where a river is about to meet standing water (sea, lake, or a
     /// waterfall dropping into one), fading to 0 a few cells upstream. Lets the
     /// river shader blend its freshwater palette into the sea's own colours as
@@ -1193,10 +1202,18 @@ public partial class HexGridChunk : Node3D
         TriangulateRiverQuad(v1, v2, v3, v4, y, y, v, reversed, indices, seaBlend, seaBlend);
     }
 
+    /// <summary>
+    /// One stretch of river surface. <paramref name="mouthFade1"/> /
+    /// <paramref name="mouthFade2"/> run 0 (channel) to 1 (open standing water)
+    /// and are handed to the shader, which dissolves the channel away as it
+    /// crosses into a lake or the sea. Without that, the quad simply stops in
+    /// the middle of open water and its straight end edge — bank foam and all —
+    /// reads as the river mesh being cut off.
+    /// </summary>
     private void TriangulateRiverQuad(
         Vector3 v1, Vector3 v2, Vector3 v3, Vector3 v4,
         float y1, float y2, float v, bool reversed, Vector3 indices,
-        float seaBlend1, float seaBlend2)
+        float seaBlend1, float seaBlend2, float mouthFade1 = 0f, float mouthFade2 = 0f)
     {
         v1.Y = v2.Y = y1;
         v3.Y = v4.Y = y2;
@@ -1211,8 +1228,8 @@ public partial class HexGridChunk : Node3D
         }
         _rivers.AddQuadCellData(indices, Color1, Color2);
         _rivers.AddQuadUV2(
-            new Vector2(seaBlend1, 0f), new Vector2(seaBlend1, 0f),
-            new Vector2(seaBlend2, 0f), new Vector2(seaBlend2, 0f));
+            new Vector2(seaBlend1, mouthFade1), new Vector2(seaBlend1, mouthFade1),
+            new Vector2(seaBlend2, mouthFade2), new Vector2(seaBlend2, mouthFade2));
     }
 
     /// <summary>A waterfall clipped to end exactly at the water surface it drops into.</summary>
@@ -1239,12 +1256,13 @@ public partial class HexGridChunk : Node3D
             new Vector2(seaBlend1, 0f), new Vector2(seaBlend1, 0f),
             new Vector2(1f, 0f), new Vector2(1f, 0f));
 
-        // Carry the falling water slightly onto the receiving surface. Without
-        // this apron, the vertical sheet ends exactly at the sea mesh and leaves
-        // an intermittent crack when separately perturbed mesh edges diverge.
+        // Carry the falling water onto the receiving surface, fading out as it
+        // goes. This both hides the crack where two separately perturbed meshes
+        // meet and lets the plume disperse into the water instead of ending on a
+        // straight edge.
         Vector3 flow = v3 - v1;
         flow.Y = 0f;
-        flow = flow.Normalized() * 0.5f;
+        flow = flow.Normalized() * MouthSpread;
         Vector3 end1 = v3 + flow;
         Vector3 end2 = v4 + flow;
         _rivers.AddQuadUnperturbed(v3, v4, end1, end2);
@@ -1252,7 +1270,7 @@ public partial class HexGridChunk : Node3D
         _rivers.AddQuadCellData(indices, Color1, Color2);
         _rivers.AddQuadUV2(
             new Vector2(1f, 0f), new Vector2(1f, 0f),
-            new Vector2(1f, 0f), new Vector2(1f, 0f));
+            new Vector2(1f, 1f), new Vector2(1f, 1f));
     }
 
 }

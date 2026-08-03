@@ -68,12 +68,17 @@ varying float waterfall;
 /// water, so the river's palette eases into the sea's own colours at the coast
 /// instead of cutting between them.
 varying float sea_blend;
+/// 0 in the channel, 1 out on open standing water. The mouth quads reach past
+/// the lake's own water edge, so without fading them out there the river mesh
+/// visibly stops mid-water on a straight line.
+varying float mouth_fade;
 
 void vertex() {
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	// Horizontal river faces have an upward normal; waterfall sheets do not.
 	waterfall = 1.0 - abs(NORMAL.y);
 	sea_blend = clamp(UV2.x, 0.0, 1.0);
+	mouth_fade = clamp(UV2.y, 0.0, 1.0);
 
 	vec3 indices = CUSTOM0.xyz;
 	vec4 cell0 = hex_get_cell_data(indices, 0);
@@ -142,17 +147,21 @@ void fragment() {
 	surface = mix(surface, surface * 1.2, flow * 0.5);
 
 	// Foam gathers where the current rubs the banks, and the crests of the flow
-	// noise tear into whitewater.
+	// noise tear into whitewater. Both die out at the mouth: there are no banks
+	// once the channel has opened into a lake, and a foam line running to the
+	// mesh's last row of vertices is what makes the cut-off obvious.
+	float dissolve = 1.0 - smoothstep(0.0, 0.85, mouth_fade);
 	float to_bank = min(UV.x, 1.0 - UV.x);
 	float bank = 1.0 - smoothstep(bank_foam_width * 0.55, bank_foam_width, to_bank);
 	float rapids = smoothstep(1.0 - whitewater * 0.5, 1.0, flow);
-	float foam = clamp(max(bank * (0.35 + flow * 0.65), rapids), 0.0, 1.0);
+	float foam = clamp(max(bank * (0.35 + flow * 0.65), rapids), 0.0, 1.0) * dissolve;
 	surface = mix(surface, foam_color.rgb, foam);
 
 	ALBEDO = clamp(surface, 0.0, 1.0) * visibility;
 	// Opaque where explored: the bed arrives through the screen sample above, so
-	// alpha is free to carry the fog of war alone.
-	ALPHA = explored;
+	// alpha is free to carry the fog of war alone -- except at a mouth, where the
+	// channel dissolves into the standing water drawn underneath it.
+	ALPHA = explored * dissolve;
 	SPECULAR = mix(mix(0.4, 0.9, fresnel), 0.1, foam) * explored;
 	// Still rougher than the sea. A narrow channel is not wide enough to catch
 	// sky across its whole surface, so a mirror finish leaves it dark everywhere
