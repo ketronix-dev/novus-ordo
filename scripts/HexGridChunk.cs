@@ -100,7 +100,7 @@ public partial class HexGridChunk : Node3D
         AddChild(_terrain);
         _terrain.MaterialOverride = _terrainMaterial;
 
-        _rivers = new HexMesh { UseCollider = false, UseCellData = true, UseUv = true };
+        _rivers = new HexMesh { UseCollider = false, UseCellData = true, UseUv = true, UseUv2 = true };
         AddChild(_rivers);
         _rivers.MaterialOverride = _riverMaterial;
 
@@ -588,8 +588,9 @@ public partial class HexGridChunk : Node3D
         if (!cell.IsUnderwater)
         {
             bool reversed = cell.IncomingRiver == direction;
-            TriangulateRiverQuad(centerL, centerR, m.V2, m.V4, cell.RiverSurfaceY, 0.4f, reversed, indices);
-            TriangulateRiverQuad(m.V2, m.V4, e.V2, e.V4, cell.RiverSurfaceY, 0.6f, reversed, indices);
+            float seaBlend = RiverSeaBlend(cell);
+            TriangulateRiverQuad(centerL, centerR, m.V2, m.V4, cell.RiverSurfaceY, 0.4f, reversed, indices, seaBlend);
+            TriangulateRiverQuad(m.V2, m.V4, e.V2, e.V4, cell.RiverSurfaceY, 0.6f, reversed, indices, seaBlend);
         }
     }
 
@@ -607,7 +608,8 @@ public partial class HexGridChunk : Node3D
         {
             bool reversed = cell.HasIncomingRiver;
             var indices = new Vector3(cell.Index, cell.Index, cell.Index);
-            TriangulateRiverQuad(m.V2, m.V4, e.V2, e.V4, cell.RiverSurfaceY, 0.6f, reversed, indices);
+            float seaBlend = RiverSeaBlend(cell);
+            TriangulateRiverQuad(m.V2, m.V4, e.V2, e.V4, cell.RiverSurfaceY, 0.6f, reversed, indices, seaBlend);
 
             center.Y = m.V2.Y = m.V4.Y = cell.RiverSurfaceY;
             _rivers.AddTriangle(center, m.V2, m.V4);
@@ -622,6 +624,8 @@ public partial class HexGridChunk : Node3D
                     new Vector2(0.5f, 0.4f), new Vector2(0f, 0.6f), new Vector2(1f, 0.6f));
             }
             _rivers.AddTriangleCellData(indices, Color1);
+            _rivers.AddTriangleUV2(
+                new Vector2(seaBlend, 0f), new Vector2(seaBlend, 0f), new Vector2(seaBlend, 0f));
         }
     }
 
@@ -802,14 +806,14 @@ public partial class HexGridChunk : Node3D
                         e1.V2, e1.V4, e2.V2, e2.V4,
                         cell.RiverSurfaceY, neighbor.RiverSurfaceY, 0.8f,
                         cell.HasIncomingRiver && cell.IncomingRiver == direction,
-                        riverIndices);
+                        riverIndices, RiverSeaBlend(cell), RiverSeaBlend(neighbor));
                 }
                 else if (cell.Elevation > neighbor.WaterLevel)
                 {
                     TriangulateWaterfallInWater(
                         e1.V2, e1.V4, e2.V2, e2.V4,
                         cell.RiverSurfaceY, neighbor.RiverSurfaceY, neighbor.WaterSurfaceY,
-                        riverIndices);
+                        riverIndices, RiverSeaBlend(cell));
                 }
                 else
                 {
@@ -822,7 +826,7 @@ public partial class HexGridChunk : Node3D
                         e1.V2, e1.V4, e2.V2, e2.V4,
                         cell.RiverSurfaceY, neighbor.WaterSurfaceY, 0.8f,
                         cell.HasIncomingRiver && cell.IncomingRiver == direction,
-                        riverIndices);
+                        riverIndices, RiverSeaBlend(cell), 1f);
                 }
             }
             else if (!neighbor.IsUnderwater && neighbor.Elevation > cell.WaterLevel)
@@ -830,7 +834,7 @@ public partial class HexGridChunk : Node3D
                 TriangulateWaterfallInWater(
                     e2.V4, e2.V2, e1.V4, e1.V2,
                     neighbor.RiverSurfaceY, cell.RiverSurfaceY, cell.WaterSurfaceY,
-                    riverIndices);
+                    riverIndices, RiverSeaBlend(neighbor));
             }
             else if (!neighbor.IsUnderwater)
             {
@@ -838,7 +842,7 @@ public partial class HexGridChunk : Node3D
                     e2.V4, e2.V2, e1.V4, e1.V2,
                     neighbor.RiverSurfaceY, cell.WaterSurfaceY, 0.8f,
                     cell.HasIncomingRiver && cell.IncomingRiver == direction,
-                    riverIndices);
+                    riverIndices, RiverSeaBlend(neighbor), 1f);
             }
         }
 
@@ -1152,16 +1156,47 @@ public partial class HexGridChunk : Node3D
 
     // --- River water --------------------------------------------------------
 
-    private void TriangulateRiverQuad(
-        Vector3 v1, Vector3 v2, Vector3 v3, Vector3 v4,
-        float y, float v, bool reversed, Vector3 indices)
+    /// <summary>
+    /// 1 right where a river is about to meet standing water (sea, lake, or a
+    /// waterfall dropping into one), fading to 0 a few cells upstream. Lets the
+    /// river shader blend its freshwater palette into the sea's own colours as
+    /// it nears the coast, instead of cutting from one look to the other right
+    /// at the mouth.
+    /// </summary>
+    private static float RiverSeaBlend(HexCell cell, int maxSteps = 4)
     {
-        TriangulateRiverQuad(v1, v2, v3, v4, y, y, v, reversed, indices);
+        HexCell current = cell;
+        for (int step = 0; step <= maxSteps; step++)
+        {
+            if (!current.HasOutgoingRiver)
+            {
+                return 0f;
+            }
+            HexCell next = current.GetNeighbor(current.OutgoingRiver);
+            if (next == null)
+            {
+                return 0f;
+            }
+            if (next.IsUnderwater)
+            {
+                return 1f - step / (float)maxSteps;
+            }
+            current = next;
+        }
+        return 0f;
     }
 
     private void TriangulateRiverQuad(
         Vector3 v1, Vector3 v2, Vector3 v3, Vector3 v4,
-        float y1, float y2, float v, bool reversed, Vector3 indices)
+        float y, float v, bool reversed, Vector3 indices, float seaBlend)
+    {
+        TriangulateRiverQuad(v1, v2, v3, v4, y, y, v, reversed, indices, seaBlend, seaBlend);
+    }
+
+    private void TriangulateRiverQuad(
+        Vector3 v1, Vector3 v2, Vector3 v3, Vector3 v4,
+        float y1, float y2, float v, bool reversed, Vector3 indices,
+        float seaBlend1, float seaBlend2)
     {
         v1.Y = v2.Y = y1;
         v3.Y = v4.Y = y2;
@@ -1175,12 +1210,15 @@ public partial class HexGridChunk : Node3D
             _rivers.AddQuadUV(0f, 1f, v, v + 0.2f);
         }
         _rivers.AddQuadCellData(indices, Color1, Color2);
+        _rivers.AddQuadUV2(
+            new Vector2(seaBlend1, 0f), new Vector2(seaBlend1, 0f),
+            new Vector2(seaBlend2, 0f), new Vector2(seaBlend2, 0f));
     }
 
     /// <summary>A waterfall clipped to end exactly at the water surface it drops into.</summary>
     private void TriangulateWaterfallInWater(
         Vector3 v1, Vector3 v2, Vector3 v3, Vector3 v4,
-        float y1, float y2, float waterY, Vector3 indices)
+        float y1, float y2, float waterY, Vector3 indices, float seaBlend1)
     {
         v1.Y = v2.Y = y1;
         v3.Y = v4.Y = y2;
@@ -1194,6 +1232,12 @@ public partial class HexGridChunk : Node3D
         _rivers.AddQuadUnperturbed(v1, v2, v3, v4);
         _rivers.AddQuadUV(0f, 1f, 0.8f, 1f);
         _rivers.AddQuadCellData(indices, Color1, Color2);
+        // The sheet is already at the coast by definition, so its foot always
+        // reads as sea water; only the top, back toward the source cell, fades
+        // toward the river's own colour.
+        _rivers.AddQuadUV2(
+            new Vector2(seaBlend1, 0f), new Vector2(seaBlend1, 0f),
+            new Vector2(1f, 0f), new Vector2(1f, 0f));
 
         // Carry the falling water slightly onto the receiving surface. Without
         // this apron, the vertical sheet ends exactly at the sea mesh and leaves
@@ -1206,6 +1250,9 @@ public partial class HexGridChunk : Node3D
         _rivers.AddQuadUnperturbed(v3, v4, end1, end2);
         _rivers.AddQuadUV(0f, 1f, 1f, 1.2f);
         _rivers.AddQuadCellData(indices, Color1, Color2);
+        _rivers.AddQuadUV2(
+            new Vector2(1f, 0f), new Vector2(1f, 0f),
+            new Vector2(1f, 0f), new Vector2(1f, 0f));
     }
 
 }
