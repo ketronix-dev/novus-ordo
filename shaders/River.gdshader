@@ -15,6 +15,7 @@ render_mode blend_mix, cull_disabled, diffuse_burley, specular_schlick_ggx;
 // than off world position, or it slides sideways through every bend.
 
 #include "res://shaders/Water.gdshaderinc"
+#include "res://shaders/WaterSurface.gdshaderinc"
 #include "res://shaders/HexCellData.gdshaderinc"
 
 uniform sampler2D noise_tex : repeat_enable;
@@ -30,12 +31,20 @@ uniform vec4 foam_color : source_color = vec4(0.95, 0.98, 1.0, 1.0);
 /// Stands in for the sky the surface reflects.
 uniform vec4 sky_color : source_color = vec4(0.50, 0.66, 0.78, 1.0);
 
-/// Sea palette the river blends into as it nears the coast (kept in sync with
-/// Water.gdshader's own shallow/deep defaults -- see sea_blend below).
+/// The sea's own shading constants, mirrored from Water.gdshader. Every one of
+/// these has a freshwater counterpart above, and `sea_blend` crossfades between
+/// the pair. Blending only the palette is not enough: the two shaders build
+/// their final colour with structurally different formulas and differ in sky
+/// tint, fresnel weight, caustics, specular and roughness as well, so a
+/// palette-only blend still left a visible colour step exactly on the shared
+/// mesh edge. Keep these in sync with Water.gdshader or the seam comes back.
 uniform vec4 sea_shallow_color : source_color = vec4(0.16, 0.72, 0.72, 1.0);
 uniform vec4 sea_deep_color : source_color = vec4(0.015, 0.14, 0.31, 1.0);
+uniform vec4 sea_sky_color : source_color = vec4(0.62, 0.77, 0.87, 1.0);
 uniform float sea_min_absorption : hint_range(0.0, 1.0) = 0.03;
 uniform float sea_depth_fade = 1.8;
+uniform float sea_caustic_strength = 0.28;
+uniform float sea_wave_strength = 0.32;
 
 /// Water thickness over which the deep colour is reached. A river is a fraction
 /// of the sea's depth, so this has to be correspondingly small or the channel
@@ -93,13 +102,19 @@ void fragment() {
 	float depth_below = max(
 		0.0, SceneDepthAt(depth_texture, SCREEN_UV, INV_PROJECTION_MATRIX) - surface_z);
 
-	vec3 n = FacetNormal(
-		world_pos.xz, noise_tex, TIME, facet_size, facet_relief, wave_strength, -VERTEX.z);
+	// The surface itself has to converge too: a channel shaded with faceted
+	// normals meeting a sea shaded with rolling swells catches the light
+	// differently, and that difference alone traces the shared mesh edge.
+	float wave_here = mix(wave_strength, sea_wave_strength, sea_blend);
+	vec3 n = normalize(mix(
+		FacetNormal(world_pos.xz, noise_tex, TIME, facet_size, facet_relief, wave_here, -VERTEX.z),
+		OceanSurfaceNormal(world_pos.xz, noise_tex, TIME, wave_here),
+		sea_blend));
 	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
 
 	// Ease the refraction off as the water thins, so the offset can't drag the
 	// bank out over the water's edge.
-	float ref_fade = smoothstep(0.0, 0.2, depth_below);
+	float ref_fade = smoothstep(0.0, mix(0.2, 0.6, sea_blend), depth_below);
 	vec2 refract_uv = SCREEN_UV + n.xz * refraction_strength * ref_fade;
 	float refract_depth =
 		SceneDepthAt(depth_texture, refract_uv, INV_PROJECTION_MATRIX) - surface_z;
@@ -126,25 +141,38 @@ void fragment() {
 	absorbed = mix(min_absorption_here, 1.0, absorbed);
 
 	// Barely blurred: you can see the stones in a river.
-	vec3 bed = textureLod(screen_texture, refract_uv, mix(0.0, 1.1, absorbed)).rgb;
-	bed += Caustics(world_pos.xz, refract_depth, noise_tex, TIME) * caustic_strength;
+	float blur_here = mix(mix(0.0, 1.1, absorbed), mix(0.0, 1.0, absorbed), sea_blend);
+	vec3 bed = textureLod(screen_texture, refract_uv, blur_here).rgb;
+	bed += Caustics(world_pos.xz, refract_depth, noise_tex, TIME)
+		* mix(caustic_strength, sea_caustic_strength, sea_blend);
 
 	vec3 shallow_here = mix(shallow_color.rgb, sea_shallow_color.rgb, sea_blend);
 	vec3 deep_here = mix(deep_color.rgb, sea_deep_color.rgb, sea_blend);
+
+	// Two different water models, crossfaded rather than approximated. The river
+	// keeps the bed multiplied through its tint (a channel is shallow and its
+	// stones read through); the sea keeps its colour dominant over a faint bed
+	// (see the note in Water.gdshader). Evaluating both and mixing is what makes
+	// the mouth match the sea exactly instead of merely closely.
 	vec3 tint = mix(shallow_here, deep_here, absorbed);
 	// A waterfall sees the sky or the transparent sea in the screen copy, not a
 	// riverbed. Keep the water colour dominant so that missing background depth
 	// cannot turn its vertical sheet into a dark wedge at the river mouth.
-	vec3 body = mix(bed * tint, tint, max(absorbed, 0.78));
+	vec3 body_river = mix(bed * tint, tint, max(absorbed, 0.78));
+	vec3 body_sea = mix(mix(bed, shallow_here, 0.82), deep_here, absorbed);
+	vec3 body = mix(body_river, body_sea, sea_blend);
+
 	float waterfall_mask = smoothstep(0.25, 0.75, waterfall);
 	body = mix(body, mix(shallow_here, deep_here, 0.25), waterfall_mask);
 
 	float fresnel = 0.02 + 0.98 * pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 5.0);
-	vec3 surface = mix(body, sky_color.rgb, fresnel * 0.5);
+	vec3 surface = mix(
+		body, mix(sky_color.rgb, sea_sky_color.rgb, sea_blend), fresnel * mix(0.5, 0.55, sea_blend));
 
 	// Flow streaks, scrolling downstream in UV space so they track the bends.
+	// They have no counterpart in the sea, so they fade out with everything else.
 	float flow = clamp(River(UV, noise_tex, TIME), 0.0, 1.0);
-	surface = mix(surface, surface * 1.2, flow * 0.5);
+	surface = mix(surface, surface * 1.2, flow * 0.5 * (1.0 - sea_blend));
 
 	// Foam gathers where the current rubs the banks, and the crests of the flow
 	// noise tear into whitewater. Both die out at the mouth: there are no banks
@@ -162,9 +190,15 @@ void fragment() {
 	// alpha is free to carry the fog of war alone -- except at a mouth, where the
 	// channel dissolves into the standing water drawn underneath it.
 	ALPHA = explored * dissolve;
-	SPECULAR = mix(mix(0.4, 0.9, fresnel), 0.1, foam) * explored;
-	// Still rougher than the sea. A narrow channel is not wide enough to catch
-	// sky across its whole surface, so a mirror finish leaves it dark everywhere
-	// the specular lobe misses, with a few blown-out streaks in between.
-	ROUGHNESS = mix(mix(0.14, 0.26, absorbed), 0.7, foam);
+	// Specular and roughness converge on the sea's too. A duller, rougher patch
+	// of water butted against a sharper one shows the seam under the sun's
+	// glitter track even when the albedo already matches.
+	SPECULAR = mix(
+		mix(mix(0.4, 0.9, fresnel), mix(0.5, 1.0, fresnel), sea_blend), 0.1, foam) * explored;
+	// Away from the coast the channel stays rougher than the sea. A narrow
+	// channel is not wide enough to catch sky across its whole surface, so a
+	// mirror finish leaves it dark everywhere the specular lobe misses, with a
+	// few blown-out streaks in between.
+	ROUGHNESS = mix(
+		mix(mix(0.14, 0.26, absorbed), mix(0.06, 0.16, absorbed), sea_blend), 0.7, foam);
 }
