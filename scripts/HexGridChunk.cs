@@ -282,7 +282,13 @@ public partial class HexGridChunk : Node3D
             center + HexMetrics.GetFirstSolidCorner(direction),
             center + HexMetrics.GetSecondSolidCorner(direction));
 
-        if (cell.HasRiver)
+        // A river ending in existing water marks that submerged cell with an
+        // "incoming river" flag too (SetOutgoingRiver sets both ends of the
+        // edge), but the cell itself is still plain sea floor with no real
+        // channel. Treating it as a river cell here dipped its own edge fan to
+        // StreamBedY and carved a phantom groove into the seabed, tapering to a
+        // point at the cell's center. Only a dry cell has an actual streambed.
+        if (cell.HasRiver && !cell.IsUnderwater)
         {
             if (cell.HasRiverThroughEdge(direction))
             {
@@ -776,7 +782,16 @@ public partial class HexGridChunk : Node3D
 
         if (hasRiver)
         {
-            e2.V3.Y = neighbor.StreamBedY;
+            // Only carve a stream-bed groove into the shared terrain edge when
+            // the neighbor genuinely continues the channel. An underwater
+            // neighbor has no channel of its own -- neighbor.StreamBedY is just
+            // its (irrelevant) elevation formula -- so applying it here dug an
+            // artificial trench into the sea floor right where a river reaches
+            // the coast, visible through the transparent water.
+            if (!neighbor.IsUnderwater)
+            {
+                e2.V3.Y = neighbor.StreamBedY;
+            }
             var riverIndices = new Vector3(cell.Index, neighbor.Index, cell.Index);
 
             if (!cell.IsUnderwater)
