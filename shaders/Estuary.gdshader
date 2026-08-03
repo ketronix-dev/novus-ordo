@@ -4,6 +4,7 @@ render_mode blend_mix, cull_disabled, diffuse_burley, specular_schlick_ggx;
 // Realistic estuary shader: blends flowing river water into coastal shore water.
 
 #include "res://shaders/Water.gdshaderinc"
+#include "res://shaders/WaterSurface.gdshaderinc"
 #include "res://shaders/HexCellData.gdshaderinc"
 
 uniform sampler2D noise_tex : repeat_enable;
@@ -37,7 +38,7 @@ void fragment() {
 	float river = River(UV2, noise_tex, TIME);
 	float water = mix(shoreWater, river, UV.x);
 
-	vec3 n = WaveNormal(world_pos.xz, noise_tex, TIME, wave_strength);
+	vec3 n = OceanSurfaceNormal(world_pos.xz, noise_tex, TIME, wave_strength);
 	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
 	float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 4.0);
 

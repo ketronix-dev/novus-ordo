@@ -8,6 +8,7 @@ render_mode blend_mix, cull_disabled, diffuse_burley, specular_schlick_ggx;
 //   - Crisp, aerated white seafoam
 
 #include "res://shaders/Water.gdshaderinc"
+#include "res://shaders/WaterSurface.gdshaderinc"
 #include "res://shaders/HexCellData.gdshaderinc"
 
 uniform sampler2D noise_tex : repeat_enable;
@@ -57,7 +58,7 @@ void fragment() {
 	float surface_z = -VERTEX.z;
 	float depth_below = max(0.0, scene_depth_at(SCREEN_UV, INV_PROJECTION_MATRIX) - surface_z);
 
-	vec3 n = WaveNormal(world_pos.xz, noise_tex, TIME, wave_strength);
+	vec3 n = OceanSurfaceNormal(world_pos.xz, noise_tex, TIME, wave_strength);
 	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
 
 	// Refract the floor, easing the offset off as the water thins so the
