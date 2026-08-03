@@ -796,12 +796,33 @@ public partial class HexGridChunk : Node3D
                         cell.RiverSurfaceY, neighbor.RiverSurfaceY, neighbor.WaterSurfaceY,
                         riverIndices);
                 }
+                else
+                {
+                    // The river's own bank sits at or below the lake it is
+                    // joining. Ramp from the river's height up to the lake's
+                    // surface across this quad instead of snapping straight to
+                    // it, or the join shows as a hard step against the cell's
+                    // interior river mesh, which still sits at cell.RiverSurfaceY.
+                    TriangulateRiverQuad(
+                        e1.V2, e1.V4, e2.V2, e2.V4,
+                        cell.RiverSurfaceY, neighbor.WaterSurfaceY, 0.8f,
+                        cell.HasIncomingRiver && cell.IncomingRiver == direction,
+                        riverIndices);
+                }
             }
             else if (!neighbor.IsUnderwater && neighbor.Elevation > cell.WaterLevel)
             {
                 TriangulateWaterfallInWater(
                     e2.V4, e2.V2, e1.V4, e1.V2,
                     neighbor.RiverSurfaceY, cell.RiverSurfaceY, cell.WaterSurfaceY,
+                    riverIndices);
+            }
+            else if (!neighbor.IsUnderwater)
+            {
+                TriangulateRiverQuad(
+                    e2.V4, e2.V2, e1.V4, e1.V2,
+                    neighbor.RiverSurfaceY, cell.WaterSurfaceY, 0.8f,
+                    cell.HasIncomingRiver && cell.IncomingRiver == direction,
                     riverIndices);
             }
         }
@@ -1158,5 +1179,18 @@ public partial class HexGridChunk : Node3D
         _rivers.AddQuadUnperturbed(v1, v2, v3, v4);
         _rivers.AddQuadUV(0f, 1f, 0.8f, 1f);
         _rivers.AddQuadCellData(indices, Color1, Color2);
+
+        // Carry the falling water slightly onto the receiving surface. Without
+        // this apron, the vertical sheet ends exactly at the sea mesh and leaves
+        // an intermittent crack when separately perturbed mesh edges diverge.
+        Vector3 flow = v3 - v1;
+        flow.Y = 0f;
+        flow = flow.Normalized() * 0.5f;
+        Vector3 end1 = v3 + flow;
+        Vector3 end2 = v4 + flow;
+        _rivers.AddQuadUnperturbed(v3, v4, end1, end2);
+        _rivers.AddQuadUV(0f, 1f, 1f, 1.2f);
+        _rivers.AddQuadCellData(indices, Color1, Color2);
     }
+
 }
