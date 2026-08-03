@@ -994,8 +994,41 @@ public partial class HexGridChunk : Node3D
             _terrain.AddQuadCellData(indices, c1, c2, c3, c4);
         }
 
-        _terrain.AddQuad(v3, v4, left, right);
-        _terrain.AddQuadCellData(indices, c3, c4, Color2, Color3);
+        // Close the fan against the far (left<->right) edge. Since GetEdgeType
+        // no longer distinguishes Cliff from Slope, "both Slope" no longer
+        // implies leftCell.Elevation == rightCell.Elevation -- that edge can
+        // itself be a 9-step terrace, exactly the one HexGridChunk builds
+        // separately for the shared leftCell/rightCell connection. Left as a
+        // single straight quad, its far side would still only touch that
+        // connection's tip at its two endpoints, while the connection's own
+        // triangulation subdivides that same tip into a 10-point staircase --
+        // the classic coastal/mountain-foot gap. Match it: subdivide the fan's
+        // last row the same way, so every point on this edge lands exactly on
+        // the neighbouring triangulation's own vertices instead of merely
+        // sharing the two corners with it.
+        if (leftCell.Elevation != rightCell.Elevation)
+        {
+            for (int step = 1; step <= HexMetrics.TerraceSteps; step++)
+            {
+                float t0 = (step - 1) / (float)HexMetrics.TerraceSteps;
+                float t1 = step / (float)HexMetrics.TerraceSteps;
+                Vector3 m1 = v3.Lerp(v4, t0);
+                Vector3 m2 = v3.Lerp(v4, t1);
+                Vector3 q1 = HexMetrics.TerraceLerp(left, right, step - 1);
+                Vector3 q2 = HexMetrics.TerraceLerp(left, right, step);
+                Color cm1 = c3.Lerp(c4, t0);
+                Color cm2 = c3.Lerp(c4, t1);
+                Color cq1 = HexMetrics.TerraceLerp(Color2, Color3, step - 1);
+                Color cq2 = HexMetrics.TerraceLerp(Color2, Color3, step);
+                _terrain.AddQuad(m1, m2, q1, q2);
+                _terrain.AddQuadCellData(indices, cm1, cm2, cq1, cq2);
+            }
+        }
+        else
+        {
+            _terrain.AddQuad(v3, v4, left, right);
+            _terrain.AddQuadCellData(indices, c3, c4, Color2, Color3);
+        }
     }
 
     private void TriangulateCornerTerracesCliff(
