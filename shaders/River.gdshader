@@ -178,8 +178,17 @@ void fragment() {
 	// noise tear into whitewater. Both die out at the mouth: there are no banks
 	// once the channel has opened into a lake, and a foam line running to the
 	// mesh's last row of vertices is what makes the cut-off obvious.
-	float dissolve = 1.0 - smoothstep(0.0, 0.85, mouth_fade);
+	//
+	// The far end is not the overlay's only straight edge, though. Across the
+	// mouth the quad lies on top of the estuary and the standing water, and
+	// while it is opaque its *sides* cut their surf and silt off along
+	// mathematically straight lines. Feather the sides open as the channel
+	// crosses into the mouth; upstream they stay crisp, where they sit against
+	// land and have to reach it.
 	float to_bank = min(UV.x, 1.0 - UV.x);
+	float side_cut = 1.0 - smoothstep(0.0, 0.35, to_bank);
+	float lateral = 1.0 - side_cut * smoothstep(0.0, 0.4, mouth_fade);
+	float dissolve = (1.0 - smoothstep(0.0, 0.85, mouth_fade)) * lateral;
 	float bank = 1.0 - smoothstep(bank_foam_width * 0.55, bank_foam_width, to_bank);
 	float rapids = smoothstep(1.0 - whitewater * 0.5, 1.0, flow);
 	float foam = clamp(max(bank * (0.35 + flow * 0.65), rapids), 0.0, 1.0) * dissolve;
