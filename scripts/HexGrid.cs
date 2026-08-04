@@ -121,11 +121,17 @@ public partial class HexGrid : Node3D
     }
 
     /// <summary>
-    /// Publish per-cell peak heights for HexMetrics.MountainRise. Snow marks the
-    /// enclosed core of a range and rock its flanks, so snow peaks are given the
-    /// greater height and a range rises towards its middle rather than standing
-    /// at one uniform altitude. Each cell's own hash spreads the heights out so
-    /// no two neighbouring summits match.
+    /// Publish per-cell peak heights for HexMetrics.MountainRise.
+    ///
+    /// Height follows how enclosed a cell is by other mountains, so a range
+    /// rises towards its spine and tapers at its ends instead of standing at
+    /// one uniform altitude. Enclosure is measured directly rather than read
+    /// off the snow terrain type: the generator only paints snow where all six
+    /// neighbours are mountain, which a two-cell-wide range essentially never
+    /// satisfies, so keying height off it flattened every range at once.
+    ///
+    /// Each cell's own hash then spreads the heights so no two neighbouring
+    /// summits match.
     /// </summary>
     private void BuildMountainField()
     {
@@ -150,9 +156,19 @@ public partial class HexGrid : Node3D
                 continue;
             }
 
+            int enclosing = 0;
+            for (HexDirection d = HexDirection.NE; d <= HexDirection.NW; d++)
+            {
+                HexCell neighbor = cell.GetNeighbor(d);
+                if (neighbor != null && !neighbor.IsUnderwater &&
+                    HexMetrics.IsMountainTerrain(neighbor.TerrainTypeIndex))
+                {
+                    enclosing++;
+                }
+            }
+
             HexHash hash = HexMetrics.SampleHashGrid(position);
-            float baseHeight = cell.TerrainTypeIndex == HexMetrics.SnowTerrainType ? 21f : 14f;
-            peak[i] = baseHeight + hash.A * 9f;
+            peak[i] = 10f + enclosing / 6f * 10f + hash.A * 7f;
             center[i] += new Vector2(hash.B - 0.5f, hash.C - 0.5f) * (2f * HexMetrics.MountainApexJitter);
         }
 

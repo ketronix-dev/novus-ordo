@@ -97,14 +97,22 @@ public partial class HexMapGenerator : Node
     // --- Mountain ranges ----------------------------------------------------
 
     /// <summary>Share of land to cover with mountain ranges. The cap still applies on top.</summary>
-    [Export(PropertyHint.Range, "0,40")] public int MountainPercentage = 18;
+    [Export(PropertyHint.Range, "0,40")] public int MountainPercentage = 26;
 
-    /// <summary>Cells walked along a single range before it ends.</summary>
-    [Export(PropertyHint.Range, "4,60")] public int RangeLengthMin = 24;
-    [Export(PropertyHint.Range, "4,60")] public int RangeLengthMax = 48;
+    /// <summary>
+    /// Cells walked along a single range before it ends. Shorter ranges spend
+    /// the same budget on more of them, which scatters mountains across the
+    /// continents instead of banking them into one or two long spines.
+    /// </summary>
+    [Export(PropertyHint.Range, "4,60")] public int RangeLengthMin = 16;
+    [Export(PropertyHint.Range, "4,60")] public int RangeLengthMax = 36;
 
-    /// <summary>Half-width at the range's thickest point, in cells.</summary>
-    [Export(PropertyHint.Range, "0,4")] public int RangeHalfWidth = 1;
+    /// <summary>
+    /// Cells across the range at its thickest point. Counted directly rather
+    /// than as a radius, so even widths are reachable -- a radius can only ever
+    /// paint 1, 3 or 5 cells across.
+    /// </summary>
+    [Export(PropertyHint.Range, "1,5")] public int RangeWidth = 2;
 
     /// <summary>Chance per step that a range veers one direction off its heading.</summary>
     [Export(PropertyHint.Range, "0,1")] public float RangeWanderProbability = 0.15f;
@@ -731,8 +739,9 @@ public partial class HexMapGenerator : Node
         int placed = 0;
 
         // A range can fail to start (open sea, or already mountainous), so cap the
-        // attempts instead of looping until the target is met.
-        int attempts = 200;
+        // attempts instead of looping until the target is met. Shorter, thinner
+        // ranges each place fewer cells, so the budget needs more of them.
+        int attempts = 500;
         while (placed < target && attempts-- > 0)
         {
             HexCell start = FindRangeStart();
@@ -770,8 +779,8 @@ public partial class HexMapGenerator : Node
         {
             // Swell towards the middle, taper to a single cell at either end.
             float along = length > 1 ? (float)step / (length - 1) : 0.5f;
-            int halfWidth = Mathf.RoundToInt(RangeHalfWidth * Mathf.Sin(along * Mathf.Pi));
-            placed += PaintRidge(cell, halfWidth, budget - placed);
+            int width = Mathf.Max(1, Mathf.RoundToInt(RangeWidth * Mathf.Sin(along * Mathf.Pi)));
+            placed += PaintRidge(cell, heading, width, budget - placed);
 
             // Veer at most one direction per step; sharper turns would break the
             // ridge into disconnected clumps.
@@ -790,45 +799,51 @@ public partial class HexMapGenerator : Node
         return placed;
     }
 
-    /// <summary>Turn a cell and everything within <paramref name="radius"/> into rock.</summary>
-    private int PaintRidge(HexCell center, int radius, int budget)
+    /// <summary>
+    /// Paint one cross-section of a ridge: <paramref name="width"/> cells laid
+    /// across the walk, not a ring around it. A ring flood can only produce odd
+    /// widths — 1, 3, 5 — because it always takes whole rings, which is why the
+    /// range used to be three cells thick with no way to ask for two.
+    ///
+    /// Cells are added to alternating sides of the walked line, stepping along
+    /// the two headings closest to perpendicular so the section stays square to
+    /// the ridge rather than trailing behind it.
+    /// </summary>
+    private int PaintRidge(HexCell center, HexDirection heading, int width, int budget)
     {
-        if (budget <= 0)
+        int placed = PaintMountainCell(center, budget);
+
+        HexCell left = center;
+        HexCell right = center;
+        HexDirection leftward = heading.Next().Next();
+        HexDirection rightward = heading.Previous().Previous();
+
+        for (int i = 1; i < width && placed < budget; i++)
+        {
+            if ((i & 1) == 1)
+            {
+                left = left?.GetNeighbor(leftward);
+                placed += PaintMountainCell(left, budget - placed);
+            }
+            else
+            {
+                right = right?.GetNeighbor(rightward);
+                placed += PaintMountainCell(right, budget - placed);
+            }
+        }
+        return placed;
+    }
+
+    /// <summary>Turn one land cell into rock. Returns 1 if it converted.</summary>
+    private int PaintMountainCell(HexCell cell, int budget)
+    {
+        if (cell == null || budget <= 0 || cell.IsUnderwater || IsMountain(cell.TerrainTypeIndex))
         {
             return 0;
         }
-
-        int placed = 0;
-        var frontier = new List<HexCell> { center };
-        var visited = new System.Collections.Generic.HashSet<HexCell> { center };
-
-        for (int ring = 0; ring <= radius && frontier.Count > 0; ring++)
-        {
-            var next = new List<HexCell>();
-            foreach (HexCell cell in frontier)
-            {
-                if (!cell.IsUnderwater && !IsMountain(cell.TerrainTypeIndex) && placed < budget)
-                {
-                    cell.TerrainTypeIndex = 3; // rock
-                    cell.PlantLevel = 0;
-                    placed++;
-                }
-                if (ring == radius)
-                {
-                    continue;
-                }
-                for (HexDirection d = HexDirection.NE; d <= HexDirection.NW; d++)
-                {
-                    HexCell neighbor = cell.GetNeighbor(d);
-                    if (neighbor != null && visited.Add(neighbor))
-                    {
-                        next.Add(neighbor);
-                    }
-                }
-            }
-            frontier = next;
-        }
-        return placed;
+        cell.TerrainTypeIndex = 3; // rock
+        cell.PlantLevel = 0;
+        return 1;
     }
 
     /// <summary>

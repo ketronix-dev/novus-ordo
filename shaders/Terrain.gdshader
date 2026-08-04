@@ -51,10 +51,10 @@ uniform vec3 mountain_rock_color : source_color = vec3(0.42, 0.40, 0.42);
 // legible shape once the whole body is one colour.
 uniform float cliff_darkening = 0.5;
 
-// Summits reach ~47 and the plains sit at ~12, so this puts the snow line in
+// Summits reach ~42 and the plains sit at ~12, so this puts the snow line in
 // the top third: the tallest peaks are capped, the lesser ones stay bare rock.
-uniform float snow_start = 33.0;
-uniform float snow_full = 41.0;
+uniform float snow_start = 29.0;
+uniform float snow_full = 36.0;
 uniform vec3 snow_color : source_color = vec3(0.95, 0.97, 1.0);
 // Snow settles on ledges and gentle upper slopes and slides off anything
 // steeper, which is what carves a white cap into ridges instead of shrink-
