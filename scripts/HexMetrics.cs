@@ -40,6 +40,181 @@ public static class HexMetrics
     // A chunk is a fixed-size block of cells with its own mesh.
     public const int ChunkSizeX = 5, ChunkSizeZ = 5;
 
+    // --- Mountains ----------------------------------------------------------
+    // The generator paints ranges as terrain types; the elevation grid only
+    // lifts them three steps, which on a hex 17.3 units wide reads as a low
+    // plateau rather than a mountain. These constants drive MountainRise, an
+    // extra height field laid over the terrain to give ranges real peaks.
+
+    /// <summary>Terrain type the generator paints along a mountain ridge.</summary>
+    public const int RockTerrainType = 3;
+
+    /// <summary>Terrain type for the enclosed core of a range.</summary>
+    public const int SnowTerrainType = 4;
+
+    public static bool IsMountainTerrain(int terrainType)
+    {
+        return terrainType == RockTerrainType || terrainType == SnowTerrainType;
+    }
+
+    /// <summary>
+    /// How far one cell's peak reaches, in world units. Near a cell's width
+    /// (InnerDiameter 17.32) so neighbouring peaks overlap into a continuous
+    /// ridge instead of standing as separate cones.
+    ///
+    /// The ceiling is 20 minus <see cref="MountainApexJitter"/>: 20 is the
+    /// closest a cell two rings away can come to any point inside this one, and
+    /// staying under it is what lets MountainRise consider only a 3x3 window of
+    /// cells and still be exact.
+    /// </summary>
+    public const float MountainRadius = 17f;
+
+    /// <summary>
+    /// How far a summit may sit from its cell's centre. Without this every peak
+    /// lands on the hex lattice and a range reads as a row of evenly spaced
+    /// identical cones.
+    /// </summary>
+    public const float MountainApexJitter = 2.5f;
+
+    /// <summary>
+    /// Peak profile exponent. Above 1 the cone meets flat ground tangentially
+    /// (no crease at the foot) while keeping a corner at the apex (a sharp
+    /// summit). Higher is a narrower spire and a deeper saddle between peaks.
+    /// </summary>
+    private const float MountainFalloff = 1.5f;
+
+    /// <summary>Radius over which a river flattens the range into a pass.</summary>
+    private const float MountainRiverCarve = 10f;
+
+    private const float MountainNoiseScale = 0.013f;
+
+    /// <summary>Share of a peak's height handed to the ridge noise.</summary>
+    private const float MountainRidgeAmount = 0.34f;
+
+    // Peak height per cell (0 = not a mountain), the cell's XZ centre, and
+    // whether it carries a river. Flat arrays indexed like HexGrid's own cell
+    // array; rebuilt by HexGrid whenever the map changes.
+    private static float[] _mountainPeak;
+    private static bool[] _mountainRiver;
+    private static Vector2[] _mountainCenter;
+    private static int _mountainCountX, _mountainCountZ;
+
+    private static bool _mountainFieldDirty = true;
+
+    /// <summary>Set by HexGrid so the field can be rebuilt on demand.</summary>
+    public static System.Action MountainFieldBuilder;
+
+    public static void InvalidateMountainField()
+    {
+        _mountainFieldDirty = true;
+    }
+
+    /// <summary>Rebuild the mountain field if a cell changed since it was built.</summary>
+    public static void EnsureMountainField()
+    {
+        if (!_mountainFieldDirty)
+        {
+            return;
+        }
+        _mountainFieldDirty = false;
+        MountainFieldBuilder?.Invoke();
+    }
+
+    public static void SetMountainField(
+        float[] peak, bool[] river, Vector2[] center, int countX, int countZ)
+    {
+        _mountainPeak = peak;
+        _mountainRiver = river;
+        _mountainCenter = center;
+        _mountainCountX = countX;
+        _mountainCountZ = countZ;
+    }
+
+    /// <summary>
+    /// Extra height at a world position from nearby mountain cells. A pure
+    /// function of XZ -- that is the whole contract, and it is what keeps the
+    /// terrain watertight: every mesh that emits a vertex at this position
+    /// computes the same rise, so shared edges stay shared.
+    /// </summary>
+    public static float MountainRise(Vector3 position)
+    {
+        if (_mountainPeak == null)
+        {
+            return 0f;
+        }
+
+        HexCoordinates coords = HexCoordinates.FromPosition(position);
+        int centerZ = coords.Z;
+        int centerX = coords.X + centerZ / 2;
+
+        float rise = 0f;
+        float carve = 1f;
+
+        // A 3x3 offset window covers all six hex neighbours at either row
+        // parity, and by the MountainRadius bound above nothing further out can
+        // reach this point.
+        for (int dz = -1; dz <= 1; dz++)
+        {
+            int z = centerZ + dz;
+            if (z < 0 || z >= _mountainCountZ)
+            {
+                continue;
+            }
+            for (int dx = -1; dx <= 1; dx++)
+            {
+                int x = centerX + dx;
+                if (x < 0 || x >= _mountainCountX)
+                {
+                    continue;
+                }
+                int i = x + z * _mountainCountX;
+
+                Vector2 c = _mountainCenter[i];
+                float distance = new Vector2(position.X - c.X, position.Z - c.Y).Length();
+
+                float peak = _mountainPeak[i];
+                if (peak > 0f && distance < MountainRadius)
+                {
+                    // Max, not sum: overlapping cones then meet along a crease
+                    // rather than piling up, and that crease is the ridgeline.
+                    float cone = peak * Mathf.Pow(1f - distance / MountainRadius, MountainFalloff);
+                    if (cone > rise)
+                    {
+                        rise = cone;
+                    }
+                }
+
+                if (_mountainRiver[i] && distance < MountainRiverCarve)
+                {
+                    // A river cannot climb the range it crosses, so hold the
+                    // rise down along its channel and let the ridge resume
+                    // beyond it -- the result reads as a mountain pass.
+                    float t = distance / MountainRiverCarve;
+                    float mask = t * t * (3f - 2f * t);
+                    if (mask < carve)
+                    {
+                        carve = mask;
+                    }
+                }
+            }
+        }
+
+        if (rise <= 0f)
+        {
+            return 0f;
+        }
+
+        // Ridged noise: 1 - |2n-1| peaks along the curve where the channel
+        // crosses its midpoint, so it creases into lines rather than blobs.
+        // That is what turns smooth cones into rock with sharp arêtes.
+        Vector4 noise = SampleBilinear(
+            position.X * MountainNoiseScale, position.Z * MountainNoiseScale);
+        float ridge = 1f - Mathf.Abs(noise.X * 2f - 1f);
+        float detail = 1f - MountainRidgeAmount + MountainRidgeAmount * ridge;
+
+        return rise * detail * carve;
+    }
+
     // Terrain type palette; cells store an index into this instead of a color.
     public static Color[] Colors =
     {

@@ -26,6 +26,13 @@ public partial class HexMesh : MeshInstance3D
     /// that mask.
     /// </summary>
     public bool SmoothNormals = false;
+    /// <summary>
+    /// Add HexMetrics.MountainRise to every vertex this mesh places. On for the
+    /// meshes that sit on the ground (terrain, rivers, roads) and off for the
+    /// water surfaces, which must stay level -- a mountain's foot can reach one
+    /// cell past its own, and lifting the sea there would tilt the water plane.
+    /// </summary>
+    public bool ApplyMountainRise = false;
 
     private List<Vector3> _vertices;
     private List<Vector3> _cellIndices;
@@ -134,12 +141,30 @@ public partial class HexMesh : MeshInstance3D
 
     // --- Perturbed adders ---------------------------------------------------
 
+    /// <summary>
+    /// Perturb a vertex and, for ground meshes, lift it onto the mountain
+    /// height field. Both steps are pure functions of the vertex position, so
+    /// any two meshes emitting the same vertex land on the same point and the
+    /// terrain stays watertight. The rise is sampled at the *perturbed* XZ --
+    /// the position the vertex actually occupies -- so the shader's
+    /// height-driven snow line agrees with the geometry.
+    /// </summary>
+    private Vector3 Place(Vector3 v)
+    {
+        Vector3 p = HexMetrics.Perturb(v);
+        if (ApplyMountainRise)
+        {
+            p.Y += HexMetrics.MountainRise(p);
+        }
+        return p;
+    }
+
     public void AddTriangle(Vector3 v1, Vector3 v2, Vector3 v3)
     {
         int index = _vertices.Count;
-        _vertices.Add(HexMetrics.Perturb(v1));
-        _vertices.Add(HexMetrics.Perturb(v2));
-        _vertices.Add(HexMetrics.Perturb(v3));
+        _vertices.Add(Place(v1));
+        _vertices.Add(Place(v2));
+        _vertices.Add(Place(v3));
         _triangles.Add(index);
         _triangles.Add(index + 2);
         _triangles.Add(index + 1);
@@ -159,10 +184,10 @@ public partial class HexMesh : MeshInstance3D
     public void AddQuad(Vector3 v1, Vector3 v2, Vector3 v3, Vector3 v4)
     {
         int index = _vertices.Count;
-        _vertices.Add(HexMetrics.Perturb(v1));
-        _vertices.Add(HexMetrics.Perturb(v2));
-        _vertices.Add(HexMetrics.Perturb(v3));
-        _vertices.Add(HexMetrics.Perturb(v4));
+        _vertices.Add(Place(v1));
+        _vertices.Add(Place(v2));
+        _vertices.Add(Place(v3));
+        _vertices.Add(Place(v4));
         _triangles.Add(index);
         _triangles.Add(index + 1);
         _triangles.Add(index + 2);

@@ -111,7 +111,52 @@ public partial class HexGrid : Node3D
         _cellShaderData.Initialize(_cellCountX, _cellCountZ);
         CreateCells();
         _border?.Build(_cellCountX, _cellCountZ, Wrapping);
+
+        // The mountain height field is derived from cell state, so it has to be
+        // rebuilt whenever that state changes. Chunks ask for it just before
+        // they triangulate; this registers who can supply it.
+        HexMetrics.MountainFieldBuilder = BuildMountainField;
+        HexMetrics.InvalidateMountainField();
         return true;
+    }
+
+    /// <summary>
+    /// Publish per-cell peak heights for HexMetrics.MountainRise. Snow marks the
+    /// enclosed core of a range and rock its flanks, so snow peaks are given the
+    /// greater height and a range rises towards its middle rather than standing
+    /// at one uniform altitude. Each cell's own hash spreads the heights out so
+    /// no two neighbouring summits match.
+    /// </summary>
+    private void BuildMountainField()
+    {
+        if (_cells == null)
+        {
+            return;
+        }
+
+        var peak = new float[_cells.Length];
+        var river = new bool[_cells.Length];
+        var center = new Vector2[_cells.Length];
+
+        for (int i = 0; i < _cells.Length; i++)
+        {
+            HexCell cell = _cells[i];
+            Vector3 position = cell.Position;
+            center[i] = new Vector2(position.X, position.Z);
+            river[i] = cell.HasIncomingRiver || cell.HasOutgoingRiver;
+
+            if (cell.IsUnderwater || !HexMetrics.IsMountainTerrain(cell.TerrainTypeIndex))
+            {
+                continue;
+            }
+
+            HexHash hash = HexMetrics.SampleHashGrid(position);
+            float baseHeight = cell.TerrainTypeIndex == HexMetrics.SnowTerrainType ? 21f : 14f;
+            peak[i] = baseHeight + hash.A * 9f;
+            center[i] += new Vector2(hash.B - 0.5f, hash.C - 0.5f) * (2f * HexMetrics.MountainApexJitter);
+        }
+
+        HexMetrics.SetMountainField(peak, river, center, _cellCountX, _cellCountZ);
     }
 
     private void CreateChunks()

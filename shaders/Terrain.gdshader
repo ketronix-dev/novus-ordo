@@ -38,6 +38,30 @@ uniform vec3 background_color : source_color = vec3(0.3, 0.3, 0.3);
 // terrain textures, to inspect elevation / moisture / climate while tuning.
 uniform bool show_map_data = false;
 
+// Mountain shading. MountainRise lifts summits far above the elevation grid's
+// own range, so altitude identifies a peak -- the splat weights cannot, since
+// they still describe the flat cell the summit grew out of. That also means the
+// terrain palette is wrong up here: the generator paints a range's core with
+// the white "snow" type, which without this would render a mountain as a solid
+// white mass from foot to tip. Rock takes over the body, snow only the caps.
+uniform float rock_start = 19.0;
+uniform float rock_full = 26.0;
+uniform vec3 mountain_rock_color : source_color = vec3(0.42, 0.40, 0.42);
+// Sheer faces read darker than ledges, which is most of what gives a peak its
+// legible shape once the whole body is one colour.
+uniform float cliff_darkening = 0.5;
+
+// Summits reach ~47 and the plains sit at ~12, so this puts the snow line in
+// the top third: the tallest peaks are capped, the lesser ones stay bare rock.
+uniform float snow_start = 33.0;
+uniform float snow_full = 41.0;
+uniform vec3 snow_color : source_color = vec3(0.95, 0.97, 1.0);
+// Snow settles on ledges and gentle upper slopes and slides off anything
+// steeper, which is what carves a white cap into ridges instead of shrink-
+// wrapping the whole peak: 1 = level ground, 0 = a sheer face.
+uniform float snow_slope_min = 0.30;
+uniform float snow_slope_max = 0.62;
+
 varying vec3 world_pos;
 varying vec3 world_normal;
 varying vec3 terrain_idx;
@@ -85,6 +109,21 @@ void fragment() {
 		TriplanarLayer(terrain_textures, world_pos, terrain_idx.x, axis_weights) * COLOR.r * visibility.x +
 		TriplanarLayer(terrain_textures, world_pos, terrain_idx.y, axis_weights) * COLOR.g * visibility.y +
 		TriplanarLayer(terrain_textures, world_pos, terrain_idx.z, axis_weights) * COLOR.b * visibility.z;
+
+	// Mountain body, then snow cap. Applied before the grid overlay and the
+	// fog-of-war terms so they behave like any other part of the surface.
+	// COLOR.rgb are barycentric splat weights summing to 1, so this is the same
+	// blended visibility the three texture samples above already carry.
+	float vis = dot(visibility, COLOR.rgb);
+	float up = normalize(world_normal).y;
+
+	float rocky = smoothstep(rock_start, rock_full, world_pos.y);
+	vec3 rock = mountain_rock_color * mix(1.0 - cliff_darkening, 1.0, clamp(up, 0.0, 1.0));
+	c = mix(c, rock * vis, rocky);
+
+	float snow_height = smoothstep(snow_start, snow_full, world_pos.y);
+	float snow_face = smoothstep(snow_slope_min, snow_slope_max, up);
+	c = mix(c, snow_color * vis, snow_height * snow_face);
 
 	vec3 grid = vec3(1.0);
 	if (show_grid) {

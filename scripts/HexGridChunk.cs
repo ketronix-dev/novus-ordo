@@ -98,16 +98,23 @@ public partial class HexGridChunk : Node3D
 
         _terrain = new HexMesh
         {
-            UseCollider = true, UseCellData = true, SmoothNormals = true,
+            UseCollider = true, UseCellData = true, SmoothNormals = true, ApplyMountainRise = true,
         };
         AddChild(_terrain);
         _terrain.MaterialOverride = _terrainMaterial;
 
-        _rivers = new HexMesh { UseCollider = false, UseCellData = true, UseUv = true, UseUv2 = true };
+        _rivers = new HexMesh
+        {
+            UseCollider = false, UseCellData = true, UseUv = true, UseUv2 = true,
+            ApplyMountainRise = true,
+        };
         AddChild(_rivers);
         _rivers.MaterialOverride = _riverMaterial;
 
-        _roads = new HexMesh { UseCollider = false, UseCellData = true, UseUv = true };
+        _roads = new HexMesh
+        {
+            UseCollider = false, UseCellData = true, UseUv = true, ApplyMountainRise = true,
+        };
         AddChild(_roads);
         _roads.MaterialOverride = _roadMaterial;
 
@@ -213,6 +220,10 @@ public partial class HexGridChunk : Node3D
     public void Refresh()
     {
         _dirty = true;
+        // Any cell edit can move a mountain, a river or a coastline, all of
+        // which feed the mountain height field. Marking it stale is a single
+        // bool; the rebuild happens once, on the first chunk to triangulate.
+        HexMetrics.InvalidateMountainField();
         SetProcess(true);
     }
 
@@ -238,6 +249,7 @@ public partial class HexGridChunk : Node3D
 
     private void Triangulate()
     {
+        HexMetrics.EnsureMountainField();
         _terrain.Clear();
         _rivers.Clear();
         _roads.Clear();
@@ -265,7 +277,11 @@ public partial class HexGridChunk : Node3D
             Triangulate(d, cell);
         }
 
-        if (!cell.IsUnderwater)
+        // Nothing stands on a mountain. Beyond being what a bare rock summit
+        // should look like, features are placed at the cell's own elevation
+        // while the peak above them is raised by MountainRise, so anything left
+        // here would be buried inside the mountain.
+        if (!cell.IsUnderwater && !HexMetrics.IsMountainTerrain(cell.TerrainTypeIndex))
         {
             if (!cell.HasRiver && !cell.HasRoads)
             {
