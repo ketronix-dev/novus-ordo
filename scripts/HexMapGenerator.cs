@@ -97,15 +97,15 @@ public partial class HexMapGenerator : Node
     // --- Mountain ranges ----------------------------------------------------
 
     /// <summary>Share of land to cover with mountain ranges. The cap still applies on top.</summary>
-    [Export(PropertyHint.Range, "0,40")] public int MountainPercentage = 18;
+    [Export(PropertyHint.Range, "0,40")] public int MountainPercentage = 14;
 
     /// <summary>
     /// Cells walked along a single range before it ends. Shorter ranges spend
     /// the same budget on more of them, which scatters mountains across the
     /// continents instead of banking them into one or two long spines.
     /// </summary>
-    [Export(PropertyHint.Range, "4,60")] public int RangeLengthMin = 11;
-    [Export(PropertyHint.Range, "4,60")] public int RangeLengthMax = 25;
+    [Export(PropertyHint.Range, "4,60")] public int RangeLengthMin = 9;
+    [Export(PropertyHint.Range, "4,60")] public int RangeLengthMax = 20;
 
     /// <summary>
     /// Cells across the range at its thickest point. Counted directly rather
@@ -113,6 +113,14 @@ public partial class HexMapGenerator : Node
     /// paint 1, 3 or 5 cells across.
     /// </summary>
     [Export(PropertyHint.Range, "1,5")] public int RangeWidth = 2;
+
+    /// <summary>
+    /// Minimum hex distance between two ranges' start points. Independent random
+    /// picks happily land two ranges next to each other and leave a whole shore
+    /// bare by chance; enforcing spacing is what turns "randomly scattered" into
+    /// "evenly scattered".
+    /// </summary>
+    [Export(PropertyHint.Range, "0,24")] public int RangeMinSpacing = 10;
 
     /// <summary>Chance per step that a range veers one direction off its heading.</summary>
     [Export(PropertyHint.Range, "0,1")] public float RangeWanderProbability = 0.15f;
@@ -169,6 +177,22 @@ public partial class HexMapGenerator : Node
     private List<ClimateData> _nextClimate = new();
 
     private readonly List<HexDirection> _flowDirections = new();
+
+    /// <summary>Start coordinates of every range placed so far this generation.</summary>
+    private readonly List<HexCoordinates> _rangeStarts = new();
+
+    /// <summary>
+    /// The land area split into a grid of sectors, and a shuffled visiting order
+    /// over them, so consecutive ranges are handed out to different parts of the
+    /// map instead of landing wherever independent random picks happen to fall.
+    /// Rebuilt fresh at the start of every CreateMountainRanges call.
+    /// </summary>
+    private readonly List<MapRegion> _mountainSectors = new();
+    private readonly List<int> _mountainSectorOrder = new();
+    private int _mountainSectorCursor;
+
+    private const int MountainSectorsX = 3;
+    private const int MountainSectorsZ = 3;
     private int _landCells;
     private int _temperatureJitterChannel;
 
@@ -737,6 +761,8 @@ public partial class HexMapGenerator : Node
 
         int target = Mathf.RoundToInt(landCells * MountainPercentage * 0.01f);
         int placed = 0;
+        _rangeStarts.Clear();
+        BuildMountainSectors();
 
         // A range can fail to start (open sea, or already mountainous), so cap the
         // attempts instead of looping until the target is met. Shorter, thinner
@@ -755,18 +781,125 @@ public partial class HexMapGenerator : Node
         }
     }
 
-    /// <summary>A land cell that isn't mountain yet, to anchor a range on.</summary>
-    private HexCell FindRangeStart()
+    /// <summary>
+    /// Split the union of every land region into a MountainSectorsX x
+    /// MountainSectorsZ grid, and prepare a shuffled cyclic order to visit them
+    /// in. A sector this coarse gives it a real chance of holding a whole range,
+    /// while still being fine enough that a handful of ranges cover most of the
+    /// map's breadth rather than a handful of its cells.
+    /// </summary>
+    private void BuildMountainSectors()
     {
-        for (int tries = 0; tries < 40; tries++)
+        _mountainSectors.Clear();
+        _mountainSectorOrder.Clear();
+        _mountainSectorCursor = 0;
+
+        int xMin = int.MaxValue, xMax = int.MinValue, zMin = int.MaxValue, zMax = int.MinValue;
+        foreach (MapRegion r in _regions)
         {
-            HexCell cell = GetRandomCell(_regions[_rng.RandiRange(0, _regions.Count - 1)]);
-            if (!cell.IsUnderwater && !IsMountain(cell.TerrainTypeIndex))
+            xMin = Mathf.Min(xMin, r.XMin);
+            xMax = Mathf.Max(xMax, r.XMax);
+            zMin = Mathf.Min(zMin, r.ZMin);
+            zMax = Mathf.Max(zMax, r.ZMax);
+        }
+
+        for (int sz = 0; sz < MountainSectorsZ; sz++)
+        {
+            int z0 = zMin + (zMax - zMin) * sz / MountainSectorsZ;
+            int z1 = zMin + (zMax - zMin) * (sz + 1) / MountainSectorsZ;
+            for (int sx = 0; sx < MountainSectorsX; sx++)
             {
-                return cell;
+                int x0 = xMin + (xMax - xMin) * sx / MountainSectorsX;
+                int x1 = xMin + (xMax - xMin) * (sx + 1) / MountainSectorsX;
+                if (x1 > x0 && z1 > z0)
+                {
+                    _mountainSectors.Add(new MapRegion { XMin = x0, XMax = x1, ZMin = z0, ZMax = z1 });
+                }
             }
         }
-        return null;
+
+        for (int i = 0; i < _mountainSectors.Count; i++)
+        {
+            _mountainSectorOrder.Add(i);
+        }
+        ShuffleInPlace(_mountainSectorOrder);
+    }
+
+    private void ShuffleInPlace(List<int> values)
+    {
+        for (int i = values.Count - 1; i > 0; i--)
+        {
+            int j = _rng.RandiRange(0, i);
+            (values[i], values[j]) = (values[j], values[i]);
+        }
+    }
+
+    /// <summary>The next sector in the shuffled visiting order, reshuffling once a full lap completes.</summary>
+    private MapRegion NextMountainSector()
+    {
+        if (_mountainSectorCursor >= _mountainSectorOrder.Count)
+        {
+            ShuffleInPlace(_mountainSectorOrder);
+            _mountainSectorCursor = 0;
+        }
+        return _mountainSectors[_mountainSectorOrder[_mountainSectorCursor++]];
+    }
+
+    /// <summary>
+    /// A land cell that isn't mountain yet, to anchor a range on, at least
+    /// RangeMinSpacing away from every earlier range's start.
+    ///
+    /// Tries the next sector in the shuffled visiting order first, so
+    /// consecutive ranges are steered to different parts of the map rather than
+    /// landing wherever independent random picks happen to fall -- that alone is
+    /// what used to leave whole quarters of the map bare while others got three
+    /// ranges. Only once that sector turns up nothing legal does the search
+    /// widen to the full region, so a sector that is mostly ocean or already
+    /// full doesn't stall the whole pass.
+    /// </summary>
+    private HexCell FindRangeStart()
+    {
+        HexCell fallback = null;
+        MapRegion sector = NextMountainSector();
+
+        for (int pass = 0; pass < 2; pass++)
+        {
+            // Pass 0 searches the assigned sector; pass 1 falls back to the
+            // whole map only if the sector had nothing usable.
+            MapRegion region = pass == 0 ? sector : _regions[_rng.RandiRange(0, _regions.Count - 1)];
+            int tries = pass == 0 ? 30 : 40;
+
+            for (int i = 0; i < tries; i++)
+            {
+                HexCell cell = GetRandomCell(region);
+                if (cell.IsUnderwater || IsMountain(cell.TerrainTypeIndex))
+                {
+                    continue;
+                }
+                fallback ??= cell;
+
+                bool farEnough = true;
+                foreach (HexCoordinates start in _rangeStarts)
+                {
+                    if (cell.Coordinates.DistanceTo(start) < RangeMinSpacing)
+                    {
+                        farEnough = false;
+                        break;
+                    }
+                }
+                if (farEnough)
+                {
+                    _rangeStarts.Add(cell.Coordinates);
+                    return cell;
+                }
+            }
+        }
+
+        if (fallback != null)
+        {
+            _rangeStarts.Add(fallback.Coordinates);
+        }
+        return fallback;
     }
 
     /// <summary>Walk one ridge, painting its cross-section. Returns cells converted.</summary>
