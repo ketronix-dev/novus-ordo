@@ -14,6 +14,18 @@ public partial class HexMesh : MeshInstance3D
     public bool UseCellData = false;
     public bool UseUv = false;
     public bool UseUv2 = false;
+    /// <summary>
+    /// Average normals across every primitive that shares a position, not just
+    /// within one quad. The builder never welds vertices -- each Add* call
+    /// appends fresh ones, because coincident vertices still differ in COLOR
+    /// splat weights and CUSTOM0 cell indices -- so by default each quad
+    /// smooths only against itself and a geometrically smooth slope still
+    /// renders as banded facets. Off for meshes that *want* per-face normals:
+    /// the river relies on NORMAL.y in its vertex shader to tell waterfall
+    /// sheets from horizontal water, and averaging across the lip would smear
+    /// that mask.
+    /// </summary>
+    public bool SmoothNormals = false;
 
     private List<Vector3> _vertices;
     private List<Vector3> _cellIndices;
@@ -63,7 +75,7 @@ public partial class HexMesh : MeshInstance3D
             var arrays = new Godot.Collections.Array();
             arrays.Resize((int)Mesh.ArrayType.Max);
             arrays[(int)Mesh.ArrayType.Vertex] = _vertices.ToArray();
-            arrays[(int)Mesh.ArrayType.Normal] = ComputeNormals(_vertices, _triangles);
+            arrays[(int)Mesh.ArrayType.Normal] = ComputeNormals(_vertices, _triangles, SmoothNormals);
             if (UseCellData)
             {
                 // Weights ride the vertex COLOR channel; the three cell indices
@@ -253,7 +265,7 @@ public partial class HexMesh : MeshInstance3D
         _uv2s.Add(uv4);
     }
 
-    private static Vector3[] ComputeNormals(List<Vector3> vertices, List<int> triangles)
+    private static Vector3[] ComputeNormals(List<Vector3> vertices, List<int> triangles, bool smooth)
     {
         var normals = new Vector3[vertices.Count];
         for (int t = 0; t < triangles.Count; t += 3)
@@ -264,11 +276,41 @@ public partial class HexMesh : MeshInstance3D
             Vector3 a = vertices[i1];
             Vector3 b = vertices[i2];
             Vector3 c = vertices[i3];
+            // Unnormalized: the cross product's length is twice the face area,
+            // so accumulation is area-weighted and slivers can't dominate.
             Vector3 faceNormal = (c - a).Cross(b - a);
             normals[i1] += faceNormal;
             normals[i2] += faceNormal;
             normals[i3] += faceNormal;
         }
+
+        if (smooth)
+        {
+            // Weld by position: pool the accumulated normals of every vertex
+            // that sits at the same point, then hand the pooled sum back to
+            // each of them. Positions are quantized to ~1/1024 world unit --
+            // coincident vertices come from different call paths whose float
+            // rounding may differ in the last few ulps, but never by more
+            // than that. A point that fails to weld merely keeps its old
+            // per-primitive normal, so the failure mode is the status quo.
+            var sums = new Dictionary<Vector3I, Vector3>(vertices.Count);
+            var keys = new Vector3I[vertices.Count];
+            for (int i = 0; i < vertices.Count; i++)
+            {
+                Vector3 v = vertices[i];
+                var key = new Vector3I(
+                    Mathf.RoundToInt(v.X * 1024f),
+                    Mathf.RoundToInt(v.Y * 1024f),
+                    Mathf.RoundToInt(v.Z * 1024f));
+                keys[i] = key;
+                sums[key] = sums.TryGetValue(key, out Vector3 s) ? s + normals[i] : normals[i];
+            }
+            for (int i = 0; i < normals.Length; i++)
+            {
+                normals[i] = sums[keys[i]];
+            }
+        }
+
         for (int i = 0; i < normals.Length; i++)
         {
             normals[i] = normals[i].Length() > 0.0001f ? normals[i].Normalized() : Vector3.Up;
