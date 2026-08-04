@@ -995,20 +995,41 @@ public partial class HexGridChunk : Node3D
         // sharing the two corners with it.
         if (leftCell.Elevation != rightCell.Elevation)
         {
-            for (int step = 1; step <= HexMetrics.TerraceSteps; step++)
+            // Only the outer edge may be subdivided. The inner edge v3->v4 is
+            // shared with the fan row above, which spans it in one segment, and
+            // Perturb is a non-linear function of XZ: Perturb(lerp(v3, v4, t))
+            // does not lie on the line between Perturb(v3) and Perturb(v4), so
+            // splitting it here would just trade the outer crack for a thinner
+            // inner one. Close the strip as two triangle fans that meet on a
+            // single spanning triangle, which keeps v3->v4 whole.
+            // Winding matches the canonical corner triangle (bottom, left,
+            // right): apex first, then the leftward far vertex, then the
+            // rightward one. Get this wrong and the triangles face down --
+            // back-face culling then hides them, which reads as exactly the
+            // hole this code exists to close.
+            int mid = HexMetrics.TerraceSteps / 2;
+            Vector3 qMid = HexMetrics.TerraceLerp(left, right, mid);
+            Color cqMid = HexMetrics.TerraceLerp(Color2, Color3, mid);
+
+            _terrain.AddTriangle(v3, qMid, v4);
+            _terrain.AddTriangleCellData(indices, c3, cqMid, c4);
+
+            for (int step = 0; step < HexMetrics.TerraceSteps; step++)
             {
-                float t0 = (step - 1) / (float)HexMetrics.TerraceSteps;
-                float t1 = step / (float)HexMetrics.TerraceSteps;
-                Vector3 m1 = v3.Lerp(v4, t0);
-                Vector3 m2 = v3.Lerp(v4, t1);
-                Vector3 q1 = HexMetrics.TerraceLerp(left, right, step - 1);
-                Vector3 q2 = HexMetrics.TerraceLerp(left, right, step);
-                Color cm1 = c3.Lerp(c4, t0);
-                Color cm2 = c3.Lerp(c4, t1);
-                Color cq1 = HexMetrics.TerraceLerp(Color2, Color3, step - 1);
-                Color cq2 = HexMetrics.TerraceLerp(Color2, Color3, step);
-                _terrain.AddQuad(m1, m2, q1, q2);
-                _terrain.AddQuadCellData(indices, cm1, cm2, cq1, cq2);
+                Vector3 qa = HexMetrics.TerraceLerp(left, right, step);
+                Vector3 qb = HexMetrics.TerraceLerp(left, right, step + 1);
+                Color cqa = HexMetrics.TerraceLerp(Color2, Color3, step);
+                Color cqb = HexMetrics.TerraceLerp(Color2, Color3, step + 1);
+                if (step < mid)
+                {
+                    _terrain.AddTriangle(v3, qa, qb);
+                    _terrain.AddTriangleCellData(indices, c3, cqa, cqb);
+                }
+                else
+                {
+                    _terrain.AddTriangle(v4, qa, qb);
+                    _terrain.AddTriangleCellData(indices, c4, cqa, cqb);
+                }
             }
         }
         else
