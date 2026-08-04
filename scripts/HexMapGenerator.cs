@@ -97,15 +97,15 @@ public partial class HexMapGenerator : Node
     // --- Mountain ranges ----------------------------------------------------
 
     /// <summary>Share of land to cover with mountain ranges. The cap still applies on top.</summary>
-    [Export(PropertyHint.Range, "0,40")] public int MountainPercentage = 26;
+    [Export(PropertyHint.Range, "0,40")] public int MountainPercentage = 18;
 
     /// <summary>
     /// Cells walked along a single range before it ends. Shorter ranges spend
     /// the same budget on more of them, which scatters mountains across the
     /// continents instead of banking them into one or two long spines.
     /// </summary>
-    [Export(PropertyHint.Range, "4,60")] public int RangeLengthMin = 16;
-    [Export(PropertyHint.Range, "4,60")] public int RangeLengthMax = 36;
+    [Export(PropertyHint.Range, "4,60")] public int RangeLengthMin = 11;
+    [Export(PropertyHint.Range, "4,60")] public int RangeLengthMax = 25;
 
     /// <summary>
     /// Cells across the range at its thickest point. Counted directly rather
