@@ -1,5 +1,13 @@
 shader_type spatial;
-render_mode diffuse_burley, specular_schlick_ggx;
+// cull_disabled: HexMetrics.Perturb displaces edge vertices by up to
+// CellPerturbStrength (4) in XZ, while a solid hex side subdivides into
+// segments only ~1.6 units long -- locally the noise gradient can swap two
+// adjacent edge vertices and fold a sliver of the fan face-down. With
+// back-face culling on, every such fold reads as a see-through slit in the
+// ground. Rendering both faces closes them: the sliver's back side shades
+// with the same splat blend, and the position-welded smooth normals still
+// point up there, so it is indistinguishable from the surrounding surface.
+render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
 
 // Blends up to three terrain textures per triangle. Vertex COLOR is the splat
 // map (barycentric weights). CUSTOM0.xyz carries three cell indices; the actual

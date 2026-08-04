@@ -26,6 +26,18 @@ public partial class HexMesh : MeshInstance3D
     /// that mask.
     /// </summary>
     public bool SmoothNormals = false;
+    /// <summary>
+    /// Drop triangles whose geometric normal points down. Perturb can displace
+    /// adjacent edge vertices past each other -- its noise gradient times
+    /// CellPerturbStrength locally exceeds their sub-unit spacing -- folding a
+    /// sliver of the surface face-down. Such a sliver's footprint is, by the
+    /// geometry of a fold, already covered by its neighbouring face-up
+    /// triangles, so culling it costs nothing visually; keeping it either
+    /// opens a see-through slit (back-face culling on) or z-fights its own
+    /// covering surface (culling off). Terrain-only: genuinely steep terrain
+    /// stays well above horizontal, so face-down there can only mean a fold.
+    /// </summary>
+    public bool DropDownwardFolds = false;
 
     private List<Vector3> _vertices;
     private List<Vector3> _cellIndices;
@@ -70,6 +82,10 @@ public partial class HexMesh : MeshInstance3D
     public void Apply()
     {
         var arrayMesh = new ArrayMesh();
+        if (DropDownwardFolds)
+        {
+            RemoveDownwardFolds(_vertices, _triangles);
+        }
         if (_vertices.Count > 0)
         {
             var arrays = new Godot.Collections.Array();
@@ -263,6 +279,27 @@ public partial class HexMesh : MeshInstance3D
         _uv2s.Add(uv2);
         _uv2s.Add(uv3);
         _uv2s.Add(uv4);
+    }
+
+    /// <summary>In-place removal of face-down triangles; see DropDownwardFolds.</summary>
+    private static void RemoveDownwardFolds(List<Vector3> vertices, List<int> triangles)
+    {
+        int kept = 0;
+        for (int t = 0; t < triangles.Count; t += 3)
+        {
+            Vector3 a = vertices[triangles[t]];
+            Vector3 b = vertices[triangles[t + 1]];
+            Vector3 c = vertices[triangles[t + 2]];
+            if ((c - a).Cross(b - a).Y < -0.0001f)
+            {
+                continue;
+            }
+            triangles[kept] = triangles[t];
+            triangles[kept + 1] = triangles[t + 1];
+            triangles[kept + 2] = triangles[t + 2];
+            kept += 3;
+        }
+        triangles.RemoveRange(kept, triangles.Count - kept);
     }
 
     private static Vector3[] ComputeNormals(List<Vector3> vertices, List<int> triangles, bool smooth)

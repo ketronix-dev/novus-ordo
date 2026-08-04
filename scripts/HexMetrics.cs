@@ -255,13 +255,22 @@ public static class HexMetrics
         var generators = new FastNoiseLite[4];
         for (int c = 0; c < 4; c++)
         {
+            // Low frequency, few octaves: this noise drives Perturb, whose
+            // offsets reach CellPerturbStrength (4) while adjacent edge
+            // vertices sit only ~1.6 world units (~2.5 texels) apart. The
+            // offset *difference* between neighbours scales with the noise
+            // gradient, and at 4 octaves of 0.02 that difference exceeded the
+            // spacing -- adjacent vertices swapped places, folding slivers of
+            // the surface face-down, which read as holes in the ground. The
+            // gradient here is ~4x gentler: same organic look at the scale of
+            // a cell, but neighbouring vertices move nearly together.
             generators[c] = new FastNoiseLite
             {
                 NoiseType = FastNoiseLite.NoiseTypeEnum.Perlin,
                 Seed = seed + c * 131,
-                Frequency = 0.02f,
+                Frequency = 0.01f,
                 FractalType = FastNoiseLite.FractalTypeEnum.Fbm,
-                FractalOctaves = 4,
+                FractalOctaves = 2,
             };
         }
 
