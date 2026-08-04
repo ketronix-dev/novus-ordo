@@ -916,6 +916,11 @@ public partial class HexGridChunk : Node3D
         Vector3 left, HexCell leftCell,
         Vector3 right, HexCell rightCell)
     {
+        // GetEdgeType never returns Cliff (every elevation difference is a
+        // Slope), which collapses the tutorial's seven-way corner dispatch to
+        // three reachable cases. The begin cell of the fan must sit across
+        // from the one Flat edge when there is one, so the fan's stepped rows
+        // run parallel to it.
         HexEdgeType leftEdgeType = bottomCell.GetEdgeType(leftCell);
         HexEdgeType rightEdgeType = bottomCell.GetEdgeType(rightCell);
 
@@ -925,39 +930,21 @@ public partial class HexGridChunk : Node3D
             {
                 TriangulateCornerTerraces(bottom, bottomCell, left, leftCell, right, rightCell);
             }
-            else if (rightEdgeType == HexEdgeType.Flat)
-            {
-                TriangulateCornerTerraces(left, leftCell, right, rightCell, bottom, bottomCell);
-            }
             else
             {
-                TriangulateCornerTerracesCliff(bottom, bottomCell, left, leftCell, right, rightCell);
+                // Right edge is Flat (bottom == right); terrace from the left.
+                TriangulateCornerTerraces(left, leftCell, right, rightCell, bottom, bottomCell);
             }
         }
         else if (rightEdgeType == HexEdgeType.Slope)
         {
-            if (leftEdgeType == HexEdgeType.Flat)
-            {
-                TriangulateCornerTerraces(right, rightCell, bottom, bottomCell, left, leftCell);
-            }
-            else
-            {
-                TriangulateCornerCliffTerraces(bottom, bottomCell, left, leftCell, right, rightCell);
-            }
-        }
-        else if (leftCell.GetEdgeType(rightCell) == HexEdgeType.Slope)
-        {
-            if (leftCell.Elevation < rightCell.Elevation)
-            {
-                TriangulateCornerCliffTerraces(right, rightCell, bottom, bottomCell, left, leftCell);
-            }
-            else
-            {
-                TriangulateCornerTerracesCliff(left, leftCell, right, rightCell, bottom, bottomCell);
-            }
+            // Left edge is Flat (bottom == left); terrace from the right.
+            TriangulateCornerTerraces(right, rightCell, bottom, bottomCell, left, leftCell);
         }
         else
         {
+            // Both edges Flat means all three cells are level -- the
+            // left<->right edge cannot be a Slope on its own.
             _terrain.AddTriangle(bottom, left, right);
             var indices = new Vector3(bottomCell.Index, leftCell.Index, rightCell.Index);
             _terrain.AddTriangleCellData(indices, Color1, Color2, Color3);
@@ -1029,85 +1016,6 @@ public partial class HexGridChunk : Node3D
             _terrain.AddQuad(v3, v4, left, right);
             _terrain.AddQuadCellData(indices, c3, c4, Color2, Color3);
         }
-    }
-
-    private void TriangulateCornerTerracesCliff(
-        Vector3 begin, HexCell beginCell,
-        Vector3 left, HexCell leftCell,
-        Vector3 right, HexCell rightCell)
-    {
-        float b = 1f / (rightCell.Elevation - beginCell.Elevation);
-        if (b < 0)
-        {
-            b = -b;
-        }
-        Vector3 boundary = HexMetrics.Perturb(begin).Lerp(HexMetrics.Perturb(right), b);
-        Color boundaryColor = Color1.Lerp(Color3, b);
-        var indices = new Vector3(beginCell.Index, leftCell.Index, rightCell.Index);
-
-        TriangulateBoundaryTriangle(begin, Color1, left, Color2, boundary, boundaryColor, indices);
-
-        if (leftCell.GetEdgeType(rightCell) == HexEdgeType.Slope)
-        {
-            TriangulateBoundaryTriangle(left, Color2, right, Color3, boundary, boundaryColor, indices);
-        }
-        else
-        {
-            _terrain.AddTriangleUnperturbed(HexMetrics.Perturb(left), HexMetrics.Perturb(right), boundary);
-            _terrain.AddTriangleCellData(indices, Color2, Color3, boundaryColor);
-        }
-    }
-
-    private void TriangulateCornerCliffTerraces(
-        Vector3 begin, HexCell beginCell,
-        Vector3 left, HexCell leftCell,
-        Vector3 right, HexCell rightCell)
-    {
-        float b = 1f / (leftCell.Elevation - beginCell.Elevation);
-        if (b < 0)
-        {
-            b = -b;
-        }
-        Vector3 boundary = HexMetrics.Perturb(begin).Lerp(HexMetrics.Perturb(left), b);
-        Color boundaryColor = Color1.Lerp(Color2, b);
-        var indices = new Vector3(beginCell.Index, leftCell.Index, rightCell.Index);
-
-        TriangulateBoundaryTriangle(right, Color3, begin, Color1, boundary, boundaryColor, indices);
-
-        if (leftCell.GetEdgeType(rightCell) == HexEdgeType.Slope)
-        {
-            TriangulateBoundaryTriangle(left, Color2, right, Color3, boundary, boundaryColor, indices);
-        }
-        else
-        {
-            _terrain.AddTriangleUnperturbed(HexMetrics.Perturb(left), HexMetrics.Perturb(right), boundary);
-            _terrain.AddTriangleCellData(indices, Color2, Color3, boundaryColor);
-        }
-    }
-
-    private void TriangulateBoundaryTriangle(
-        Vector3 begin, Color beginWeights,
-        Vector3 left, Color leftWeights,
-        Vector3 boundary, Color boundaryWeights, Vector3 indices)
-    {
-        Vector3 v2 = HexMetrics.Perturb(HexMetrics.TerraceLerp(begin, left, 1));
-        Color w2 = HexMetrics.TerraceLerp(beginWeights, leftWeights, 1);
-
-        _terrain.AddTriangleUnperturbed(HexMetrics.Perturb(begin), v2, boundary);
-        _terrain.AddTriangleCellData(indices, beginWeights, w2, boundaryWeights);
-
-        for (int i = 2; i < HexMetrics.TerraceSteps; i++)
-        {
-            Vector3 v1 = v2;
-            Color w1 = w2;
-            v2 = HexMetrics.Perturb(HexMetrics.TerraceLerp(begin, left, i));
-            w2 = HexMetrics.TerraceLerp(beginWeights, leftWeights, i);
-            _terrain.AddTriangleUnperturbed(v1, v2, boundary);
-            _terrain.AddTriangleCellData(indices, w1, w2, boundaryWeights);
-        }
-
-        _terrain.AddTriangleUnperturbed(v2, HexMetrics.Perturb(left), boundary);
-        _terrain.AddTriangleCellData(indices, w2, leftWeights, boundaryWeights);
     }
 
     private void TriangulateEdgeFan(Vector3 center, EdgeVertices edge, float index)
