@@ -7,6 +7,11 @@ shader_type spatial;
 // ground. Rendering both faces closes them: the sliver's back side shades
 // with the same splat blend, and the position-welded smooth normals still
 // point up there, so it is indistinguishable from the surrounding surface.
+//
+// This is the whole fix, and deleting the folded triangles instead is not an
+// alternative: removing a triangle strips one of the two faces from each of
+// its three edges, so ~50 folds became 78 genuine boundary edges. Keep the
+// mesh closed and let the rasterizer draw both sides.
 render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
 
 // Blends up to three terrain textures per triangle. Vertex COLOR is the splat

@@ -98,7 +98,7 @@ public partial class HexGridChunk : Node3D
 
         _terrain = new HexMesh
         {
-            UseCollider = true, UseCellData = true, SmoothNormals = true, DropDownwardFolds = true,
+            UseCollider = true, UseCellData = true, SmoothNormals = true,
         };
         AddChild(_terrain);
         _terrain.MaterialOverride = _terrainMaterial;
