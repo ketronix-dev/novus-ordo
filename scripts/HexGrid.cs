@@ -168,7 +168,11 @@ public partial class HexGrid : Node3D
             }
 
             HexHash hash = HexMetrics.SampleHashGrid(position);
-            peak[i] = 10f + enclosing / 6f * 10f + hash.A * 7f;
+            // 0.65x scales every peak down by the same 35% without changing the
+            // shape of the range -- enclosed summits are still taller than the
+            // ends, and the per-cell hash still spreads neighbouring heights.
+            const float heightScale = 0.65f;
+            peak[i] = (10f + enclosing / 6f * 10f + hash.A * 7f) * heightScale;
             center[i] += new Vector2(hash.B - 0.5f, hash.C - 0.5f) * (2f * HexMetrics.MountainApexJitter);
         }
 
