@@ -39,11 +39,47 @@ public partial class HexMapGenerator : Node
     [Export(PropertyHint.Range, "0,10")] public int MapBorderX = 5;
     [Export(PropertyHint.Range, "0,10")] public int MapBorderZ = 5;
 
+    /// <summary>
+    /// Rings of cells at the map edge forced under water, so land never touches
+    /// the border at all. See <see cref="SinkMapEdge"/> for why "rarely", which
+    /// is all MapBorderX/Z can promise, is not enough.
+    /// </summary>
+    [Export(PropertyHint.Range, "0,4")] public int MapEdgeWaterRings = 1;
+
+    /// <summary>
+    /// Minimum separation, in cells, between a lake and the open sea. Any lake
+    /// closer than this is drained. 0 disables the pass. See
+    /// <see cref="RemoveCoastalLakes"/>.
+    /// </summary>
+    [Export(PropertyHint.Range, "0,8")] public int MinLakeDistanceFromCoast = 3;
+
+    /// <summary>
+    /// No lake may live this close to the map's edge, measured as the lake's
+    /// nearest cell's index distance to the rim. 6 keeps five cells of land
+    /// between any lake and the border. Whole lakes are drained, never parts of
+    /// them. 0 disables. See <see cref="RemoveEdgeLakes"/>.
+    /// </summary>
+    [Export(PropertyHint.Range, "0,10")] public int LakeFreeEdgeCells = 6;
+
+    /// <summary>
+    /// Land neighbours that make a sea cell a pocket worth filling in. 6 is fully
+    /// enclosed, 4 leaves it a dead end or a one-cell-wide channel. See
+    /// <see cref="FillCoastalPockets"/>.
+    /// </summary>
+    [Export(PropertyHint.Range, "4,6")] public int PocketLandNeighbors = 4;
+
+    /// <summary>
+    /// How many times to repeat the pocket fill. Filling one cell can expose the
+    /// next one behind it, so a narrow inlet retracts a cell per pass; 0 disables
+    /// the pass entirely.
+    /// </summary>
+    [Export(PropertyHint.Range, "0,4")] public int PocketFillPasses = 2;
+
     /// <summary>Spawn-free gap on each side of a region divide; regions end up twice this far apart.</summary>
     [Export(PropertyHint.Range, "0,10")] public int RegionBorder = 5;
 
     /// <summary>Separate landmasses to generate (continents).</summary>
-    [Export(PropertyHint.Range, "1,4")] public int RegionCount = 1;
+    [Export(PropertyHint.Range, "1,4")] public int RegionCount = 2;
 
     /// <summary>Share of the initial cliffs to grind away. 100 removes them all.</summary>
     [Export(PropertyHint.Range, "0,100")] public int ErosionPercentage = 50;
@@ -73,11 +109,31 @@ public partial class HexMapGenerator : Node
 
     // --- Rivers -------------------------------------------------------------
 
-    /// <summary>Target share of land cells that should carry a river.</summary>
-    [Export(PropertyHint.Range, "0,20")] public int RiverPercentage = 10;
+    /// <summary>
+    /// Target share of land cells that should carry a river. This is a budget of
+    /// river *cells*, not of rivers, so raising it buys longer rivers as readily
+    /// as it buys more of them.
+    /// </summary>
+    [Export(PropertyHint.Range, "0,40")] public int RiverPercentage = 20;
+
+    /// <summary>
+    /// How many cells apart two river sources must be. Spacing the sources out is
+    /// what stops rivers from braiding into a delta across a single wet highland;
+    /// it costs nothing in total river coverage, which <see cref="RiverPercentage"/>
+    /// controls independently.
+    /// </summary>
+    [Export(PropertyHint.Range, "1,6")] public int RiverOriginSpacing = 2;
+
+    /// <summary>
+    /// Extra weight a downhill step gets when a river picks its next cell,
+    /// against 1 for a level one. Lowering it lets rivers meander across the
+    /// flats instead of running straight down the fall line, which is the one
+    /// lever that meaningfully lengthens an individual river.
+    /// </summary>
+    [Export(PropertyHint.Range, "0,4")] public int RiverDownhillBias = 1;
 
     /// <summary>Chance a river carves a lake where the terrain allows it.</summary>
-    [Export(PropertyHint.Range, "0,1")] public float ExtraLakeProbability = 0.25f;
+    [Export(PropertyHint.Range, "0,1")] public float ExtraLakeProbability = 0.18f;
 
     // --- Biome terracing ----------------------------------------------------
 
@@ -104,15 +160,15 @@ public partial class HexMapGenerator : Node
     /// the same budget on more of them, which scatters mountains across the
     /// continents instead of banking them into one or two long spines.
     /// </summary>
-    [Export(PropertyHint.Range, "4,60")] public int RangeLengthMin = 9;
-    [Export(PropertyHint.Range, "4,60")] public int RangeLengthMax = 20;
+    [Export(PropertyHint.Range, "4,60")] public int RangeLengthMin = 5;
+    [Export(PropertyHint.Range, "4,60")] public int RangeLengthMax = 12;
 
     /// <summary>
     /// Cells across the range at its thickest point. Counted directly rather
     /// than as a radius, so even widths are reachable -- a radius can only ever
     /// paint 1, 3 or 5 cells across.
     /// </summary>
-    [Export(PropertyHint.Range, "1,5")] public int RangeWidth = 2;
+    [Export(PropertyHint.Range, "1,5")] public int RangeWidth = 1;
 
     /// <summary>
     /// Minimum hex distance between two ranges' start points. Independent random
@@ -123,7 +179,7 @@ public partial class HexMapGenerator : Node
     [Export(PropertyHint.Range, "0,24")] public int RangeMinSpacing = 10;
 
     /// <summary>Chance per step that a range veers one direction off its heading.</summary>
-    [Export(PropertyHint.Range, "0,1")] public float RangeWanderProbability = 0.15f;
+    [Export(PropertyHint.Range, "0,1")] public float RangeWanderProbability = 0.45f;
 
     /// <summary>
     /// Ceiling on mountains — the rock and snow biomes — as a share of land, so a
@@ -177,6 +233,9 @@ public partial class HexMapGenerator : Node
     private List<ClimateData> _nextClimate = new();
 
     private readonly List<HexDirection> _flowDirections = new();
+
+    /// <summary>Scratch disc of cells around a candidate river source. Reused per candidate.</summary>
+    private readonly List<HexCell> _originSpacingDisc = new();
 
     /// <summary>Start coordinates of every range placed so far this generation.</summary>
     private readonly List<HexCoordinates> _rangeStarts = new();
@@ -277,7 +336,27 @@ public partial class HexMapGenerator : Node
         FlattenToBiomes();
         SmoothElevations();
         CreateRivers();
-        BoostPlantsAlongRivers();
+
+        // After every pass that can move ground, and immediately before
+        // NormalizeSeabed, which repaints whatever ends up underwater as seabed.
+        // Run earlier this was simply undone: FlattenToBiomes and SmoothElevations
+        // set elevation from the biome afterwards and lifted the rim straight back
+        // out of the water.
+        SinkMapEdge();
+        // Needs the rim already drowned: it tells lake from sea by flooding in
+        // from the edge, and a rim that still had land in it would wall the flood
+        // out and leave the ocean itself classified as a lake.
+        // Pockets first: filling one can sever a channel and turn the water
+        // behind it into a lake, which RemoveCoastalLakes then judges on its
+        // distance from the sea like any other.
+        FillCoastalPockets();
+        RemoveCoastalLakes();
+        RemoveEdgeLakes();
+        // Last of the land passes: DrainCell repaints a biome onto every cell it
+        // lifts, plant level included, so clearing the channels before the lake
+        // work simply had the trees put back a moment later.
+        CarveRiverValleys();
+        ClearPlantsAlongRivers();
         NormalizeSeabed();
 
         // Generation walks the same search fields the pathfinder uses, so rewind
@@ -285,6 +364,402 @@ public partial class HexMapGenerator : Node
         for (int i = 0; i < _cellCount; i++)
         {
             Grid.GetCellByIndex(i).SearchPhase = 0;
+        }
+    }
+
+    /// <summary>
+    /// Drain lakes that sit too close to the sea.
+    ///
+    /// A lake cut off from the ocean by a cell or two of land does not read as
+    /// geography, it reads as a mistake: at this scale the strip between them is
+    /// a sliver, and the eye sees two bodies of water that ought obviously to be
+    /// one. The same lake further inland, with room around it, reads as
+    /// deliberate. So the rule is about separation, not about position.
+    ///
+    /// "Lake" means standing water the ocean cannot reach, which is found by
+    /// flooding inwards from the drowned rim -- so this has to run after
+    /// SinkMapEdge, when the rim is guaranteed to be water. Distance is counted
+    /// in cells from the ocean, so a lake one cell of land away from the sea is
+    /// at distance 2.
+    ///
+    /// A river that ended by pooling into a drained lake is left ending on dry
+    /// ground, which is a state the grid already supports (HasRiverBeginOrEnd);
+    /// a river that merely flowed *through* one carries on unaffected.
+    /// </summary>
+    private void RemoveCoastalLakes()
+    {
+        if (MinLakeDistanceFromCoast <= 0)
+        {
+            return;
+        }
+
+        bool[] isOcean = MarkOcean();
+        var queue = new Queue<int>();
+
+        // Step outwards from the ocean over everything, so each cell knows
+        // how far it is from open sea.
+        var toOcean = new int[_cellCount];
+        for (int i = 0; i < _cellCount; i++)
+        {
+            toOcean[i] = int.MaxValue;
+            if (isOcean[i])
+            {
+                toOcean[i] = 0;
+                queue.Enqueue(i);
+            }
+        }
+        while (queue.Count > 0)
+        {
+            int index = queue.Dequeue();
+            HexCell cell = Grid.GetCellByIndex(index);
+            for (var d = HexDirection.NE; d <= HexDirection.NW; d++)
+            {
+                HexCell neighbor = cell.GetNeighbor(d);
+                if (neighbor == null || toOcean[neighbor.Index] != int.MaxValue)
+                {
+                    continue;
+                }
+                toOcean[neighbor.Index] = toOcean[index] + 1;
+                queue.Enqueue(neighbor.Index);
+            }
+        }
+
+        for (int i = 0; i < _cellCount; i++)
+        {
+            HexCell cell = Grid.GetCellByIndex(i);
+            if (isOcean[i] || !cell.IsUnderwater || toOcean[i] > MinLakeDistanceFromCoast)
+            {
+                continue;
+            }
+
+            DrainCell(i);
+        }
+    }
+
+    /// <summary>
+    /// Fill in pockets of sea that are walled in by land on nearly every side.
+    ///
+    /// RemoveCoastalLakes asks whether a body of water is *connected* to the
+    /// ocean, and that turned out to be the wrong question on its own. A single
+    /// water cell wedged into the coast with four land neighbours and two water
+    /// ones is connected -- so it is ocean, and that pass spares it -- but it
+    /// reads on screen as exactly the thing this is all meant to prevent: a lake
+    /// sitting a hex from the shoreline. Connectivity is the engine's view of it;
+    /// shape is the player's. This pass covers the second.
+    ///
+    /// Two guards that are easy to miss:
+    ///
+    /// Rim cells are never filled. Filling one would put land back on the map's
+    /// boundary and undo SinkMapEdge, which the border shelf depends on to have
+    /// nothing tall at the edge.
+    ///
+    /// A cell a river empties into is never filled either, or the mouth is
+    /// plugged and the river is left running into a hillside.
+    ///
+    /// Enclosed *lakes* are untouched, because the pass only ever considers
+    /// ocean-connected cells. That distinction is what keeps a proper inland lake
+    /// -- which by definition has six land neighbours and would otherwise be the
+    /// most pocket-like cell on the map -- from being filled in.
+    /// </summary>
+    private void FillCoastalPockets()
+    {
+        int cellCountX = Grid.CellCountXValue;
+        int cellCountZ = Grid.CellCountZValue;
+
+        for (int pass = 0; pass < PocketFillPasses; pass++)
+        {
+            bool[] isOcean = MarkOcean();
+            var fill = new List<int>();
+
+            for (int z = 0; z < cellCountZ; z++)
+            {
+                for (int x = 0; x < cellCountX; x++)
+                {
+                    int i = z * cellCountX + x;
+                    if (!isOcean[i])
+                    {
+                        continue;
+                    }
+                    if (z == 0 || z == cellCountZ - 1 || x == 0 || x == cellCountX - 1)
+                    {
+                        continue;
+                    }
+
+                    HexCell cell = Grid.GetCellByIndex(i);
+                    int land = 0;
+                    bool riverMouth = false;
+                    for (var d = HexDirection.NE; d <= HexDirection.NW; d++)
+                    {
+                        HexCell neighbor = cell.GetNeighbor(d);
+                        if (neighbor == null || neighbor.IsUnderwater)
+                        {
+                            continue;
+                        }
+                        land += 1;
+                        if (neighbor.HasOutgoingRiver &&
+                            neighbor.GetNeighbor(neighbor.OutgoingRiver) == cell)
+                        {
+                            riverMouth = true;
+                        }
+                    }
+
+                    if (land >= PocketLandNeighbors && !riverMouth)
+                    {
+                        fill.Add(i);
+                    }
+                }
+            }
+
+            if (fill.Count == 0)
+            {
+                break;
+            }
+            foreach (int i in fill)
+            {
+                DrainCell(i);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Drain every lake that comes too close to the map's edge.
+    ///
+    /// RemoveCoastalLakes measures a lake's distance to the *sea*, and that is
+    /// the wrong ruler out here: a lake can be a healthy six cells from the
+    /// nearest coast yet sit right up against the border, where the frame is the
+    /// dominant feature next to it. Against the sea, a sliver of land reads as an
+    /// accident; against the border, any lake at all reads as one -- crowded into
+    /// the margin of the page.
+    ///
+    /// Judged and drained per whole lake: if any of its cells is within
+    /// LakeFreeEdgeCells of the rim, the entire body goes. Draining only the
+    /// offending cells would leave the remainder as a smaller lake with a
+    /// chewed-off edge, which looks worse than either keeping or removing it.
+    ///
+    /// On a wrapping map only the north and south rims count -- east and west
+    /// are not edges there.
+    /// </summary>
+    private void RemoveEdgeLakes()
+    {
+        if (LakeFreeEdgeCells <= 0)
+        {
+            return;
+        }
+
+        bool[] isOcean = MarkOcean();
+        int cellCountX = Grid.CellCountXValue;
+        int cellCountZ = Grid.CellCountZValue;
+
+        var visited = new bool[_cellCount];
+        var body = new List<int>();
+        var queue = new Queue<int>();
+
+        for (int start = 0; start < _cellCount; start++)
+        {
+            HexCell startCell = Grid.GetCellByIndex(start);
+            if (visited[start] || isOcean[start] || !startCell.IsUnderwater)
+            {
+                continue;
+            }
+
+            // Collect this lake and its closest approach to the rim.
+            body.Clear();
+            int rimDistance = int.MaxValue;
+            visited[start] = true;
+            queue.Enqueue(start);
+            while (queue.Count > 0)
+            {
+                int index = queue.Dequeue();
+                body.Add(index);
+
+                int x = index % cellCountX;
+                int z = index / cellCountX;
+                int d = Mathf.Min(z, cellCountZ - 1 - z);
+                if (!Grid.Wrapping)
+                {
+                    d = Mathf.Min(d, Mathf.Min(x, cellCountX - 1 - x));
+                }
+                rimDistance = Mathf.Min(rimDistance, d);
+
+                HexCell cell = Grid.GetCellByIndex(index);
+                for (var dir = HexDirection.NE; dir <= HexDirection.NW; dir++)
+                {
+                    HexCell neighbor = cell.GetNeighbor(dir);
+                    if (neighbor == null || visited[neighbor.Index] ||
+                        !neighbor.IsUnderwater || isOcean[neighbor.Index])
+                    {
+                        continue;
+                    }
+                    visited[neighbor.Index] = true;
+                    queue.Enqueue(neighbor.Index);
+                }
+            }
+
+            if (rimDistance <= LakeFreeEdgeCells)
+            {
+                foreach (int index in body)
+                {
+                    DrainCell(index);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Which standing water the ocean can actually reach, found by flooding
+    /// inwards over water from the map's rim.
+    ///
+    /// Only meaningful once SinkMapEdge has drowned that rim. With land still
+    /// sitting on the boundary the flood has nowhere to start along that stretch,
+    /// and the sea behind it comes back classified as a lake.
+    ///
+    /// "Ocean" additionally means water standing at the world's base water level.
+    /// CreateRivers builds pools with a *raised* WaterLevel (a pond the river
+    /// pools into, or flows through, a step above its surroundings), and one of
+    /// those can sit directly against open sea. Flooding on IsUnderwater alone
+    /// walked straight into it, called it ocean, and thereby put it beyond the
+    /// reach of every lake pass -- which is how a pond ended up perched on the
+    /// coast one cell from the map's edge, its surface a step above the sea
+    /// beside it, surviving every rule written to remove exactly that. Water
+    /// higher than the sea is not the sea, whatever it touches.
+    /// </summary>
+    private bool[] MarkOcean()
+    {
+        var isOcean = new bool[_cellCount];
+        var queue = new Queue<int>();
+        int cellCountX = Grid.CellCountXValue;
+        int cellCountZ = Grid.CellCountZValue;
+
+        for (int z = 0; z < cellCountZ; z++)
+        {
+            for (int x = 0; x < cellCountX; x++)
+            {
+                if (z != 0 && z != cellCountZ - 1 && x != 0 && x != cellCountX - 1)
+                {
+                    continue;
+                }
+                int i = z * cellCountX + x;
+                HexCell cell = Grid.GetCellByIndex(i);
+                if (cell.IsUnderwater && cell.WaterLevel == WaterLevel && !isOcean[i])
+                {
+                    isOcean[i] = true;
+                    queue.Enqueue(i);
+                }
+            }
+        }
+
+        while (queue.Count > 0)
+        {
+            HexCell cell = Grid.GetCellByIndex(queue.Dequeue());
+            for (var d = HexDirection.NE; d <= HexDirection.NW; d++)
+            {
+                HexCell neighbor = cell.GetNeighbor(d);
+                if (neighbor == null || !neighbor.IsUnderwater ||
+                    neighbor.WaterLevel != WaterLevel || isOcean[neighbor.Index])
+                {
+                    continue;
+                }
+                isOcean[neighbor.Index] = true;
+                queue.Enqueue(neighbor.Index);
+            }
+        }
+        return isOcean;
+    }
+
+    /// <summary>Turn one water cell into the dry ground its neighbours imply.</summary>
+    private void DrainCell(int index)
+    {
+        HexCell cell = Grid.GetCellByIndex(index);
+
+        // Lift the bed to the lowest dry ground around it, never below sea level,
+        // so the drained basin joins the land beside it instead of leaving a flat
+        // plate at a level of its own.
+        int target = int.MaxValue;
+        for (var d = HexDirection.NE; d <= HexDirection.NW; d++)
+        {
+            HexCell neighbor = cell.GetNeighbor(d);
+            if (neighbor == null || neighbor.IsUnderwater)
+            {
+                continue;
+            }
+            target = Mathf.Min(target, neighbor.Elevation);
+        }
+        target = target == int.MaxValue ? WaterLevel : Mathf.Max(WaterLevel, target);
+
+        // Undo any water level a river raised to pool here, or the cell floods
+        // straight back the moment its elevation is set.
+        cell.WaterLevel = WaterLevel;
+        cell.Elevation = target;
+
+        // SetTerrainType painted this sand while it was still a bed, so without
+        // this the drained ground stays a desert blot in the grass.
+        ApplyBiome(cell, BiomeAt(DetermineTemperature(cell), _climate[index].Moisture));
+    }
+
+    /// <summary>
+    /// Force the outermost rings of cells under water, so land never reaches the
+    /// map's boundary.
+    ///
+    /// The border shelf laps over the very edge of the grid and stands only just
+    /// above the sea -- that is what lets it read as open ocean carrying on
+    /// rather than as a wall around a box. It only works while nothing at the
+    /// edge is taller than it. A land cell out there sits at
+    /// elevation * ElevationStep, so from elevation 3 up it climbs straight
+    /// through the shelf and hangs over it, showing the grid's raw sawtooth
+    /// outline and the underside of the terrain mesh.
+    ///
+    /// MapBorderX/Z do not cover this. They inset the *region rectangles*, which
+    /// only keeps the chunk centres that seed land away from the boundary; the
+    /// land grown from those centres still spreads outwards to it. That is why
+    /// their own summary promises land "rarely" touches the border. This makes it
+    /// never, which is the property the shelf actually depends on.
+    ///
+    /// A wrapping map has no east or west edge to protect, so only the north and
+    /// south rims are drowned there.
+    /// </summary>
+    private void SinkMapEdge()
+    {
+        if (MapEdgeWaterRings <= 0)
+        {
+            return;
+        }
+
+        int cellCountX = Grid.CellCountXValue;
+        int cellCountZ = Grid.CellCountZValue;
+        for (int z = 0; z < cellCountZ; z++)
+        {
+            bool edgeRow = z < MapEdgeWaterRings || z >= cellCountZ - MapEdgeWaterRings;
+            for (int x = 0; x < cellCountX; x++)
+            {
+                bool edge = edgeRow;
+                if (!Grid.Wrapping)
+                {
+                    edge |= x < MapEdgeWaterRings || x >= cellCountX - MapEdgeWaterRings;
+                }
+                if (!edge)
+                {
+                    continue;
+                }
+
+                HexCell cell = Grid.GetCellByIndex(z * cellCountX + x);
+                // Always normalise the rim's water level, even on cells already
+                // underwater: a river-raised pool on the rim would otherwise keep
+                // standing above the sea, and MarkOcean -- which rightly refuses
+                // to call raised water "ocean" -- could not start its flood there.
+                cell.WaterLevel = WaterLevel;
+                if (cell.Elevation < cell.WaterLevel)
+                {
+                    continue;
+                }
+
+                cell.Elevation = cell.WaterLevel - 1;
+                // Whatever the cell had grown while it was land would otherwise be
+                // left standing in the sea. NormalizeSeabed clears plants and
+                // repaints the terrain, but not these.
+                cell.UrbanLevel = 0;
+                cell.FarmLevel = 0;
+                cell.SpecialIndex = 0;
+            }
         }
     }
 
@@ -1204,7 +1679,7 @@ public partial class HexMapGenerator : Node
                 for (HexDirection d = HexDirection.NE; d <= HexDirection.NW; d++)
                 {
                     HexCell neighbor = cell.GetNeighbor(d);
-                    if (neighbor == null || neighbor.IsUnderwater)
+                    if (neighbor == null)
                     {
                         continue;
                     }
@@ -1233,9 +1708,14 @@ public partial class HexMapGenerator : Node
     }
 
     /// <summary>
-    /// Anything below water is sand or rock, never a land biome. Runs last because
-    /// river-carved lakes submerge cells after their biome was chosen, which would
-    /// otherwise leave grass sitting on a lake bed.
+    /// Everything below water is sand, with nothing growing on it. Runs last
+    /// because river-carved lakes submerge cells after their biome was chosen,
+    /// which would otherwise leave grass sitting on a lake bed.
+    ///
+    /// Sand throughout, rather than rock in the deeps, is a rendering decision as
+    /// much as a terrain one: the water shaders read the seabed through the
+    /// shallows, and a pale uniform floor is what lets the depth gradient show as
+    /// a change in the water rather than as a change in what lies under it.
     /// </summary>
     private void NormalizeSeabed()
     {
@@ -1246,28 +1726,164 @@ public partial class HexMapGenerator : Node
             {
                 continue;
             }
-            if (cell.TerrainTypeIndex != 0 && cell.TerrainTypeIndex != 3)
-            {
-                cell.TerrainTypeIndex = cell.Elevation < 0 ? 3 : 0;
-                cell.PlantLevel = 0;
-            }
+
+            cell.TerrainTypeIndex = 0; // sand
+            cell.PlantLevel = 0;
         }
     }
 
+    /// <summary>How many cells out from a river its valley is graded.</summary>
+    [Export] public int ValleyWidth = 2;
+
+    /// <summary>Elevation steps taken off the cells immediately beside a river.</summary>
+    [Export] public int ValleyDepth = 2;
+
     /// <summary>
-    /// Riverbanks are lusher. Applied after the rivers exist, since the biome pass
-    /// runs before them now.
+    /// Grade the ground around each river so the bank keeps descending past the
+    /// cell the water is in.
+    ///
+    /// StreamBankEase shapes the channel's own cross-section, but it can only
+    /// work within the span V1..V3 -- half a solid edge, fixed by SolidFactor.
+    /// A bank confined to that span is as wide as the constant can make it, and
+    /// the descent still has to arrive at full terrain height by V1, because V1
+    /// is shared with the neighbouring cell and the corner triangulation and
+    /// cannot be moved from the mesh side without tearing the surface.
+    ///
+    /// So the widening is done here instead, as terrain rather than geometry:
+    /// lower the neighbours themselves and V1 comes down with them, legitimately
+    /// and on both sides of the shared edge at once. The mesh is never touched,
+    /// so nothing about the watertightness argument changes.
+    ///
+    /// The drop follows a smoothstep falloff with distance rather than a flat
+    /// amount per ring. A constant drop would terrace the valley -- each ring a
+    /// step, with a visible rim where the grading stops. Smoothstep leaves both
+    /// ends of the profile tangent: it departs the riverside cells gently and
+    /// arrives at untouched terrain gently, so the valley has no rim to find.
+    /// That curve across the rings, plus the concave channel from
+    /// StreamBankEase, is the whole bank shape.
+    ///
+    /// Two things are never lowered. Cells carrying a river keep their elevation,
+    /// because the river's course was solved against those heights and the water
+    /// must still run downhill. And no cell is taken below the river it is being
+    /// graded towards, nor below its own water level -- otherwise the grading
+    /// digs pits beside the channel and floods them, which is how you get lakes
+    /// that the lake passes have already run and cannot clean up.
     /// </summary>
-    private void BoostPlantsAlongRivers()
+    private void CarveRiverValleys()
+    {
+        if (ValleyWidth < 1 || ValleyDepth < 1)
+        {
+            return;
+        }
+
+        var distance = new int[_cellCount];
+        var floor = new int[_cellCount];
+        var frontier = ListPool<HexCell>.Get();
+
+        for (int i = 0; i < _cellCount; i++)
+        {
+            distance[i] = -1;
+            HexCell cell = Grid.GetCellByIndex(i);
+            if (!cell.IsUnderwater && cell.HasRiver)
+            {
+                distance[i] = 0;
+                floor[i] = cell.Elevation;
+                frontier.Add(cell);
+            }
+        }
+
+        for (int head = 0; head < frontier.Count; head++)
+        {
+            HexCell cell = frontier[head];
+            int d = distance[cell.Index];
+            if (d >= ValleyWidth)
+            {
+                continue;
+            }
+
+            for (var dir = HexDirection.NE; dir <= HexDirection.NW; dir++)
+            {
+                HexCell neighbor = cell.GetNeighbor(dir);
+                if (neighbor == null || neighbor.IsUnderwater || neighbor.HasRiver)
+                {
+                    continue;
+                }
+
+                // A cell can touch several rivers at different heights, and the
+                // one BFS happens to reach it from first is not necessarily the
+                // highest. Take the highest, always: clamping to a lower river
+                // would let the grading drop this cell below a different river
+                // running right beside it, leaving that water perched above the
+                // ground next to it with nothing holding it in.
+                if (distance[neighbor.Index] != -1)
+                {
+                    floor[neighbor.Index] = Mathf.Max(floor[neighbor.Index], floor[cell.Index]);
+                    continue;
+                }
+
+                distance[neighbor.Index] = d + 1;
+                floor[neighbor.Index] = floor[cell.Index];
+                frontier.Add(neighbor);
+            }
+        }
+
+        for (int i = 0; i < _cellCount; i++)
+        {
+            int d = distance[i];
+            if (d < 1)
+            {
+                continue;
+            }
+
+            HexCell cell = Grid.GetCellByIndex(i);
+            float t = (float)(d - 1) / ValleyWidth;
+            float falloff = 1f - t * t * (3f - 2f * t);
+            int drop = Mathf.RoundToInt(ValleyDepth * falloff);
+            if (drop < 1)
+            {
+                continue;
+            }
+
+            int limit = Mathf.Max(floor[i], cell.WaterLevel);
+            int target = Mathf.Max(cell.Elevation - drop, limit);
+            if (target < cell.Elevation)
+            {
+                cell.Elevation = target;
+            }
+        }
+
+        ListPool<HexCell>.Add(frontier);
+    }
+
+    /// <summary>
+    /// Keep a river's corridor clear of vegetation.
+    ///
+    /// This used to do the opposite -- riverbanks were made lusher, on the sound
+    /// enough reasoning that water grows things. It reads badly here for a reason
+    /// that has nothing to do with ecology: a river is cut into the ground, and
+    /// the shape of that cut is the most sculpted thing on the map. Standing
+    /// trees along it hide the bank exactly where the eye would otherwise read
+    /// the valley, and a channel whose descent has been carefully eased is worth
+    /// nothing if it is behind a hedge.
+    ///
+    /// Scoped to the cells the water actually crosses. Clearing the neighbours
+    /// too was tried and stripped the valley bare -- a river through open ground
+    /// reads as a canal, and the trees on the surrounding slopes are what give
+    /// the eye the height to judge the cut against.
+    ///
+    /// Applied after the rivers exist, since the biome pass runs before them.
+    /// </summary>
+    private void ClearPlantsAlongRivers()
     {
         for (int i = 0; i < _cellCount; i++)
         {
             HexCell cell = Grid.GetCellByIndex(i);
-            if (!cell.IsUnderwater && cell.HasRiver &&
-                cell.TerrainTypeIndex != 4 && cell.PlantLevel < 3)
+            if (cell.IsUnderwater || !cell.HasRiver)
             {
-                cell.PlantLevel += 1;
+                continue;
             }
+
+            cell.PlantLevel = 0;
         }
     }
 
@@ -1314,33 +1930,74 @@ public partial class HexMapGenerator : Node
             riverOrigins[index] = riverOrigins[lastIndex];
             riverOrigins.RemoveAt(lastIndex);
 
-            if (!origin.HasRiver)
+            if (!origin.HasRiver && IsRiverOriginClear(origin, RiverOriginSpacing))
             {
-                // Spread rivers out: reject origins touching water or another
-                // river, which would otherwise cluster and produce stubs.
-                bool isValidOrigin = true;
-                for (HexDirection d = HexDirection.NE; d <= HexDirection.NW; d++)
-                {
-                    HexCell neighbor = origin.GetNeighbor(d);
-                    if (neighbor != null && (neighbor.HasRiver || neighbor.IsUnderwater))
-                    {
-                        isValidOrigin = false;
-                        break;
-                    }
-                }
-                if (isValidOrigin)
-                {
-                    riverBudget -= CreateRiver(origin);
-                }
+                riverBudget -= CreateRiver(origin);
             }
         }
 
-        if (riverBudget > 0)
+        // Some shortfall is normal and not worth reporting: RiverOriginSpacing
+        // and the budget pull against each other, so the map usually runs out of
+        // legal sources before it runs out of budget. Only say something when the
+        // settings are so far apart that the map is nothing like what was asked
+        // for, and name the knob that is actually binding.
+        int totalBudget = Mathf.RoundToInt(_landCells * RiverPercentage * 0.01f);
+        if (riverBudget * 2 > totalBudget)
         {
-            GD.PushWarning("Failed to use up river budget.");
+            GD.PushWarning(
+                $"Rivers cover {totalBudget - riverBudget} of the {totalBudget} cells " +
+                $"RiverPercentage asked for; RiverOriginSpacing ({RiverOriginSpacing}) " +
+                "left too few legal sources. Lower it or lower RiverPercentage.");
         }
 
         ListPool<HexCell>.Add(riverOrigins);
+    }
+
+    /// <summary>
+    /// True when nothing within <paramref name="radius"/> steps of
+    /// <paramref name="origin"/> disqualifies it as a river source.
+    ///
+    /// Walking the neighbour links outwards, rather than comparing coordinates,
+    /// keeps this correct on wrapping maps without special-casing the seam.
+    /// Note the asymmetry: another river anywhere in the disc rules the cell out,
+    /// but open water only does so immediately adjacent. Pushing the water test
+    /// out to the full radius would forbid river sources anywhere near a coast,
+    /// which on a small or archipelagic map is most of the land.
+    /// </summary>
+    private bool IsRiverOriginClear(HexCell origin, int radius)
+    {
+        _originSpacingDisc.Clear();
+        _originSpacingDisc.Add(origin);
+
+        int ringStart = 0;
+        for (int step = 0; step < radius; step++)
+        {
+            int ringEnd = _originSpacingDisc.Count;
+            for (int i = ringStart; i < ringEnd; i++)
+            {
+                for (HexDirection d = HexDirection.NE; d <= HexDirection.NW; d++)
+                {
+                    HexCell neighbor = _originSpacingDisc[i].GetNeighbor(d);
+                    if (neighbor == null || _originSpacingDisc.Contains(neighbor))
+                    {
+                        continue;
+                    }
+                    if (neighbor.HasRiver || (step == 0 && neighbor.IsUnderwater))
+                    {
+                        return false;
+                    }
+                    _originSpacingDisc.Add(neighbor);
+                }
+            }
+
+            if (ringEnd == _originSpacingDisc.Count)
+            {
+                break; // ran out of map before running out of radius
+            }
+            ringStart = ringEnd;
+        }
+
+        return true;
     }
 
     /// <summary>Run a river downhill from its origin. Returns how many cells it covers.</summary>
@@ -1386,10 +2043,13 @@ public partial class HexMapGenerator : Node
 
                 if (delta < 0)
                 {
-                    // Strongly prefer flowing downhill.
-                    _flowDirections.Add(d);
-                    _flowDirections.Add(d);
-                    _flowDirections.Add(d);
+                    // Prefer flowing downhill. How strongly is what decides river
+                    // length: a steep preference sends the river straight down the
+                    // fall line to the sea, a shallow one lets it wander the flats.
+                    for (int w = 0; w < RiverDownhillBias; w++)
+                    {
+                        _flowDirections.Add(d);
+                    }
                 }
                 // Water has momentum, so avoid sharp turns.
                 if (length == 1 || (d != direction.Next2() && d != direction.Previous2()))
@@ -1484,67 +2144,54 @@ public partial class HexMapGenerator : Node
 
             if (!cell.IsUnderwater)
             {
-                int t = 0;
-                for (; t < TemperatureBands.Length; t++)
-                {
-                    if (temperature < TemperatureBands[t])
-                    {
-                        break;
-                    }
-                }
-                int m = 0;
-                for (; m < MoistureBands.Length; m++)
-                {
-                    if (moisture < MoistureBands[m])
-                    {
-                        break;
-                    }
-                }
-
-                Biome cellBiome = Biomes[t * 4 + m];
-
                 // Rivers don't exist yet at this point; BoostPlantsAlongRivers
                 // thickens their banks once they've been carved.
-
-                cell.TerrainTypeIndex = cellBiome.Terrain;
-                cell.PlantLevel = cellBiome.Plant;
+                ApplyBiome(cell, BiomeAt(temperature, moisture));
             }
             else
             {
-                int terrain;
-                if (cell.Elevation == WaterLevel - 1)
-                {
-                    // Shallow coastal water: is it backed by a cliff?
-                    int cliffs = 0;
-                    for (HexDirection d = HexDirection.NE; d <= HexDirection.NW; d++)
-                    {
-                        HexCell neighbor = cell.GetNeighbor(d);
-                        if (neighbor != null && neighbor.Elevation - cell.WaterLevel > 0)
-                        {
-                            cliffs += 1;
-                        }
-                    }
-
-                    // Everything below the surface is either sand or rock, so a
-                    // cliff-backed shore is rocky and anything gentler is sand.
-                    terrain = cliffs > 0 ? 3 : 0;
-                }
-                else if (cell.Elevation >= WaterLevel)
-                {
-                    terrain = 0; // a lake carved out above sea level
-                }
-                else if (cell.Elevation < 0)
-                {
-                    terrain = 3; // deep ocean floor
-                }
-                else
-                {
-                    terrain = 0; // sandy seabed
-                }
-
-                cell.TerrainTypeIndex = terrain;
+                // The seabed is sand everywhere, at every depth. NormalizeSeabed
+                // enforces that again at the end of generation, once river-carved
+                // lakes have submerged whatever else they were going to.
+                cell.TerrainTypeIndex = 0;
             }
         }
+    }
+
+    /// <summary>
+    /// The biome a temperature/moisture pair falls into. Split out of
+    /// SetTerrainType so that ground uncovered afterwards -- a drained lake bed --
+    /// is clothed by the same lookup rather than by a copy of it that can drift.
+    /// </summary>
+    private Biome BiomeAt(float temperature, float moisture)
+    {
+        int t = 0;
+        for (; t < TemperatureBands.Length; t++)
+        {
+            if (temperature < TemperatureBands[t])
+            {
+                break;
+            }
+        }
+        int m = 0;
+        for (; m < MoistureBands.Length; m++)
+        {
+            if (moisture < MoistureBands[m])
+            {
+                break;
+            }
+        }
+        return Biomes[t * 4 + m];
+    }
+
+    /// <summary>Paint a biome onto a cell, leaving mountain rock and snow alone.</summary>
+    private static void ApplyBiome(HexCell cell, Biome biome)
+    {
+        if (!IsMountain(cell.TerrainTypeIndex))
+        {
+            cell.TerrainTypeIndex = biome.Terrain;
+        }
+        cell.PlantLevel = biome.Plant;
     }
 
     /// <summary>A random cell inside the region, used as a chunk's center.</summary>

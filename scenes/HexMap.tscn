@@ -10,6 +10,27 @@
 [ext_resource type="Script" uid="uid://bwhjuu00hm2b1" path="res://scripts/HexCellTooltip.cs" id="8_f1nq5"]
 [ext_resource type="Script" uid="uid://b5i7y7ekafqu7" path="res://scripts/FpsCounter.cs" id="9_70kdl"]
 
+[sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_70kdl"]
+sky_top_color = Color(0.24, 0.52, 0.85, 1)
+sky_horizon_color = Color(0.68, 0.78, 0.86, 1)
+ground_bottom_color = Color(0.22, 0.2, 0.18, 1)
+ground_horizon_color = Color(0.68, 0.78, 0.86, 1)
+
+[sub_resource type="Sky" id="Sky_5aq7q"]
+sky_material = SubResource("ProceduralSkyMaterial_70kdl")
+
+[sub_resource type="Environment" id="Environment_3rkbx"]
+background_mode = 1
+background_color = Color(0.55, 0.72, 0.85, 1)
+sky = SubResource("Sky_5aq7q")
+ambient_light_source = 2
+ambient_light_color = Color(0.55, 0.72, 0.85, 1)
+ambient_light_energy = 0.3
+reflected_light_source = 1
+tonemap_mode = 2
+tonemap_exposure = 0.8
+tonemap_white = 3.0
+
 [node name="HexMap" type="Node3D" unique_id=2046321642]
 
 [node name="HexGrid" type="Node3D" parent="." unique_id=1681550808]
@@ -17,6 +38,8 @@ script = ExtResource("1_ukavp")
 
 [node name="DirectionalLight3D" type="DirectionalLight3D" parent="." unique_id=602893812]
 transform = Transform3D(0.81915206, 0.43938506, -0.36868784, 0, 0.64278764, 0.76604444, 0.57357645, -0.62750685, 0.5265408, 0, 0, 0)
+light_color = Color(1, 0.96, 0.9, 1)
+light_energy = 1.0
 shadow_enabled = true
 
 [node name="HexMapEditor" type="Node" parent="." unique_id=100169917]
@@ -58,3 +81,6 @@ script = ExtResource("8_f1nq5")
 
 [node name="FpsCounter" type="Node" parent="." unique_id=1355097146]
 script = ExtResource("9_70kdl")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=143903282]
+environment = SubResource("Environment_3rkbx")

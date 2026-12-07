@@ -41,6 +41,78 @@ vec3 SceneWorldPosAt(sampler2D depthTex, vec2 uv, mat4 invProjection, mat4 invVi
 	return (invView * vec4(view.xyz, 1.0)).xyz;
 }
 
+// Vertical thickness of the water column standing over the bed at a screen
+// position -- the argument the absorption below actually wants. Reading the
+// depth straight out of SceneDepthAt instead measures along the view ray, which
+// is longer at grazing angles, so the water would deepen in colour whenever the
+// camera tilted toward the horizon.
+float WaterThickness(
+	sampler2D depthTex, vec2 uv, mat4 invProjection, mat4 invView, float surfaceY
+) {
+	return max(0.0, surfaceY - SceneWorldPosAt(depthTex, uv, invProjection, invView).y);
+}
+
+// The one way standing water turns a bed colour and an absorption into a
+// surface colour.
+//
+// Four meshes draw the same body of standing water and meet along shared edges:
+// Water (open sea), WaterShore (the beach strip), Estuary (a river mouth's fan),
+// and River's mouth quads, which lie on top of the estuary and dissolve into it.
+// Any difference in how two of them shade the *same* water at the *same* depth
+// traces their shared edge as a visible band -- which is why this lives here and
+// not as a hand-copied expression in each file. It had drifted into two
+// structurally different formulas: this one, and a plain lerp that kept 82% of
+// the shallow colour even in clear water, which drew every river mouth as a pale
+// polygon sitting on top of the sea.
+//
+// Beer-Lambert in spirit: what reaches the eye from the bed is the bed's own
+// light tinted by the water it climbed through, and what replaces it as the
+// column thickens is the water's own scattered colour.
+vec3 SeaBody(vec3 bed, vec3 shallow, vec3 deep, float absorbed) {
+	vec3 tint = mix(shallow, deep, absorbed);
+	return mix(bed * tint, tint, absorbed);
+}
+
+// Schlick: near-transparent looking straight down, near-mirror at a grazing
+// angle. Shared for the same reason as SeaBody -- two meshes reflecting the sky
+// on different curves step against each other along the edge they share.
+float SeaFresnel(vec3 normal, vec3 view) {
+	return 0.02 + 0.98 * pow(1.0 - clamp(dot(normal, view), 0.0, 1.0), 5.0);
+}
+
+// The sky a water surface hands back, as a function of where the reflected ray
+// actually points.
+//
+// A single flat constant is most of what makes stylised water read as coloured
+// plastic: it gives the surface one reflection colour no matter which way the
+// swell tilts it, so the waves show up only in the specular and the body stays
+// dead even. A real surface returns the pale glare along the horizon, where the
+// eye is looking the long way through the atmosphere, and the deeper blue
+// straight up -- and because a wave face swings the reflected ray between those
+// two, that difference is what makes a swell read as a swell in the colour.
+//
+// The horizon tint is derived from the one sky colour instead of taking a second
+// uniform, so the four meshes sharing this water have nothing extra to keep in
+// step. `worldNormal` and `worldView` must both be world space: NORMAL and VIEW
+// inside a fragment are view space, and reflecting those gives a ray whose y is
+// "up on the screen" rather than up in the world, which swings the whole sea's
+// reflection around as the camera orbits.
+vec3 SeaSky(vec3 sky, vec3 worldNormal, vec3 worldView) {
+	vec3 reflected = reflect(-worldView, worldNormal);
+	float up = clamp(reflected.y, 0.0, 1.0);
+	vec3 horizon = mix(sky, vec3(1.0), 0.45);
+	return mix(horizon, sky, pow(up, 0.5));
+}
+
+// Optical translucency looking into the back of a wave: the light that entered
+// the far side of the crest and scattered its way through. Dies off as the water
+// thickens, because a deep column re-absorbs it before it can leave.
+vec3 SeaScatter(vec3 shallow, vec3 normal, vec3 view, float absorbed) {
+	const vec3 SUN = vec3(0.3, 0.8, 0.4);
+	float toward = max(0.0, dot(view, -(normal + SUN * 0.4)));
+	return shallow * 0.22 * pow(toward, 3.0) * (1.0 - absorbed * 0.6);
+}
+
 // Multi-octave height field. Three layers drifting on different headings, so the
 // interference keeps moving instead of scrolling as one sheet.
 float WaveHeight(vec2 worldXZ, sampler2D noiseTex, float t) {
@@ -160,11 +232,42 @@ vec3 FacetNormal(
 // Crest mask for sparkle and whitecaps. Deliberately noise-only: driving this
 // with a world-space sine, as an earlier version did, lays visible diagonal
 // stripes across the whole sea.
-float Waves(vec2 worldXZ, sampler2D noiseTex, float t) {
-	vec2 uv1 = worldXZ * (3.1 * TILING_SCALE) + vec2(t * 0.05, t * 0.07);
-	vec2 uv2 = worldXZ * (5.7 * TILING_SCALE) + vec2(-t * 0.06, t * 0.03);
-	float crest = texture(noiseTex, uv1).b * 0.6 + texture(noiseTex, uv2).a * 0.4;
-	return smoothstep(0.62, 0.80, crest);
+//
+// The sampling frequencies matter far more than they look. The shared noise
+// texture is two octaves of Perlin at frequency 0.01 (HexMetrics.cs), so its
+// maxima sit on Perlin's own axis-aligned lattice roughly every 100 texels --
+// and a crest mask has to threshold high up the range, which keeps *only* those
+// maxima. Sampled as coarsely as this once was (3.1 and 5.7, putting a lattice
+// cell over 7 world units across, wider than half a hex) the survivors were big,
+// soft, axis-aligned blobs: the square white patches that drifted across the
+// open sea in a grid. Sampling several times finer, and summing three lattices
+// that share no period, leaves speckle whose shape comes from the interference
+// rather than from any one lattice.
+//
+// The scales stay integer multiples of TILING_SCALE, and the frame is never
+// rotated: both are required for the sampling to repeat exactly once per chunk,
+// which is what lets a wrapping map teleport a chunk column without its water
+// visibly shifting.
+//
+// `viewDepth` is distance from the camera. The finest octave is well under a
+// world unit and the noise texture carries no mipmaps, so past some range it
+// falls below a pixel and would crawl; it fades out instead -- which is also
+// what real whitecaps do to the eye.
+float Waves(vec2 worldXZ, sampler2D noiseTex, float t, float viewDepth) {
+	vec2 uv1 = worldXZ * (13.0 * TILING_SCALE) + vec2(t * 0.05, t * 0.07);
+	vec2 uv2 = worldXZ * (23.0 * TILING_SCALE) + vec2(-t * 0.06, t * 0.03);
+	vec2 uv3 = worldXZ * (41.0 * TILING_SCALE) + vec2(t * 0.09, -t * 0.04);
+	float crest = texture(noiseTex, uv1).b * 0.42
+		+ texture(noiseTex, uv2).a * 0.33
+		+ texture(noiseTex, uv3).r * 0.25;
+
+	// Averaging three independent noises pulls the distribution in towards 0.5.
+	// Left alone, a threshold that used to sit near the top of one noise's range
+	// would now sit far out in a much narrower tail and pass almost nothing, so
+	// the sea would lose its sparkle entirely rather than gain finer sparkle.
+	crest = 0.5 + (crest - 0.5) * 1.3;
+
+	return smoothstep(0.62, 0.80, crest) * (1.0 - smoothstep(90.0, 220.0, viewDepth));
 }
 
 // Coastal foam, driven by the shore gradient carried in the mesh UVs.
@@ -180,16 +283,43 @@ float Foam(float shore, vec2 worldXZ, sampler2D noiseTex, float t) {
 
 	// Lace of foam cells breaking up the outer edge of the surf, so the band
 	// dissolves into the water instead of ending on a clean arc.
-	float lace = smoothstep(0.48, 0.78, noise.g) * shore;
+	//
+	// Gated on the shore gradient alone, as this was, it fired anywhere in the
+	// strip the noise happened to peak -- and at 3.0 * TILING_SCALE this noise's
+	// features are around seven world units across, so that scattered big soft
+	// white blobs across open shore water with no beach anywhere near them.
+	// Confining it to the approach to the band, and sampling it finer, is what
+	// its own description above always claimed it did.
+	vec2 laceUV = worldXZ * (7.0 * TILING_SCALE) + vec2(-t * 0.03, t * 0.02);
+	float lace_zone = smoothstep(0.46, 0.80, shore) * (1.0 - smoothstep(0.88, 1.0, shore));
+	float lace = smoothstep(0.52, 0.80, texture(noiseTex, laceUV).g) * lace_zone;
 
 	// The band has to hug the beach. Widening it to cover the whole shore strip
 	// swallows small lakes whole -- a one-cell lake is *all* shore strip, so it
 	// comes out as a solid white blob. The pale ring this used to leave between
 	// the water and the surf is handled by min_absorption in the water shaders,
 	// not by drowning the gap in foam.
-	float band = smoothstep(0.68, 0.93, shore);
+	//
+	// The ramp is deliberately long and the floor below deliberately low: a short
+	// ramp at high opacity is what made the surf read as a hard painted rim
+	// around the coast rather than as water losing itself in sand.
+	float band = smoothstep(0.64, 0.97, shore);
 
-	return clamp(max(band * 0.55, max(surge * band, lace * 0.45)), 0.0, 1.0);
+	// Vary the band's strength *along* the coast. At a constant weight it traces
+	// the waterline at one even opacity, which on this map means a crisp white
+	// stroke around the outline of every hex -- the surf ends up reading as a
+	// cartoon border drawn on the land rather than as water breaking against it.
+	// Sampling on world position rather than on `shore` is what makes the
+	// variation run along the shoreline instead of banding across it.
+	vec2 alongUV = worldXZ * (1.7 * TILING_SCALE) + vec2(t * 0.011, -t * 0.014);
+	float along = texture(noiseTex, alongUV).b;
+	band *= 0.38 + 0.62 * smoothstep(0.28, 0.72, along);
+
+	// The surge is capped too. Left at full weight while the band's own floor was
+	// lowered, it became the brightest thing on the coast by itself: wherever its
+	// sine peaked near the waterline it reached pure white, which put a crisp
+	// bright ring back around every lake that the softened band had just removed.
+	return clamp(max(band * 0.42, max(surge * band * 0.72, lace * 0.38)), 0.0, 1.0);
 }
 
 // Foam where the water surface meets geometry poking through it. `foamDist` must

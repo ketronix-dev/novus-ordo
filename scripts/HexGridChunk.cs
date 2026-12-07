@@ -99,6 +99,7 @@ public partial class HexGridChunk : Node3D
         _terrain = new HexMesh
         {
             UseCollider = true, UseCellData = true, SmoothNormals = true, ApplyMountainRise = true,
+            ApplyGroundRelief = true,
         };
         AddChild(_terrain);
         _terrain.MaterialOverride = _terrainMaterial;
@@ -106,7 +107,7 @@ public partial class HexGridChunk : Node3D
         _rivers = new HexMesh
         {
             UseCollider = false, UseCellData = true, UseUv = true, UseUv2 = true,
-            ApplyMountainRise = true,
+            ApplyMountainRise = true, ApplyGroundRelief = true,
         };
         AddChild(_rivers);
         _rivers.MaterialOverride = _riverMaterial;
@@ -114,6 +115,7 @@ public partial class HexGridChunk : Node3D
         _roads = new HexMesh
         {
             UseCollider = false, UseCellData = true, UseUv = true, ApplyMountainRise = true,
+            ApplyGroundRelief = true,
         };
         AddChild(_roads);
         _roads.MaterialOverride = _roadMaterial;
@@ -309,9 +311,11 @@ public partial class HexGridChunk : Node3D
         // point at the cell's center. Only a dry cell has an actual streambed.
         if (cell.HasRiver && !cell.IsUnderwater)
         {
+            e.V1.Y = CornerY(cell, direction, e.V1.Y);
+            e.V5.Y = CornerY(cell, direction.Next(), e.V5.Y);
             if (cell.HasRiverThroughEdge(direction))
             {
-                e.V3.Y = cell.StreamBedY;
+                e.CarveStreamBed(cell.StreamBedY, cell.RiverSurfaceY);
                 if (cell.HasRiverBeginOrEnd)
                 {
                     TriangulateWithRiverBeginOrEnd(direction, cell, center, e);
@@ -392,6 +396,21 @@ public partial class HexGridChunk : Node3D
                 _water.AddTriangle(c2, e2, c2 + HexMetrics.GetWaterBridge(direction.Next()));
                 indices.Z = nextNeighbor.Index;
                 _water.AddTriangleCellData(indices, Color1, Color2, Color3);
+            }
+        }
+        else if (neighbor == null)
+        {
+            Vector3 bridge = HexMetrics.GetWaterBridge(direction);
+            Vector3 e1 = c1 + bridge;
+            Vector3 e2 = c2 + bridge;
+            _water.AddQuad(c1, c2, e1, e2);
+            _water.AddQuadCellData(indices, Color1, Color1);
+
+            HexCell nextNeighbor = cell.GetNeighbor(direction.Next());
+            if (nextNeighbor == null || nextNeighbor.IsUnderwater)
+            {
+                _water.AddTriangle(c2, e2, c2 + HexMetrics.GetWaterBridge(direction.Next()));
+                _water.AddTriangleCellData(indices, Color1, Color1, Color1);
             }
         }
     }
@@ -481,16 +500,30 @@ public partial class HexGridChunk : Node3D
 
     private void TriangulateEstuary(EdgeVertices e1, EdgeVertices e2, bool incomingRiver, Vector3 indices)
     {
-        _waterShore.AddTriangle(e2.V1, e1.V2, e1.V1);
-        _waterShore.AddTriangle(e2.V5, e1.V5, e1.V4);
-        _waterShore.AddTriangleUV(new Vector2(0f, 1f), new Vector2(0f, 0f), new Vector2(0f, 0f));
-        _waterShore.AddTriangleUV(new Vector2(0f, 1f), new Vector2(0f, 0f), new Vector2(0f, 0f));
-        _waterShore.AddTriangleCellData(indices, Color2, Color1, Color1);
-        _waterShore.AddTriangleCellData(indices, Color2, Color1, Color1);
+        e1.V1 = HexMetrics.Perturb(e1.V1);
+        e1.V2 = HexMetrics.Perturb(e1.V2);
+        e1.V3 = HexMetrics.Perturb(e1.V3);
+        e1.V4 = HexMetrics.Perturb(e1.V4);
+        e1.V5 = HexMetrics.Perturb(e1.V5);
 
-        _estuaries.AddQuad(e2.V1, e1.V2, e2.V2, e1.V3);
-        _estuaries.AddTriangle(e1.V3, e2.V2, e2.V4);
-        _estuaries.AddQuad(e1.V3, e1.V4, e2.V4, e2.V5);
+        e2.V1 = HexMetrics.Perturb(e2.V1); e2.V1.Y += HexMetrics.MountainRise(e2.V1);
+        e2.VA3 = HexMetrics.Perturb(e2.VA3); e2.VA3.Y += HexMetrics.MountainRise(e2.VA3);
+        e2.V2 = HexMetrics.Perturb(e2.V2); e2.V2.Y += HexMetrics.MountainRise(e2.V2);
+        e2.V3 = HexMetrics.Perturb(e2.V3); e2.V3.Y += HexMetrics.MountainRise(e2.V3);
+        e2.V4 = HexMetrics.Perturb(e2.V4); e2.V4.Y += HexMetrics.MountainRise(e2.V4);
+        e2.VB3 = HexMetrics.Perturb(e2.VB3); e2.VB3.Y += HexMetrics.MountainRise(e2.VB3);
+        e2.V5 = HexMetrics.Perturb(e2.V5); e2.V5.Y += HexMetrics.MountainRise(e2.V5);
+
+        _waterShore.AddQuadUnperturbed(e1.V1, e1.V2, e2.V1, e2.VA3);
+        _waterShore.AddQuadUnperturbed(e1.V4, e1.V5, e2.VB3, e2.V5);
+        _waterShore.AddQuadUV(0f, 0f, 0f, 1f);
+        _waterShore.AddQuadUV(0f, 0f, 0f, 1f);
+        _waterShore.AddQuadCellData(indices, Color1, Color2);
+        _waterShore.AddQuadCellData(indices, Color1, Color2);
+
+        _estuaries.AddQuadUnperturbed(e2.VA3, e1.V2, e2.V2, e1.V3);
+        _estuaries.AddTriangleUnperturbed(e1.V3, e2.V2, e2.V4);
+        _estuaries.AddQuadUnperturbed(e1.V3, e1.V4, e2.V4, e2.VB3);
 
         _estuaries.AddQuadUV(new Vector2(0f, 1f), new Vector2(0f, 0f), new Vector2(1f, 1f), new Vector2(0f, 0f));
         _estuaries.AddTriangleUV(new Vector2(0f, 0f), new Vector2(1f, 1f), new Vector2(1f, 1f));
@@ -498,7 +531,7 @@ public partial class HexGridChunk : Node3D
 
         _estuaries.AddQuadCellData(indices, Color2, Color1, Color2, Color1);
         _estuaries.AddTriangleCellData(indices, Color1, Color2, Color2);
-        _estuaries.AddQuadCellData(indices, Color1, Color2);
+        _estuaries.AddQuadCellData(indices, Color1, Color1, Color2, Color2);
 
         if (incomingRiver)
         {
@@ -585,24 +618,47 @@ public partial class HexGridChunk : Node3D
             centerR = center;
         }
         center = centerL.Lerp(centerR, 0.5f);
+        centerL.Y = centerR.Y = cell.RiverSurfaceY - 0.3f;
 
         var m = new EdgeVertices(
             centerL.Lerp(e.V1, 0.5f),
             centerR.Lerp(e.V5, 0.5f),
-            1f / 6f);
-        m.V3.Y = center.Y = e.V3.Y;
+            (8f * HexMetrics.ChannelHalfWidth - 1f) / 6f);
+        // The inner ring needs the same eased profile as the edge, or the bank is
+        // smoothed only on its outer half and re-forms a crease further in.
+        center.Y = e.V3.Y;
+        m.CarveStreamBed(e.V3.Y, cell.RiverSurfaceY);
 
         var indices = new Vector3(cell.Index, cell.Index, cell.Index);
         TriangulateEdgeStrip(m, Color1, cell.Index, e, Color1, cell.Index);
 
-        _terrain.AddTriangle(centerL, m.V1, m.V2);
+        // This fan walks the m ring by hand instead of going through
+        // TriangulateEdgeFan, because the channel splits it around centerL and
+        // centerR. That means it has to be kept in step with the edge helpers by
+        // hand too: the strip above joins this ring to e across all seven
+        // points, so leaving VA and VB out here would hand the same ring seven
+        // vertices on one side and five on the other, and the bank would split
+        // along its whole length.
+        _terrain.AddTriangle(centerL, m.V1, m.VA);
+        _terrain.AddTriangle(centerL, m.VA, m.VA2);
+        _terrain.AddTriangle(centerL, m.VA2, m.VA3);
+        _terrain.AddTriangle(centerL, m.VA3, m.V2);
         _terrain.AddQuad(centerL, center, m.V2, m.V3);
         _terrain.AddQuad(center, centerR, m.V3, m.V4);
-        _terrain.AddTriangle(centerR, m.V4, m.V5);
-        _terrain.AddTriangleCellData(indices, Color1);
+        _terrain.AddTriangle(centerR, m.V4, m.VB3);
+        _terrain.AddTriangle(centerR, m.VB3, m.VB2);
+        _terrain.AddTriangle(centerR, m.VB2, m.VB);
+        _terrain.AddTriangle(centerR, m.VB, m.V5);
+        for (int i = 0; i < 4; i++)
+        {
+            _terrain.AddTriangleCellData(indices, Color1);
+        }
         _terrain.AddQuadCellData(indices, Color1);
         _terrain.AddQuadCellData(indices, Color1);
-        _terrain.AddTriangleCellData(indices, Color1);
+        for (int i = 0; i < 4; i++)
+        {
+            _terrain.AddTriangleCellData(indices, Color1);
+        }
 
         if (!cell.IsUnderwater)
         {
@@ -615,10 +671,14 @@ public partial class HexGridChunk : Node3D
 
     private void TriangulateWithRiverBeginOrEnd(HexDirection direction, HexCell cell, Vector3 center, EdgeVertices e)
     {
+        center.Y = cell.RiverSurfaceY - 0.3f;
         var m = new EdgeVertices(
             center.Lerp(e.V1, 0.5f),
             center.Lerp(e.V5, 0.5f));
-        m.V3.Y = e.V3.Y;
+        // Eased like every other channel cross-section; see CarveStreamBed. The
+        // river-surface pass below overwrites V2/V4 with RiverSurfaceY for its own
+        // quad, so easing them here only shapes the terrain.
+        m.CarveStreamBed(e.V3.Y, cell.RiverSurfaceY);
 
         TriangulateEdgeStrip(m, Color1, cell.Index, e, Color1, cell.Index);
         TriangulateEdgeFan(center, m, cell.Index);
@@ -650,6 +710,8 @@ public partial class HexGridChunk : Node3D
 
     private void TriangulateAdjacentToRiver(HexDirection direction, HexCell cell, Vector3 center, EdgeVertices e)
     {
+        center.Y = cell.RiverSurfaceY - 0.3f;
+
         if (cell.HasRoads)
         {
             TriangulateRoadAdjacentToRiver(direction, cell, center, e);
@@ -788,6 +850,16 @@ public partial class HexGridChunk : Node3D
         }
     }
 
+    private static float CornerY(HexCell cell, HexDirection second, float baseY)
+    {
+        if (cell.HasRiver && !cell.IsUnderwater &&
+            cell.HasRiverThroughEdge(second) && cell.HasRiverThroughEdge(second.Previous()))
+        {
+            return Mathf.Min(baseY, cell.RiverSurfaceY + 0.35f);
+        }
+        return baseY;
+    }
+
     private void TriangulateConnection(HexDirection direction, HexCell cell, EdgeVertices e1)
     {
         HexCell neighbor = cell.GetNeighbor(direction);
@@ -799,6 +871,8 @@ public partial class HexGridChunk : Node3D
         Vector3 bridge = HexMetrics.GetBridge(direction);
         bridge.Y = neighbor.Position.Y - cell.Position.Y;
         var e2 = new EdgeVertices(e1.V1 + bridge, e1.V5 + bridge);
+        e2.V1.Y = CornerY(neighbor, direction.Opposite().Next(), neighbor.Position.Y);
+        e2.V5.Y = CornerY(neighbor, direction.Opposite(), neighbor.Position.Y);
 
         bool hasRiver = cell.HasRiverThroughEdge(direction);
         bool hasRoad = cell.HasRoadThroughEdge(direction);
@@ -813,7 +887,7 @@ public partial class HexGridChunk : Node3D
             // the coast, visible through the transparent water.
             if (!neighbor.IsUnderwater)
             {
-                e2.V3.Y = neighbor.StreamBedY;
+                e2.CarveStreamBed(neighbor.StreamBedY, neighbor.RiverSurfaceY);
             }
             var riverIndices = new Vector3(cell.Index, neighbor.Index, cell.Index);
 
@@ -821,9 +895,9 @@ public partial class HexGridChunk : Node3D
             {
                 if (!neighbor.IsUnderwater)
                 {
-                    TriangulateRiverQuad(
+                    TriangulateRiverSlope(
                         e1.V2, e1.V4, e2.V2, e2.V4,
-                        cell.RiverSurfaceY, neighbor.RiverSurfaceY, 0.8f,
+                        cell.RiverSurfaceY, neighbor.RiverSurfaceY,
                         cell.HasIncomingRiver && cell.IncomingRiver == direction,
                         riverIndices, RiverSeaBlend(cell), RiverSeaBlend(neighbor));
                 }
@@ -884,7 +958,7 @@ public partial class HexGridChunk : Node3D
         if (direction <= HexDirection.E && nextNeighbor != null)
         {
             Vector3 v5 = e1.V5 + HexMetrics.GetBridge(direction.Next());
-            v5.Y = nextNeighbor.Position.Y;
+            v5.Y = CornerY(nextNeighbor, direction.Next().Opposite().Next(), nextNeighbor.Position.Y);
 
             if (cell.Elevation <= neighbor.Elevation)
             {
@@ -1060,32 +1134,44 @@ public partial class HexGridChunk : Node3D
 
     private void TriangulateEdgeFan(Vector3 center, EdgeVertices edge, float index)
     {
-        _terrain.AddTriangle(center, edge.V1, edge.V2);
+        _terrain.AddTriangle(center, edge.V1, edge.VA);
+        _terrain.AddTriangle(center, edge.VA, edge.VA2);
+        _terrain.AddTriangle(center, edge.VA2, edge.VA3);
+        _terrain.AddTriangle(center, edge.VA3, edge.V2);
         _terrain.AddTriangle(center, edge.V2, edge.V3);
         _terrain.AddTriangle(center, edge.V3, edge.V4);
-        _terrain.AddTriangle(center, edge.V4, edge.V5);
+        _terrain.AddTriangle(center, edge.V4, edge.VB3);
+        _terrain.AddTriangle(center, edge.VB3, edge.VB2);
+        _terrain.AddTriangle(center, edge.VB2, edge.VB);
+        _terrain.AddTriangle(center, edge.VB, edge.V5);
 
         var indices = new Vector3(index, index, index);
-        _terrain.AddTriangleCellData(indices, Color1);
-        _terrain.AddTriangleCellData(indices, Color1);
-        _terrain.AddTriangleCellData(indices, Color1);
-        _terrain.AddTriangleCellData(indices, Color1);
+        for (int i = 0; i < 10; i++)
+        {
+            _terrain.AddTriangleCellData(indices, Color1);
+        }
     }
 
     private void TriangulateEdgeStrip(
         EdgeVertices e1, Color w1, float index1,
         EdgeVertices e2, Color w2, float index2, bool hasRoad = false)
     {
-        _terrain.AddQuad(e1.V1, e1.V2, e2.V1, e2.V2);
+        _terrain.AddQuad(e1.V1, e1.VA, e2.V1, e2.VA);
+        _terrain.AddQuad(e1.VA, e1.VA2, e2.VA, e2.VA2);
+        _terrain.AddQuad(e1.VA2, e1.VA3, e2.VA2, e2.VA3);
+        _terrain.AddQuad(e1.VA3, e1.V2, e2.VA3, e2.V2);
         _terrain.AddQuad(e1.V2, e1.V3, e2.V2, e2.V3);
         _terrain.AddQuad(e1.V3, e1.V4, e2.V3, e2.V4);
-        _terrain.AddQuad(e1.V4, e1.V5, e2.V4, e2.V5);
+        _terrain.AddQuad(e1.V4, e1.VB3, e2.V4, e2.VB3);
+        _terrain.AddQuad(e1.VB3, e1.VB2, e2.VB3, e2.VB2);
+        _terrain.AddQuad(e1.VB2, e1.VB, e2.VB2, e2.VB);
+        _terrain.AddQuad(e1.VB, e1.V5, e2.VB, e2.V5);
 
         var indices = new Vector3(index1, index2, index1);
-        _terrain.AddQuadCellData(indices, w1, w2);
-        _terrain.AddQuadCellData(indices, w1, w2);
-        _terrain.AddQuadCellData(indices, w1, w2);
-        _terrain.AddQuadCellData(indices, w1, w2);
+        for (int i = 0; i < 10; i++)
+        {
+            _terrain.AddQuadCellData(indices, w1, w2);
+        }
 
         if (hasRoad)
         {
@@ -1214,6 +1300,42 @@ public partial class HexGridChunk : Node3D
     }
 
     /// <summary>A waterfall clipped to end exactly at the water surface it drops into.</summary>
+    private void TriangulateRiverSlope(
+        Vector3 a1, Vector3 a2, Vector3 b1, Vector3 b2,
+        float y1, float y2, bool reversed, Vector3 indices,
+        float seaBlend1, float seaBlend2)
+    {
+        a1.Y = a2.Y = y1;
+        b1.Y = b2.Y = y2;
+        Vector3 p1 = a1;
+        Vector3 p2 = a2;
+        float ph = 0f;
+        for (int i = 1; i <= HexMetrics.TerraceSteps; i++)
+        {
+            Vector3 q1 = HexMetrics.TerraceLerp(a1, b1, i);
+            Vector3 q2 = HexMetrics.TerraceLerp(a2, b2, i);
+            float h = i * HexMetrics.HorizontalTerraceStepSize;
+            _rivers.AddQuad(p1, p2, q1, q2);
+            if (reversed)
+            {
+                _rivers.AddQuadUV(1f, 0f, 0f - 0.2f * ph, 0f - 0.2f * h);
+            }
+            else
+            {
+                _rivers.AddQuadUV(0f, 1f, 0.8f + 0.2f * ph, 0.8f + 0.2f * h);
+            }
+            _rivers.AddQuadCellData(indices, Color1, Color2);
+            float pb = Mathf.Lerp(seaBlend1, seaBlend2, ph);
+            float qb = Mathf.Lerp(seaBlend1, seaBlend2, h);
+            _rivers.AddQuadUV2(
+                new Vector2(pb, 0f), new Vector2(pb, 0f),
+                new Vector2(qb, 0f), new Vector2(qb, 0f));
+            p1 = q1;
+            p2 = q2;
+            ph = h;
+        }
+    }
+
     private void TriangulateWaterfallInWater(
         Vector3 v1, Vector3 v2, Vector3 v3, Vector3 v4,
         float y1, float y2, float waterY, Vector3 indices, float seaBlend1)
@@ -1224,9 +1346,10 @@ public partial class HexGridChunk : Node3D
         v2 = HexMetrics.Perturb(v2);
         v3 = HexMetrics.Perturb(v3);
         v4 = HexMetrics.Perturb(v4);
-        float t = (waterY - y2) / (y1 - y2);
-        v3 = v3.Lerp(v1, t);
-        v4 = v4.Lerp(v2, t);
+        v1.Y += HexMetrics.GroundRelief(v1);
+        v2.Y += HexMetrics.GroundRelief(v2);
+        v3 = v3.Lerp(v1, (waterY - y2) / (v1.Y - y2));
+        v4 = v4.Lerp(v2, (waterY - y2) / (v2.Y - y2));
         _rivers.AddQuadUnperturbed(v1, v2, v3, v4);
         _rivers.AddQuadUV(0f, 1f, 0.8f, 1f);
         _rivers.AddQuadCellData(indices, Color1, Color2);

@@ -3,24 +3,53 @@ using Godot;
 namespace NovusOrdo;
 
 /// <summary>
-/// A decorative stone frame around the map, in the spirit of an old chart's
-/// border. It sits slightly on top of the outermost cells, which hides the
-/// ragged staggered edge of the hex grid, and rises just above the water so the
-/// sea reads as being held in a basin while mountains still stand over it.
+/// The edge of the world: a broad, low shelf of deep water around the map,
+/// closed by a slim gilt line where it meets the land.
+///
+/// It still does the one structural job the old frame did -- it laps over the
+/// outermost cells, hiding the ragged staggered edge of the hex grid, and stands
+/// a little above the water so the sea is held rather than spilling off into
+/// nothing. What changed is what that reads as. Built tall (its top stood at 26,
+/// three and a half times the water's own surface) and finished in near-black
+/// obsidian, it was a wall: from the usual camera angle its top face filled the
+/// border of the screen as a flat black band, and the map looked like something
+/// sitting in a box.
+///
+/// Low and wide instead, in warm dark board, the same geometry reads as the
+/// mount a chart is laid on -- and the brass line along its inner edge does the
+/// framing on its own, the way the neat line of an engraved chart does. Corner
+/// markers are small for the same reason: they should register as a
+/// cartographer's flourish, not as four pillars.
+///
+/// It must not be coloured like water. Its top sits above the water surface by
+/// necessity -- that is how it hides the ragged outer edge of the water mesh --
+/// so a sea-coloured shelf reads as water standing a step higher than the sea
+/// beside it, which looks like water in the wrong place rather than like a
+/// border. See EnsureMaterials.
 ///
 /// Purely cosmetic: no cell data, no fog, nothing else depends on it. A wrapping
 /// map has no east/west edge to frame, so it is simply left empty in that case.
 /// </summary>
 public partial class HexMapBorder : Node3D
 {
-    /// <summary>Thickness of the rail, in world units (a cell is ~17 wide).</summary>
-    [Export] public float RailWidth = 16f;
+    /// <summary>
+    /// Width of the shelf, in world units (a cell is ~17 wide). Must stay at or
+    /// above the overlap computed in Build (~14) or the shelf stops short of the
+    /// grid's visual extent and daylight shows between it and the terrain. Wide
+    /// is the point: this is the open sea running out past the map, and a narrow
+    /// version of it goes back to reading as a kerb.
+    /// </summary>
+    [Export] public float RailWidth = 34f;
 
-    /// <summary>Top of the rail. Default clears the default water surface (7.5).</summary>
-    [Export] public float RailTop = 11f;
+    /// <summary>
+    /// Top of the shelf. Only just clears the default water surface (7.5): high
+    /// enough to hold the sea in and bury the ragged grid edge, low enough that
+    /// coastal land stands over it as a headland instead of being walled off.
+    /// </summary>
+    [Export] public float RailTop = 9f;
 
     /// <summary>Bottom of the rail. Default reaches below the lowest terrain (-6).</summary>
-    [Export] public float RailBottom = -9f;
+    [Export] public float RailBottom = -12f;
 
     /// <summary>
     /// Safety margin on top of the overlap computed from the grid metrics, in
@@ -28,18 +57,18 @@ public partial class HexMapBorder : Node3D
     /// </summary>
     [Export] public float ExtraOverlap = 1f;
 
-    /// <summary>Extra height and girth of the corner posts.</summary>
-    [Export] public float CornerBonus = 4f;
+    /// <summary>Extra height and girth of the corner markers.</summary>
+    [Export] public float CornerBonus = 1.6f;
 
-    /// <summary>Height of the raised lip running along the rail's inner edge.</summary>
-    [Export] public float TrimRise = 2.5f;
+    /// <summary>Height of the gilt line running along the shelf's inner edge.</summary>
+    [Export] public float TrimRise = 0.7f;
 
     /// <summary>
     /// How far the lip stands proud of the rail's inner face. Must stay above
     /// zero: flush faces would be coplanar with the rail and z-fight, which
     /// shows up as flickering while the camera moves.
     /// </summary>
-    [Export] public float TrimProud = 0.8f;
+    [Export] public float TrimProud = 0.5f;
 
     private static StandardMaterial3D _railMaterial;
     private static StandardMaterial3D _postMaterial;
@@ -107,12 +136,14 @@ public partial class HexMapBorder : Node3D
         AddBar(new Vector3(RailWidth, height, spanZ),
             new Vector3(x1 + RailWidth * 0.5f, centerY, midZ), _railMaterial);
 
-        // A raised lip along the inner edge gives the rail a stepped profile, so
-        // it reads as moulding rather than as a plain wall.
-        // The lip rests *on* the rail rather than inside it, and overhangs the
-        // inner edge by TrimProud. Sharing no volume with the rail means no
+        // The gilt line along the inner edge. This is what actually frames the
+        // map, so it is deliberately thin -- at a third of the shelf's width, as
+        // it once was, it stopped being a line and became a second wall inside
+        // the first.
+        // The line rests *on* the shelf rather than inside it, and overhangs the
+        // inner edge by TrimProud. Sharing no volume with the shelf means no
         // coplanar faces, which is what caused flickering while the camera moved.
-        float trimWidth = RailWidth * 0.34f;
+        float trimWidth = RailWidth * 0.08f;
         float trimY = RailTop + TrimRise * 0.5f;
         float trimOffset = trimWidth * 0.5f - TrimProud;
 
@@ -130,11 +161,13 @@ public partial class HexMapBorder : Node3D
         AddBar(new Vector3(trimWidth, TrimRise, sideTrimSpan),
             new Vector3(x1 + trimOffset, trimY, midZ), _trimMaterial);
 
-        // Corner posts: taller and thicker, so the frame reads as deliberate
-        // rather than as four boxes that happen to meet.
+        // Corner markers: just proud of the shelf, so the frame reads as
+        // deliberate rather than as four slabs that happen to meet. Kept well
+        // inside the shelf's width -- at 1.45x it they were bollards standing
+        // clear of the border on every side.
         // Grown at both ends so neither the top nor the bottom face lines up with
-        // the rails they intersect, again to avoid coplanar z-fighting.
-        float postWidth = RailWidth * 1.45f;
+        // the shelf they intersect, again to avoid coplanar z-fighting.
+        float postWidth = RailWidth * 0.34f;
         float postHeight = height + CornerBonus + TrimProud;
         float postY = centerY + CornerBonus * 0.5f;
         foreach (Vector3 corner in new[]
@@ -156,27 +189,59 @@ public partial class HexMapBorder : Node3D
             Mesh = new BoxMesh { Size = size },
             MaterialOverride = material,
             Position = position,
+            // The frame is furniture around the map, not part of its world, so it
+            // casts nothing onto it. Left on, the rails throw a hard bar of shade
+            // across the outermost cells and the corner posts drop long spikes
+            // over the sea.
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
         });
     }
 
     private static void EnsureMaterials()
     {
-        // Warm, aged-timber tones: they read as a deliberate frame and separate
-        // cleanly from the neutral grey background.
-        _railMaterial ??= new StandardMaterial3D
+        if (_railMaterial != null)
         {
-            AlbedoColor = new Color(0.27f, 0.19f, 0.13f),
-            Roughness = 0.95f,
-        };
-        _postMaterial ??= new StandardMaterial3D
+            return;
+        }
+
+        // Parchment, ruled in sepia: the map is drawn on paper, and the paper runs
+        // out here.
+        //
+        // Deep ocean was tried first, on the idea that the sea should simply carry
+        // on past the last cells, and it is worth recording why that fails. The
+        // shelf's top has to sit *above* the water surface (7.5) -- that is the
+        // whole job it does, hiding the ragged outer edge of the water mesh as
+        // well as the grid's. Coloured like water it therefore read as sea
+        // standing a step higher than the sea beside it, which the eye files as
+        // water gone somewhere it should not be rather than as a border at all.
+        // Anything that cannot be water is free to stand higher than water.
+        //
+        // The parchment is deliberately greyer than the map's own sand
+        // (0.85, 0.78, 0.50 in HexMetrics), which is the one thing on screen it
+        // could be mistaken for. Taking the yellow out is what separates paper
+        // from beach at a glance.
+        _railMaterial = FrameMaterial(new Color(0.74f, 0.70f, 0.63f), 0.92f, 0.0f);
+        // Sepia rather than brass. A metallic line catches the sun as a bright
+        // streak, which is a great deal of attention for a border, and warm metal
+        // on warm paper stopped reading as a line at all.
+        _trimMaterial = FrameMaterial(new Color(0.26f, 0.19f, 0.13f), 0.55f, 0.0f);
+        _postMaterial = FrameMaterial(new Color(0.26f, 0.19f, 0.13f), 0.55f, 0.0f);
+    }
+
+    /// <summary>
+    /// A frame material that stays out of the opaque depth texture (by being in the transparent pass)
+    /// to avoid water surf lines, but still writes depth so the frame pieces don't shine through each other.
+    /// </summary>
+    private static StandardMaterial3D FrameMaterial(Color albedo, float roughness, float metallic)
+    {
+        return new StandardMaterial3D
         {
-            AlbedoColor = new Color(0.20f, 0.14f, 0.10f),
-            Roughness = 0.9f,
-        };
-        _trimMaterial ??= new StandardMaterial3D
-        {
-            AlbedoColor = new Color(0.46f, 0.35f, 0.22f),
-            Roughness = 0.8f,
+            AlbedoColor = albedo,
+            Roughness = roughness,
+            Metallic = metallic,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            DepthDrawMode = BaseMaterial3D.DepthDrawModeEnum.Always,
+            RenderPriority = 8,
         };
     }
 }

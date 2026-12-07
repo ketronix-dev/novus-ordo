@@ -239,8 +239,30 @@ public partial class HexCell : Node3D
     public float StreamBedY =>
         (_elevation + HexMetrics.StreamBedElevationOffset) * HexMetrics.ElevationStep;
 
-    public float RiverSurfaceY =>
-        (_elevation + HexMetrics.WaterElevationOffset) * HexMetrics.ElevationStep;
+    public float RiverSurfaceY
+    {
+        get
+        {
+            float y = Position.Y + HexMetrics.RiverElevationOffset * HexMetrics.ElevationStep;
+            if (_hasOutgoingRiver)
+            {
+                HexCell neighbor = GetNeighbor(_outgoingRiver);
+                if (neighbor != null && neighbor.IsUnderwater && _elevation <= neighbor.WaterLevel)
+                {
+                    return Mathf.Min(y, neighbor.WaterSurfaceY);
+                }
+            }
+            if (_hasIncomingRiver)
+            {
+                HexCell neighbor = GetNeighbor(_incomingRiver);
+                if (neighbor != null && neighbor.IsUnderwater && _elevation <= neighbor.WaterLevel)
+                {
+                    return Mathf.Min(y, neighbor.WaterSurfaceY);
+                }
+            }
+            return y;
+        }
+    }
 
     public int WaterLevel
     {
@@ -257,6 +279,10 @@ public partial class HexCell : Node3D
             {
                 ShaderData?.ViewElevationChanged();
             }
+            // Submerging or draining a cell changes whether its height is
+            // jittered, so the position has to be recomputed here too and not
+            // only when the elevation moves.
+            RefreshPosition();
             ValidateRivers();
             Refresh();
         }
@@ -375,12 +401,25 @@ public partial class HexCell : Node3D
         }
     }
 
-    /// <summary>Recompute the cell's vertical position from its elevation (+ noise).</summary>
+    /// <summary>
+    /// Recompute the cell's vertical position from its elevation, jittered by
+    /// noise so terraces don't read as machined steps.
+    ///
+    /// Dry land only. The jitter swings +-1.5 units, which is wider than the
+    /// water is deep, so a perturbed seabed makes the water thickness lurch from
+    /// cell to cell. And because the offset is per cell, the whole hex moves as
+    /// one slab: the water's depth tint then paints each cell a flat, visibly
+    /// hex-shaped patch of its own colour. A seabed is silt anyway, and the only
+    /// thing that ever sees it is the water shading above it.
+    /// </summary>
     private void RefreshPosition()
     {
         Vector3 p = Position;
         p.Y = _elevation * HexMetrics.ElevationStep;
-        p.Y += (HexMetrics.SampleNoise(p).Y * 2f - 1f) * HexMetrics.ElevationPerturbStrength;
+        if (!IsUnderwater)
+        {
+            p.Y += (HexMetrics.SampleNoise(p).Y * 2f - 1f) * HexMetrics.ElevationPerturbStrength;
+        }
         Position = p;
     }
 
@@ -571,8 +610,10 @@ public partial class HexCell : Node3D
         {
             _elevation -= 127;
         }
-        RefreshPosition();
         _waterLevel = reader.ReadByte();
+        // After the water level, not before: the height jitter is skipped for
+        // submerged cells, so RefreshPosition needs both numbers to be current.
+        RefreshPosition();
         _urbanLevel = reader.ReadByte();
         _farmLevel = reader.ReadByte();
         _plantLevel = reader.ReadByte();

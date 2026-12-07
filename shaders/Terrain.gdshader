@@ -28,7 +28,7 @@ render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
 #include "res://shaders/HexCellData.gdshaderinc"
 #include "res://shaders/HexMetrics.gdshaderinc"
 
-uniform sampler2DArray terrain_textures : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2DArray terrain_textures : filter_linear_mipmap, repeat_enable;
 uniform sampler2D grid_tex : source_color, filter_linear_mipmap, repeat_enable;
 uniform bool show_grid = false;
 // Unexplored cells are made to match the background so they read as unknown
@@ -44,8 +44,8 @@ uniform bool show_map_data = false;
 // terrain palette is wrong up here: the generator paints a range's core with
 // the white "snow" type, which without this would render a mountain as a solid
 // white mass from foot to tip. Rock takes over the body, snow only the caps.
-uniform float rock_start = 19.0;
-uniform float rock_full = 26.0;
+uniform float rock_start = 16.5;
+uniform float rock_full = 21.0;
 uniform vec3 mountain_rock_color : source_color = vec3(0.42, 0.40, 0.42);
 // Sheer faces read darker than ledges, which is most of what gives a peak its
 // legible shape once the whole body is one colour.
@@ -53,8 +53,8 @@ uniform float cliff_darkening = 0.5;
 
 // Summits reach ~42 and the plains sit at ~12, so this puts the snow line in
 // the top third: the tallest peaks are capped, the lesser ones stay bare rock.
-uniform float snow_start = 29.0;
-uniform float snow_full = 36.0;
+uniform float snow_start = 21.2;
+uniform float snow_full = 25.5;
 uniform vec3 snow_color : source_color = vec3(0.95, 0.97, 1.0);
 // Snow settles on ledges and gentle upper slopes and slides off anything
 // steeper, which is what carves a white cap into ridges instead of shrink-

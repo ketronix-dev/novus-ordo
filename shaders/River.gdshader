@@ -18,7 +18,7 @@ render_mode blend_mix, cull_disabled, diffuse_burley, specular_schlick_ggx;
 #include "res://shaders/WaterSurface.gdshaderinc"
 #include "res://shaders/HexCellData.gdshaderinc"
 
-uniform sampler2D noise_tex : repeat_enable;
+uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
 uniform sampler2D depth_texture : hint_depth_texture, filter_linear_mipmap;
 uniform sampler2D screen_texture : hint_screen_texture, filter_linear_mipmap;
 
@@ -31,20 +31,25 @@ uniform vec4 foam_color : source_color = vec4(0.95, 0.98, 1.0, 1.0);
 /// Stands in for the sky the surface reflects.
 uniform vec4 sky_color : source_color = vec4(0.50, 0.66, 0.78, 1.0);
 
-/// The sea's own shading constants, mirrored from Water.gdshader. Every one of
-/// these has a freshwater counterpart above, and `sea_blend` crossfades between
-/// the pair. Blending only the palette is not enough: the two shaders build
-/// their final colour with structurally different formulas and differ in sky
-/// tint, fresnel weight, caustics, specular and roughness as well, so a
-/// palette-only blend still left a visible colour step exactly on the shared
-/// mesh edge. Keep these in sync with Water.gdshader or the seam comes back.
-uniform vec4 sea_shallow_color : source_color = vec4(0.16, 0.72, 0.72, 1.0);
-uniform vec4 sea_deep_color : source_color = vec4(0.015, 0.14, 0.31, 1.0);
-uniform vec4 sea_sky_color : source_color = vec4(0.62, 0.77, 0.87, 1.0);
-uniform float sea_min_absorption : hint_range(0.0, 1.0) = 0.03;
-uniform float sea_depth_fade = 1.8;
-uniform float sea_caustic_strength = 0.28;
-uniform float sea_wave_strength = 0.32;
+/// The sea's own shading constants. Every one of these has a freshwater
+/// counterpart above, and `sea_blend` crossfades between the pair. Blending only
+/// the palette is not enough: the two differ in sky tint, fresnel weight,
+/// caustics, specular and roughness as well, so a palette-only blend still left
+/// a visible colour step exactly on the shared mesh edge.
+///
+/// A river mouth's quads lie on the estuary fan, which now shades identically to
+/// the shore water and the open sea -- one palette over SeaBody, defined in
+/// Water.gdshaderinc. These mirror that palette, so they must match
+/// Water/WaterShore/Estuary. They previously mirrored an estuary that had since
+/// drifted to its own brighter colours, so the channel faded out into a sea
+/// colour that no longer existed anywhere on the map.
+uniform vec4 sea_shallow_color : source_color = vec4(0.12, 0.52, 0.60, 1.0);
+uniform vec4 sea_deep_color : source_color = vec4(0.05, 0.22, 0.42, 1.0);
+uniform vec4 sea_sky_color : source_color = vec4(0.50, 0.66, 0.78, 1.0);
+uniform float sea_min_absorption : hint_range(0.0, 1.0) = 0.10;
+uniform float sea_depth_fade = 4.5;
+uniform float sea_caustic_strength = 0.6;
+uniform float sea_wave_strength = 0.45;
 
 /// Water thickness over which the deep colour is reached. A river is a fraction
 /// of the sea's depth, so this has to be correspondingly small or the channel
@@ -159,15 +164,18 @@ void fragment() {
 	// riverbed. Keep the water colour dominant so that missing background depth
 	// cannot turn its vertical sheet into a dark wedge at the river mouth.
 	vec3 body_river = mix(bed * tint, tint, max(absorbed, 0.78));
-	vec3 body_sea = mix(mix(bed, shallow_here, 0.82), deep_here, absorbed);
+	vec3 body_sea = SeaBody(bed, shallow_here, deep_here, absorbed);
 	vec3 body = mix(body_river, body_sea, sea_blend);
 
 	float waterfall_mask = smoothstep(0.25, 0.75, waterfall);
 	body = mix(body, mix(shallow_here, deep_here, 0.25), waterfall_mask);
 
-	float fresnel = 0.02 + 0.98 * pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 5.0);
-	vec3 surface = mix(
-		body, mix(sky_color.rgb, sea_sky_color.rgb, sea_blend), fresnel * mix(0.5, 0.55, sea_blend));
+	float fresnel = SeaFresnel(NORMAL, VIEW);
+	// The sea end of this weight has to be the sea's own 0.65, or the channel
+	// keeps reflecting less sky than the water it is dissolving into.
+	vec3 world_view = normalize(INV_VIEW_MATRIX[3].xyz - world_pos);
+	vec3 sky_here = SeaSky(mix(sky_color.rgb, sea_sky_color.rgb, sea_blend), n, world_view);
+	vec3 surface = mix(body, sky_here, fresnel * mix(0.5, 0.65, sea_blend));
 
 	// Flow streaks, scrolling downstream in UV space so they track the bends.
 	// They have no counterpart in the sea, so they fade out with everything else.
@@ -186,9 +194,19 @@ void fragment() {
 	// crosses into the mouth; upstream they stay crisp, where they sit against
 	// land and have to reach it.
 	float to_bank = min(UV.x, 1.0 - UV.x);
-	float side_cut = 1.0 - smoothstep(0.0, 0.35, to_bank);
+	float side_cut = 1.0 - smoothstep(0.0, 0.46, to_bank);
 	float lateral = 1.0 - side_cut * smoothstep(0.0, 0.4, mouth_fade);
-	float dissolve = (1.0 - smoothstep(0.0, 0.85, mouth_fade)) * lateral;
+
+	// Break the fade itself with the flow noise. A dissolve driven by mouth_fade
+	// alone still ends on a contour of a mesh coordinate -- smooth, but a curve
+	// the eye can follow, so the channel reads as fading out rather than as
+	// mixing in. Pushing that contour around with the same noise that draws the
+	// current lets the outflow come apart into fingers, which is what a river
+	// actually does where it loses its banks. The ramp starts below zero so the
+	// overlay is already thinning before the mouth begins, and ends short of one
+	// so nothing survives to the mesh's last row of vertices.
+	float ragged = mouth_fade + (flow - 0.5) * 0.24;
+	float dissolve = (1.0 - smoothstep(-0.08, 0.92, ragged)) * lateral;
 	float bank = 1.0 - smoothstep(bank_foam_width * 0.55, bank_foam_width, to_bank);
 	float rapids = smoothstep(1.0 - whitewater * 0.5, 1.0, flow);
 	float foam = clamp(max(bank * (0.35 + flow * 0.65), rapids), 0.0, 1.0) * dissolve;
@@ -203,11 +221,11 @@ void fragment() {
 	// of water butted against a sharper one shows the seam under the sun's
 	// glitter track even when the albedo already matches.
 	SPECULAR = mix(
-		mix(mix(0.4, 0.9, fresnel), mix(0.5, 1.0, fresnel), sea_blend), 0.1, foam) * explored;
+		mix(mix(0.4, 0.9, fresnel), mix(0.4, 1.0, fresnel), sea_blend), 0.1, foam) * explored;
 	// Away from the coast the channel stays rougher than the sea. A narrow
 	// channel is not wide enough to catch sky across its whole surface, so a
 	// mirror finish leaves it dark everywhere the specular lobe misses, with a
 	// few blown-out streaks in between.
 	ROUGHNESS = mix(
-		mix(mix(0.14, 0.26, absorbed), mix(0.06, 0.16, absorbed), sea_blend), 0.7, foam);
+		mix(mix(0.14, 0.26, absorbed), mix(0.03, 0.12, absorbed), sea_blend), 0.65, foam);
 }

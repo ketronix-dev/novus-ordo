@@ -26,7 +26,23 @@ public static class HexMetrics
     public static bool Wrapping => WrapSize > 0;
 
     // Fraction of the hexagon that stays a solid color; the rest is a blend ring.
-    public const float SolidFactor = 0.65f;
+    //
+    // This is the single control over how tiled the ground reads. At 0.65 nearly
+    // two thirds of every cell was one flat colour and the blending was squeezed
+    // into a narrow ring, so the map came out as hexagonal plates with a visible
+    // band between them -- which reads as a gap, as though the strip existed to
+    // hold the cells apart. Widening the ring spreads each cell's colour into its
+    // neighbours over a distance comparable to the cell itself, and the plates
+    // dissolve into terrain.
+    //
+    // It is also what smooths the relief: the ring is where the connection
+    // bridges and their terraces are built, so a wider ring is a longer, gentler
+    // slope between two elevations rather than a short steep one.
+    //
+    // Contained by design -- only the three solid-corner helpers below read it,
+    // and rivers, roads, walls and water all derive from those, so they follow
+    // automatically instead of needing to be re-tuned alongside.
+    public const float SolidFactor = 0.55f;
     public const float BlendFactor = 1f - SolidFactor;
 
     // Vertical size of one elevation level.
@@ -81,7 +97,7 @@ public static class HexMetrics
     /// (no crease at the foot) while keeping a corner at the apex (a sharp
     /// summit). Higher is a narrower spire and a deeper saddle between peaks.
     /// </summary>
-    private const float MountainFalloff = 1.5f;
+    private const float MountainFalloff = 3.0f;
 
     /// <summary>Radius over which a river flattens the range into a pass.</summary>
     private const float MountainRiverCarve = 10f;
@@ -89,7 +105,7 @@ public static class HexMetrics
     private const float MountainNoiseScale = 0.013f;
 
     /// <summary>Share of a peak's height handed to the ridge noise.</summary>
-    private const float MountainRidgeAmount = 0.34f;
+    private const float MountainRidgeAmount = 0.60f;
 
     // Peak height per cell (0 = not a mountain), the cell's XZ centre, and
     // whether it carries a river. Flat arrays indexed like HexGrid's own cell
@@ -270,14 +286,143 @@ public static class HexMetrics
 
     // River channel depth and water surface, expressed as elevation offsets.
     public const float StreamBedElevationOffset = -1.75f;
+
+    /// <summary>
+    /// How far the channel's shoulders follow its floor down, as a fraction of
+    /// the full drop.
+    ///
+    /// An edge carries five vertices, and carving a river used to move only the
+    /// middle one: the profile went bank, bank, floor, bank, bank, so the entire
+    /// 5.25-unit descent happened across a single segment. That is a cliff, and a
+    /// cliff announces exactly how deep the channel is and precisely where it
+    /// starts -- the two things a riverbank should not do.
+    ///
+    /// Pulling the shoulders partway down turns that one segment into two, and
+    /// because they move less than half the distance the descent starts gently
+    /// and steepens toward the middle. The bank then has no edge to find: the
+    /// ground tilts before there is anything to see.
+    ///
+    /// 0.5 makes V1-V2-V3 collinear in height, and that is precisely what is not
+    /// wanted: a bank of constant gradient is a straight ramp, and it reads as
+    /// one. A bank should be a curve, which means the gradient has to change
+    /// along it.
+    ///
+    /// The value is set by where the waterline sits, and nothing else. The bed
+    /// is StreamBedElevationOffset (-1.75) below the cell and the surface is
+    /// WaterElevationOffset (-0.5), so the water meets the bank at
+    ///
+    ///     1.5 / 5.25 = 0.286
+    ///
+    /// of the way down. V2 is the only crease in the whole profile, and putting
+    /// it near that fraction lays the crease exactly along the waterline: a
+    /// shelf running to the water's edge and a wall dropping from it. That is
+    /// what made the channel look cut with a chisel, and 0.28 -- which this was
+    /// briefly set to -- is the worst available value for precisely that reason.
+    ///
+    /// The shoulder must therefore sit below the waterline -- but only just
+    /// below, and that second half is what took longest to see. This was 0.55
+    /// for a while, which buried the shoulder 2.89 units down. The bank's curve
+    /// is drawn between the top and the shoulder, so pushing the shoulder deep
+    /// stretched the curve over a range four times taller than the part anyone
+    /// can see: the gentle head of it was spent in the first third, and the
+    /// waterline landed on a segment falling at 64 degrees. The bank was curved
+    /// exactly as specified and still looked cut, because the curve was scaled
+    /// to the channel rather than to the visible face.
+    ///
+    /// With the river surface at RiverElevationOffset the water meets the bank
+    /// 0.143 of the way down, so 0.2 puts the shoulder just under it. The curve
+    /// then spans very nearly the visible face and nothing else, and its three
+    /// segments fall at roughly 14, 37 and 52 degrees -- gentle at the top,
+    /// steepening into the water, which is the shape asked for.
+    ///
+    /// The rule to keep: this should track RiverElevationOffset /
+    /// StreamBedElevationOffset (the waterline's depth as a fraction of the
+    /// channel), landing a little under it. Raising the water without lowering
+    /// this puts the steep part back on show.
+    ///
+    /// Note this changes no X or Z: the water surface spans V2..V4 horizontally,
+    /// so easing the shoulders reshapes the ground under and beside the channel
+    /// while the river's width stays exactly what it was. Widening the bank
+    /// further is not this constant's job -- the span V1..V3 is fixed by
+    /// SolidFactor. That is what CarveRiverValleys does, by lowering the cells
+    /// around the channel so the descent continues outward past V1.
+    ///
+    /// </summary>
+    public const float StreamBankEase = 0.15f;
+
+    /// <summary>
+    /// Curvature of the riverbank. 1 is a straight ramp; above 1 the bank
+    /// leaves the top gently and steepens towards the water (concave), below 1
+    /// it bulges outward like a levee. 2 is a plain square law.
+    /// </summary>
+    public const float BankCurvePower = 2.6f;
+
+    /// <summary>
+    /// Half the channel's width, as a fraction of the solid edge: V2 sits here
+    /// and V4 mirrors it, so the water spans 2x this and each bank gets the
+    /// rest. Raising it narrows the river and widens the bank in one move, which
+    /// is the only way to buy the bank more horizontal run without touching the
+    /// hexagon itself.
+    /// </summary>
+    public const float ChannelHalfWidth = 0.3f;
+
+    /// <summary>
+    /// How far the bank has dropped at fraction <paramref name="s"/> of the way
+    /// from the bank top to the shoulder. Every point on the bank is placed
+    /// through this one function, so adding or moving points changes where the
+    /// curve is sampled but never what curve it is.
+    /// </summary>
+    public static float BankDrop(float s) => Mathf.Pow(s, BankCurvePower);
     public const float WaterElevationOffset = -0.5f;
+
+    /// <summary>
+    /// How far below its cell a river's surface sits. Split from
+    /// WaterElevationOffset, which still governs lakes and the sea.
+    ///
+    /// This is the control over how steep a riverbank looks, and it is the only
+    /// one that is not fighting the hexagon. What the eye judges is the drop
+    /// from the bank top to the waterline, not to the bed: everything under the
+    /// water is invisible. That drop was WaterElevationOffset -- half a step,
+    /// 1.5 units -- falling across the bank's 1.375 units of horizontal run,
+    /// which is 47 degrees, and no reshaping of the bank could soften it because
+    /// the run is fixed by the hexagon's geometry and the river's width.
+    ///
+    /// Raising the water instead shortens the exposed drop directly. At -0.25
+    /// the visible face is 0.75 units over the same run: about 29 degrees, and
+    /// the curved points added to the bank finally fall on ground that can be
+    /// seen. The bed is untouched, so the channel is as deep as it ever was --
+    /// the river simply sits higher in it, which is what a river in a worn
+    /// valley does anyway.
+    ///
+    /// Kept separate from the sea deliberately: raising WaterElevationOffset
+    /// would have done the same job and also lifted every coastline on the map.
+    ///
+    /// Must stay above StreamBedElevationOffset, or the surface drops beneath
+    /// its own bed.
+    /// </summary>
+    public const float RiverElevationOffset = -0.35f;
 
     // Water hexagons are smaller than solid hexagons so shore strips are wide.
     public const float WaterFactor = 0.6f;
     public const float WaterBlendFactor = 1f - WaterFactor;
 
     // Slope triangulation: split slopes into smooth fine subdivisions.
-    public const int TerracesPerSlope = 4;
+    //
+    // GetEdgeType never returns Cliff, so every height change between cells is
+    // already a ramp rather than a wall, and TerraceLerp already bends that ramp
+    // along a quintic. What was left was resolution: at 4 the ramp sampled that
+    // curve at 9 points, and a curve drawn with 9 points is a series of facets.
+    // Measured across the terrain, the steep end is not the problem -- only
+    // 0.24% of triangles stand past 75 degrees, and those are the map rim and
+    // the mountains. The hard look came from the 30-60 degree band, which is
+    // 30% of the surface and was being faceted rather than curved.
+    //
+    // Raising this subdivides that band finer, which is the whole fix; the
+    // gradient does not change, only how many points describe it. Chosen over
+    // widening the blend band (SolidFactor), which would have flattened the same
+    // slopes but scaled the solid edge with it -- and the river's width is that
+    // edge, so the rivers would have narrowed.
+    public const int TerracesPerSlope = 6;
     public const int TerraceSteps = TerracesPerSlope * 2 + 1;
     public const float HorizontalTerraceStepSize = 1f / TerraceSteps;
     public const float VerticalTerraceStepSize = 1f / (TerracesPerSlope + 1);
@@ -463,6 +608,63 @@ public static class HexMetrics
         }
     }
 
+    /// <summary>Broad roll of the ground, in world units.</summary>
+    public const float ReliefStrength = 0.85f;
+
+    private const float ReliefScale = 0.012f;
+    private const float ReliefDetailScale = 0.031f;
+    private const float ReliefDetailWeight = 0.34f;
+
+    /// <summary>
+    /// Vertical relief: the height that stops a cell from being a flat plate.
+    ///
+    /// Perturb only ever moved X and Z, so however irregular the hexes looked
+    /// from above, every one of them was a perfectly level surface at exactly
+    /// elevation * ElevationStep. That is the flatness the eye reads as
+    /// artificial -- not the hex shape, which the XZ noise already disguises,
+    /// but the fact that real ground is never level.
+    ///
+    /// Same contract as MountainRise, and for the same reason: a pure function
+    /// of XZ. Every mesh emitting a vertex here computes the same offset, so
+    /// shared edges stay shared and the surface stays watertight. It must never
+    /// be given a per-cell input -- elevation, terrain type, distance to water --
+    /// because two cells meeting at an edge would then disagree about a vertex
+    /// they both own, and the seam would open.
+    ///
+    /// Two octaves. The broad one at 0.012 has a wavelength near five cells, so
+    /// it tilts whole groups of hexes together and reads as landform rather than
+    /// noise; the detail at 0.031 works within a cell and breaks up the plate
+    /// itself. Weighted towards the broad one, because detail alone looks like
+    /// crumpled foil.
+    ///
+    /// Amplitude is deliberately a fraction of ElevationStep (0.85 against 3).
+    /// Past about half a step the relief starts competing with real elevation
+    /// differences: slopes read ambiguously and the terraces stop lining up with
+    /// the height they are supposed to represent.
+    /// </summary>
+    public static float GroundRelief(Vector3 position)
+    {
+        InitializeNoise();
+
+        float n = ReliefSample(position.X, position.Z);
+
+        // Same seam treatment SampleNoise uses, for the same reason.
+        if (Wrapping && position.X < InnerDiameter)
+        {
+            float wrapped = ReliefSample(position.X + WrapSize * InnerDiameter, position.Z);
+            n = Mathf.Lerp(wrapped, n, position.X * (1f / InnerDiameter) - 0.5f);
+        }
+
+        return n * ReliefStrength;
+    }
+
+    private static float ReliefSample(float x, float z)
+    {
+        Vector4 broad = SampleBilinear(x * ReliefScale, z * ReliefScale);
+        Vector4 detail = SampleBilinear(x * ReliefDetailScale, z * ReliefDetailScale);
+        return Mathf.Lerp(broad.Y * 2f - 1f, detail.W * 2f - 1f, ReliefDetailWeight);
+    }
+
     /// <summary>Sample four noise channels at a world position (XZ plane).</summary>
     public static Vector4 SampleNoise(Vector3 position)
     {
@@ -531,11 +733,11 @@ public static class HexMetrics
 
         var tints = new[]
         {
-            new Color(0.85f, 0.78f, 0.5f),  // 0 sand
-            new Color(0.32f, 0.6f, 0.3f),   // 1 grass
-            new Color(0.5f, 0.38f, 0.26f),  // 2 mud
-            new Color(0.55f, 0.55f, 0.58f), // 3 stone
-            new Color(0.9f, 0.92f, 0.96f),  // 4 snow
+            new Color(0.85f, 0.78f, 0.5f).SrgbToLinear(),  // 0 sand
+            new Color(0.32f, 0.6f, 0.3f).SrgbToLinear(),   // 1 grass
+            new Color(0.5f, 0.38f, 0.26f).SrgbToLinear(),  // 2 mud
+            new Color(0.55f, 0.55f, 0.58f).SrgbToLinear(), // 3 stone
+            new Color(0.9f, 0.92f, 0.96f).SrgbToLinear(),  // 4 snow
         };
 
         const int texSize = 128;
@@ -572,24 +774,75 @@ public static class HexMetrics
 
     private static ImageTexture _noiseTexture;
 
-    /// <summary>A GPU texture of the noise, for shaders (e.g. flowing water).</summary>
+    /// <summary>
+    /// A GPU texture of four independent noise channels, for shaders (waves,
+    /// foam, caustics, river and road flow).
+    ///
+    /// Generated seamlessly instead of being copied out of <see cref="_noise"/>.
+    /// Perlin takes its value from a hash of the integer lattice cell a sample
+    /// falls in, so evaluating it across [0, NoiseSize) leaves the two edges
+    /// completely uncorrelated -- the same fact <see cref="SampleNoise"/> already
+    /// works around on the CPU by blending across the map's wrap seam. Nothing
+    /// did that for the GPU copy: every shader declares this sampler
+    /// `repeat_enable`, so the jump landed in the water as a hard line, and
+    /// because those shaders scroll their UVs with TIME the line slid across the
+    /// sea. A wrap in U is a line of constant world X, which is why it read as a
+    /// vertical seam drifting over the water.
+    ///
+    /// Seamlessness comes from Godot's own <c>Noise.GetSeamlessImage</c>, which
+    /// blends a skirt around the wrap rather than cross-fading the whole tile, so
+    /// contrast stays flat across the bulk of the texture instead of sagging
+    /// towards its centre -- a global fade would have traded the seam for an
+    /// equally regular grid of alternately calm and choppy patches.
+    ///
+    /// The vertex-perturbing noise in <see cref="_noise"/> is deliberately left
+    /// alone. It is sampled on the CPU and every cell's geometry derives from it,
+    /// so regenerating it would move the entire map.
+    /// </summary>
     public static Texture2D GetNoiseTexture()
     {
-        InitializeNoise();
-        if (_noiseTexture == null)
+        if (_noiseTexture != null)
         {
-            var data = new byte[NoiseSize * NoiseSize * 4];
-            for (int i = 0; i < _noise.Length; i++)
-            {
-                Color c = _noise[i];
-                data[i * 4 + 0] = (byte)(c.R * 255f);
-                data[i * 4 + 1] = (byte)(c.G * 255f);
-                data[i * 4 + 2] = (byte)(c.B * 255f);
-                data[i * 4 + 3] = (byte)(c.A * 255f);
-            }
-            Image img = Image.CreateFromData(NoiseSize, NoiseSize, false, Image.Format.Rgba8, data);
-            _noiseTexture = ImageTexture.CreateFromImage(img);
+            return _noiseTexture;
         }
+
+        var data = new byte[NoiseSize * NoiseSize * 4];
+        for (int c = 0; c < 4; c++)
+        {
+            // Matched to InitializeNoise's generators so the shader noise keeps
+            // the character the water was tuned against.
+            var generator = new FastNoiseLite
+            {
+                NoiseType = FastNoiseLite.NoiseTypeEnum.Perlin,
+                Seed = 1337 + c * 131,
+                Frequency = 0.01f,
+                FractalType = FastNoiseLite.FractalTypeEnum.Fbm,
+                FractalOctaves = 2,
+            };
+
+            // normalize: false is load-bearing, not a default worth inheriting.
+            // Godot's normalising path rescales the tile to span the full 0..1
+            // range, which is a different distribution from the `noise * 0.5 +
+            // 0.5` this texture has always carried -- and every threshold reading
+            // it (crest 0.62/0.80, foam lace 0.48/0.78, caustics 0.34/0.60) was
+            // picked against the old spread. Normalised, those thresholds sit far
+            // lower in the range and the sea comes out solid whitecaps.
+            Image layer = generator.GetSeamlessImage(
+                NoiseSize, NoiseSize, invert: false, in3DSpace: false, skirt: 0.1f,
+                normalize: false);
+            layer.Convert(Image.Format.L8);
+            byte[] gray = layer.GetData();
+            for (int i = 0; i < NoiseSize * NoiseSize; i++)
+            {
+                data[i * 4 + c] = gray[i];
+            }
+        }
+
+        Image img = Image.CreateFromData(NoiseSize, NoiseSize, false, Image.Format.Rgba8, data);
+        // The water samples this well above one texel per pixel at range, and an
+        // unmipped noise texture crawls when it falls under a pixel.
+        img.GenerateMipmaps();
+        _noiseTexture = ImageTexture.CreateFromImage(img);
         return _noiseTexture;
     }
 

@@ -19,9 +19,28 @@ public partial class HexCellTooltip : Node
     [Export] public Vector2 CursorOffset = new(18f, 14f);
 
     private PanelContainer _panel;
-    private Label _label;
+    private ColorRect _accent;
+    private Label _title;
+    private Label _coords;
+    private Label _body;
     private HexCell _hovered;
     private HexCellOutline _outline;
+
+    /// <summary>
+    /// One swatch per terrain index, used for the accent bar. Reading the cell's
+    /// own type back as a colour is what ties the panel to the ground under the
+    /// cursor without having to name it twice.
+    /// </summary>
+    private static readonly Color[] BiomeSwatches =
+    {
+        new(0.85f, 0.74f, 0.45f),   // desert
+        new(0.42f, 0.68f, 0.35f),   // grassland
+        new(0.35f, 0.55f, 0.45f),   // wetland
+        new(0.58f, 0.58f, 0.62f),   // rock
+        new(0.92f, 0.94f, 0.98f),   // snow
+    };
+
+    private static readonly Color WaterSwatch = new(0.25f, 0.60f, 0.72f);
 
     private static readonly string[] BiomeNames =
     {
@@ -42,6 +61,16 @@ public partial class HexCellTooltip : Node
         (Grid as Node ?? this).AddChild(_outline);
     }
 
+    /// <summary>
+    /// Build the panel once, as a structure rather than a single block of text.
+    ///
+    /// The old version was one Label holding every line, which meant every line
+    /// carried the same weight: the cell's name, its coordinates and its contents
+    /// all read as equally important, and the eye had to parse the whole block to
+    /// find any of them. Separate controls let the name lead, the coordinates sit
+    /// back as reference, and the contents list quietly underneath -- and the
+    /// accent bar answers "what am I pointing at" before any of the text is read.
+    /// </summary>
     private void BuildUi()
     {
         var layer = new CanvasLayer { Layer = 3 };
@@ -50,21 +79,58 @@ public partial class HexCellTooltip : Node
         _panel = new PanelContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
         var style = new StyleBoxFlat
         {
-            BgColor = new Color(0.07f, 0.07f, 0.09f, 0.88f),
-            BorderColor = new Color(0.46f, 0.35f, 0.22f),
-            ContentMarginLeft = 8,
-            ContentMarginRight = 8,
-            ContentMarginTop = 5,
-            ContentMarginBottom = 5,
+            BgColor = new Color(0.055f, 0.06f, 0.075f, 0.94f),
+            BorderColor = new Color(1f, 1f, 1f, 0.10f),
+            ContentMarginLeft = 0,
+            ContentMarginRight = 0,
+            ContentMarginTop = 0,
+            ContentMarginBottom = 0,
+            ShadowColor = new Color(0f, 0f, 0f, 0.45f),
+            ShadowSize = 6,
+            ShadowOffset = new Vector2(0f, 2f),
         };
         style.SetBorderWidthAll(1);
-        style.SetCornerRadiusAll(3);
+        style.SetCornerRadiusAll(5);
         _panel.AddThemeStyleboxOverride("panel", style);
         layer.AddChild(_panel);
 
-        _label = new Label { MouseFilter = Control.MouseFilterEnum.Ignore };
-        _label.AddThemeFontSizeOverride("font_size", 12);
-        _panel.AddChild(_label);
+        // Accent bar down the left edge, then the text column beside it.
+        var row = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        row.AddThemeConstantOverride("separation", 0);
+        _panel.AddChild(row);
+
+        _accent = new ColorRect
+        {
+            CustomMinimumSize = new Vector2(3f, 0f),
+            SizeFlagsVertical = Control.SizeFlags.ExpandFill,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        row.AddChild(_accent);
+
+        var column = new VBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        column.AddThemeConstantOverride("separation", 1);
+        var pad = new MarginContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        pad.AddThemeConstantOverride("margin_left", 10);
+        pad.AddThemeConstantOverride("margin_right", 12);
+        pad.AddThemeConstantOverride("margin_top", 7);
+        pad.AddThemeConstantOverride("margin_bottom", 7);
+        pad.AddChild(column);
+        row.AddChild(pad);
+
+        _title = new Label { MouseFilter = Control.MouseFilterEnum.Ignore };
+        _title.AddThemeFontSizeOverride("font_size", 14);
+        _title.AddThemeColorOverride("font_color", new Color(0.97f, 0.96f, 0.92f));
+        column.AddChild(_title);
+
+        _coords = new Label { MouseFilter = Control.MouseFilterEnum.Ignore };
+        _coords.AddThemeFontSizeOverride("font_size", 10);
+        _coords.AddThemeColorOverride("font_color", new Color(0.62f, 0.66f, 0.74f));
+        column.AddChild(_coords);
+
+        _body = new Label { MouseFilter = Control.MouseFilterEnum.Ignore };
+        _body.AddThemeFontSizeOverride("font_size", 12);
+        _body.AddThemeColorOverride("font_color", new Color(0.80f, 0.83f, 0.87f));
+        column.AddChild(_body);
 
         _panel.Visible = false;
     }
@@ -98,7 +164,16 @@ public partial class HexCellTooltip : Node
             return;
         }
 
-        _label.Text = Describe(cell);
+        _title.Text = Headline(cell);
+        _coords.Text = Coordinates(cell);
+        _body.Text = Details(cell);
+        _body.Visible = _body.Text.Length > 0;
+        _accent.Color = Swatch(cell);
+
+        // The panel keeps last frame's size until the container re-fits, which
+        // would place it one frame stale and make it jitter as the text changes
+        // length. Ask for the new size before positioning against it.
+        _panel.Size = Vector2.Zero;
         _panel.Visible = true;
         PlacePanel();
     }
@@ -129,45 +204,81 @@ public partial class HexCellTooltip : Node
         _panel.Position = new Vector2(Mathf.Max(0f, x), Mathf.Max(0f, y));
     }
 
-    private static string Describe(HexCell cell)
+    /// <summary>What the cell is, in one line: the panel's headline.</summary>
+    private static string Headline(HexCell cell)
     {
-        var text = new System.Text.StringBuilder();
-
         if (cell.IsUnderwater)
         {
             int depth = cell.WaterLevel - cell.Elevation;
-            text.Append(depth > 1 ? "Deep water" : "Shallow water");
+            return depth > 1 ? "Deep water" : "Shallow water";
         }
-        else
-        {
-            text.Append(BiomeName(cell.TerrainTypeIndex));
-            if (cell.IsHill)
-            {
-                // The same single-step rise, but in sand it reads as a dune.
-                text.Append(cell.TerrainTypeIndex == 0 ? " · dune" : " · hill");
-            }
-            else
-            {
-                text.Append(" · flat");
-            }
-        }
-        text.Append($"\nElevation {cell.Elevation}");
 
-        if (cell.HasRiver)
+        string name = BiomeName(cell.TerrainTypeIndex);
+        // The same single-step rise, but in sand it reads as a dune.
+        string relief = cell.IsHill
+            ? (cell.TerrainTypeIndex == 0 ? "dune" : "hill")
+            : "flat";
+        return $"{name} · {relief}";
+    }
+
+    /// <summary>
+    /// The reference line: what to quote when reporting this cell.
+    ///
+    /// Offset column/row rather than the axial pair the cell stores. Offset is
+    /// what the generator's own loops walk, what every diagnostic query indexes
+    /// by (index = row * CellCountX + col), and what the map's edge rules are
+    /// written in. The raw index comes along so a single token identifies a cell
+    /// exactly.
+    /// </summary>
+    private static string Coordinates(HexCell cell)
+    {
+        int column = cell.Coordinates.X + cell.Coordinates.Z / 2;
+        int row = cell.Coordinates.Z;
+        return $"col {column}   row {row}   #{cell.Index}   ·   elevation {cell.Elevation}";
+    }
+
+    /// <summary>
+    /// Which part of a river's course this cell is. A cell with only an outgoing
+    /// river is where the water starts, only incoming is where it ends, and both
+    /// is the ordinary case of it passing through.
+    /// </summary>
+    private static string DescribeRiver(HexCell cell)
+    {
+        if (cell.HasIncomingRiver && cell.HasOutgoingRiver)
         {
-            text.Append("\nRiver");
+            return "flows through";
         }
+        return cell.HasOutgoingRiver ? "source" : "mouth";
+    }
+
+    /// <summary>Everything the cell carries, one item per line, or nothing.</summary>
+    private static string Details(HexCell cell)
+    {
+        var lines = new System.Collections.Generic.List<string>();
+
+        // River gets a line of its own and is stated either way, rather than
+        // being one word among road/wall/landmark. Absence is information here:
+        // the channel reshapes the ground it crosses and clears its own trees,
+        // so "no river" is the answer to a question actually being asked when
+        // someone points at a valley floor.
+        lines.Add(cell.HasRiver ? "river: " + DescribeRiver(cell) : "river: none");
+
+        var terrain = new System.Collections.Generic.List<string>();
         if (cell.HasRoads)
         {
-            text.Append("\nRoad");
+            terrain.Add("road");
         }
         if (cell.Walled)
         {
-            text.Append("\nWalled");
+            terrain.Add("wall");
         }
         if (cell.IsSpecial)
         {
-            text.Append("\nLandmark");
+            terrain.Add("landmark");
+        }
+        if (terrain.Count > 0)
+        {
+            lines.Add(string.Join(", ", terrain));
         }
 
         // No resource system yet, so report the terrain features that stand in
@@ -175,11 +286,26 @@ public partial class HexCellTooltip : Node
         string features = DescribeFeatures(cell);
         if (features.Length > 0)
         {
-            text.Append('\n').Append(features);
+            lines.Add(features);
         }
 
-        text.Append(cell.Unit != null ? "\nUnit: present" : "\nNo unit");
-        return text.ToString();
+        if (cell.Unit != null)
+        {
+            lines.Add("unit present");
+        }
+
+        return string.Join("\n", lines);
+    }
+
+    /// <summary>Colour of the accent bar: the cell's own terrain, at a glance.</summary>
+    private static Color Swatch(HexCell cell)
+    {
+        if (cell.IsUnderwater)
+        {
+            return WaterSwatch;
+        }
+        int t = cell.TerrainTypeIndex;
+        return t >= 0 && t < BiomeSwatches.Length ? BiomeSwatches[t] : new Color(0.6f, 0.6f, 0.6f);
     }
 
     private static string DescribeFeatures(HexCell cell)
