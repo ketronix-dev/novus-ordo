@@ -1,0 +1,311 @@
+using Raylib_cs;
+
+namespace NovusOrdo;
+
+/// <summary>
+/// A small immediate-mode UI on top of raylib's 2D drawing: panels, labels,
+/// buttons, toggles, sliders, checkboxes and a text field. Widgets are called
+/// every frame from the draw code and report interaction through their return
+/// values. Rectangles drawn with <see cref="Panel"/> mark the area the UI
+/// owns, so world input can ignore clicks that land on it.
+/// </summary>
+public static class Ui
+{
+    public static readonly Color PanelColor = new(28, 30, 36, 235);
+    public static readonly Color ButtonColor = new(52, 56, 66, 255);
+    public static readonly Color ButtonHover = new(68, 74, 88, 255);
+    public static readonly Color ButtonActive = new(86, 112, 160, 255);
+    public static readonly Color TextColor = new(224, 228, 234, 255);
+    public static readonly Color DimText = new(150, 158, 172, 255);
+    public static readonly Color HeaderText = new(191, 217, 255, 255);
+    public static readonly Color Accent = new(110, 160, 240, 255);
+
+    private static readonly Dictionary<int, Font> Fonts = new();
+    private static readonly List<Rectangle> Blocking = new();
+    private static readonly List<Rectangle> BlockingLastFrame = new();
+    private static int _activeId;
+    private static int _focusId;
+    private static bool _mouseConsumed;
+    private static int _modalDepth;
+    private static bool _pressOwnedByUi;
+
+    /// <summary>A text field has keyboard focus: world shortcuts must stay quiet.</summary>
+    public static bool KeyboardCaptured => _focusId != 0;
+
+    /// <summary>The pointer is over UI drawn last frame (or a modal is open).</summary>
+    public static bool PointerOverUi { get; private set; }
+
+    /// <summary>While set, only widgets drawn inside the modal react.</summary>
+    public static bool ModalOpen { get; set; }
+
+    public static Vector2 Mouse => Raylib.GetMousePosition();
+
+    /// <summary>Call once per frame before any world input is processed.</summary>
+    public static void BeginFrame()
+    {
+        Vector2 m = Mouse;
+        bool over = ModalOpen;
+        foreach (Rectangle r in BlockingLastFrame)
+        {
+            if (Raylib.CheckCollisionPointRec(m, r))
+            {
+                over = true;
+            }
+        }
+        // A press that starts on the UI stays the UI's until release, so
+        // dragging a slider off the panel or closing a dialog with a click
+        // never paints the map underneath.
+        bool anyDown = Raylib.IsMouseButtonDown(MouseButton.Left) || Raylib.IsMouseButtonDown(MouseButton.Right);
+        if (!anyDown)
+        {
+            _pressOwnedByUi = false;
+        }
+        else if (over && (Raylib.IsMouseButtonPressed(MouseButton.Left) || Raylib.IsMouseButtonPressed(MouseButton.Right)))
+        {
+            _pressOwnedByUi = true;
+        }
+        PointerOverUi = over || _pressOwnedByUi;
+        Blocking.Clear();
+        _mouseConsumed = false;
+        if (!Raylib.IsMouseButtonDown(MouseButton.Left))
+        {
+            _activeId = 0;
+        }
+    }
+
+    /// <summary>Call once per frame after all widgets are drawn.</summary>
+    public static void EndFrame()
+    {
+        BlockingLastFrame.Clear();
+        BlockingLastFrame.AddRange(Blocking);
+        // A click outside every text field drops keyboard focus.
+        if (Raylib.IsMouseButtonPressed(MouseButton.Left) && !_mouseConsumed)
+        {
+            _focusId = 0;
+        }
+    }
+
+    public static Font Font(int size)
+    {
+        if (!Fonts.TryGetValue(size, out Font font))
+        {
+            // Latin-1, Cyrillic (map names), and the few marks the UI uses.
+            var codepoints = new List<int>();
+            for (int c = 32; c < 256; c = c == 126 ? 160 : c + 1) // skip DEL and C1 controls
+            {
+                codepoints.Add(c);
+            }
+            for (int c = 0x400; c < 0x500; c++)
+            {
+                codepoints.Add(c);
+            }
+            codepoints.AddRange(new[] { 0x2014, 0x2026, 0x2212 });
+            font = Raylib.LoadFontEx(Assets.Path("fonts/NotoSans-Regular.ttf"), size, codepoints.ToArray(), codepoints.Count);
+            Raylib.SetTextureFilter(font.Texture, TextureFilter.Bilinear);
+            Fonts[size] = font;
+        }
+        return font;
+    }
+
+    public static void UnloadFonts()
+    {
+        foreach (Font f in Fonts.Values)
+        {
+            Raylib.UnloadFont(f);
+        }
+        Fonts.Clear();
+    }
+
+    public static Vector2 Measure(string text, int size) => Raylib.MeasureTextEx(Font(size), text, size, 0f);
+
+    public static void Text(string text, Vector2 position, int size, Color color) =>
+        Raylib.DrawTextEx(Font(size), text, new Vector2(MathF.Round(position.X), MathF.Round(position.Y)), size, 0f, color);
+
+    /// <summary>Text with a dark outline, for drawing straight over the map.</summary>
+    public static void OutlinedText(string text, Vector2 position, int size, Color color, Color outline)
+    {
+        for (int dx = -1; dx <= 1; dx++)
+        {
+            for (int dy = -1; dy <= 1; dy++)
+            {
+                if (dx != 0 || dy != 0)
+                {
+                    Text(text, position + new Vector2(dx, dy), size, outline);
+                }
+            }
+        }
+        Text(text, position, size, color);
+    }
+
+    public static void CenteredText(string text, Rectangle r, int size, Color color)
+    {
+        Vector2 s = Measure(text, size);
+        Text(text, new Vector2(r.X + (r.Width - s.X) * 0.5f, r.Y + (r.Height - s.Y) * 0.5f), size, color);
+    }
+
+    /// <summary>A background panel; also claims its area from world input.</summary>
+    public static void Panel(Rectangle r, Color? color = null)
+    {
+        Raylib.DrawRectangleRounded(r, 6f / MathF.Min(r.Width, r.Height), 6, color ?? PanelColor);
+        Blocking.Add(r);
+    }
+
+    public static void Separator(float x, float y, float width) =>
+        Raylib.DrawRectangle((int)x, (int)y, (int)width, 1, new Color(255, 255, 255, 30));
+
+    private static bool Interactive => !ModalOpen || _modalDepth > 0;
+
+    /// <summary>Run widget code that stays live while a modal is open.</summary>
+    public static void Modal(Action draw)
+    {
+        // Dim everything behind the dialog and swallow clicks on it.
+        Raylib.DrawRectangle(0, 0, Raylib.GetScreenWidth(), Raylib.GetScreenHeight(), new Color(0, 0, 0, 140));
+        _modalDepth++;
+        try
+        {
+            draw();
+        }
+        finally
+        {
+            _modalDepth--;
+        }
+    }
+
+    private static bool Hovered(Rectangle r) => Interactive && Raylib.CheckCollisionPointRec(Mouse, r);
+
+    private static bool Clicked(Rectangle r, int id)
+    {
+        if (Hovered(r) && Raylib.IsMouseButtonPressed(MouseButton.Left))
+        {
+            _activeId = id;
+            _mouseConsumed = true;
+            return true;
+        }
+        return false;
+    }
+
+    private static int Id(Rectangle r, string label) => HashCode.Combine((int)r.X, (int)r.Y, label);
+
+    public static bool Button(Rectangle r, string label, bool selected = false, Color? textColor = null, int size = 13)
+    {
+        bool hover = Hovered(r);
+        Color bg = selected ? ButtonActive : hover ? ButtonHover : ButtonColor;
+        Raylib.DrawRectangleRounded(r, 0.25f, 4, bg);
+        CenteredText(label, r, size, textColor ?? TextColor);
+        return Clicked(r, Id(r, label));
+    }
+
+    /// <summary>A labelled on/off switch. Returns true when it flips.</summary>
+    public static bool Switch(Rectangle r, string label, ref bool value)
+    {
+        bool changed = false;
+        if (Clicked(r, Id(r, label)))
+        {
+            value = !value;
+            changed = true;
+        }
+        Text(label, new Vector2(r.X, r.Y + (r.Height - 15) * 0.5f), 14, TextColor);
+        var track = new Rectangle(r.X + r.Width - 36, r.Y + (r.Height - 16) * 0.5f, 34, 16);
+        Raylib.DrawRectangleRounded(track, 1f, 8, value ? Accent : ButtonColor);
+        float knobX = value ? track.X + track.Width - 9 : track.X + 9;
+        Raylib.DrawCircle((int)knobX, (int)(track.Y + 8), 6, TextColor);
+        return changed;
+    }
+
+    public static bool Checkbox(Rectangle r, string label, ref bool value)
+    {
+        bool changed = false;
+        if (Clicked(r, Id(r, label)))
+        {
+            value = !value;
+            changed = true;
+        }
+        var box = new Rectangle(r.X, r.Y + (r.Height - 14) * 0.5f, 14, 14);
+        Raylib.DrawRectangleRounded(box, 0.3f, 4, Hovered(r) ? ButtonHover : ButtonColor);
+        if (value)
+        {
+            Raylib.DrawRectangleRounded(new Rectangle(box.X + 3, box.Y + 3, 8, 8), 0.3f, 4, Accent);
+        }
+        if (label.Length > 0)
+        {
+            Text(label, new Vector2(box.X + 20, r.Y + (r.Height - 14) * 0.5f), 13, TextColor);
+        }
+        return changed;
+    }
+
+    /// <summary>Integer slider. Returns true while the value changes.</summary>
+    public static bool Slider(Rectangle r, ref int value, int min, int max)
+    {
+        int id = Id(r, "slider");
+        if (Clicked(r, id))
+        {
+            _activeId = id;
+        }
+        int before = value;
+        if (_activeId == id && Raylib.IsMouseButtonDown(MouseButton.Left))
+        {
+            float t = Math.Clamp((Mouse.X - r.X - 6) / (r.Width - 12), 0f, 1f);
+            value = min + (int)MathF.Round(t * (max - min));
+        }
+        float y = r.Y + r.Height * 0.5f;
+        Raylib.DrawRectangleRounded(new Rectangle(r.X + 6, y - 2, r.Width - 12, 4), 1f, 4, ButtonColor);
+        float frac = max > min ? (float)(value - min) / (max - min) : 0f;
+        float kx = r.X + 6 + frac * (r.Width - 12);
+        Raylib.DrawRectangleRounded(new Rectangle(r.X + 6, y - 2, kx - r.X - 6, 4), 1f, 4, Accent);
+        Raylib.DrawCircle((int)kx, (int)y, _activeId == id || Hovered(r) ? 7 : 6, TextColor);
+        return value != before;
+    }
+
+    /// <summary>Single-line text input. Returns true when Enter is pressed.</summary>
+    public static bool TextField(Rectangle r, ref string text, string id, int maxLength = 48)
+    {
+        int key = HashCode.Combine(id);
+        if (Clicked(r, key))
+        {
+            _focusId = key;
+        }
+        bool focused = _focusId == key;
+        Raylib.DrawRectangleRounded(r, 0.2f, 4, new Color(18, 20, 24, 255));
+        Raylib.DrawRectangleRoundedLinesEx(r, 0.2f, 4, 1f, focused ? Accent : ButtonColor);
+        bool submitted = false;
+        if (focused)
+        {
+            for (int c = Raylib.GetCharPressed(); c > 0; c = Raylib.GetCharPressed())
+            {
+                if (c >= 32 && c < 0x500 && c != 127 && text.Length < maxLength)
+                {
+                    text += (char)c;
+                }
+            }
+            if ((Raylib.IsKeyPressed(KeyboardKey.Backspace) || Raylib.IsKeyPressedRepeat(KeyboardKey.Backspace)) && text.Length > 0)
+            {
+                text = text[..^1];
+            }
+            if (Raylib.IsKeyPressed(KeyboardKey.Enter) || Raylib.IsKeyPressed(KeyboardKey.KpEnter))
+            {
+                submitted = true;
+            }
+        }
+        Raylib.BeginScissorMode((int)r.X + 4, (int)r.Y, (int)r.Width - 8, (int)r.Height);
+        Text(text, new Vector2(r.X + 7, r.Y + (r.Height - 15) * 0.5f), 14, TextColor);
+        if (focused && (int)(Raylib.GetTime() * 2) % 2 == 0)
+        {
+            float cx = r.X + 8 + Measure(text, 14).X;
+            Raylib.DrawRectangle((int)cx, (int)r.Y + 5, 1, (int)r.Height - 10, TextColor);
+        }
+        Raylib.EndScissorMode();
+        return submitted;
+    }
+
+    /// <summary>Give a text field focus without a click (dialogs opening).</summary>
+    public static void Focus(string id) => _focusId = HashCode.Combine(id);
+
+    public static void ClearFocus() => _focusId = 0;
+}
+
+/// <summary>Locates files shipped next to the executable.</summary>
+public static class Assets
+{
+    public static string Path(string relative) =>
+        System.IO.Path.Combine(AppContext.BaseDirectory, "assets", relative);
+}

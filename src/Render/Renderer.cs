@@ -1,0 +1,468 @@
+using Raylib_cs;
+
+namespace NovusOrdo;
+
+/// <summary>
+/// Draws the map. One frame is:
+///
+/// 1. Opaque pass into an HDR target (RGBA16F colour + depth texture):
+///    terrain, features, border, units, then the road decals blended on top.
+/// 2. Snapshot of that pass for the water: colour into a mipmapped texture
+///    (refraction with depth blur) and raw depth into a float texture, so the
+///    water can read both while still depth-testing against the live buffer.
+/// 3. Transparent pass into the same target: sea, shore and estuary water,
+///    then rivers over them (blended, depth-tested, no depth writes).
+/// 4. Overlays drawn over everything without depth: path highlights and the
+///    hover outline.
+/// 5. Filmic tonemap to the window; 2D UI is drawn after by the caller.
+///
+/// Lighting is a single sun plus flat ambient, matching the original scene:
+/// light along -(-0.3687, 0.7660, 0.5265), colour (1, 0.96, 0.9), ambient
+/// (0.55, 0.72, 0.85) at 0.3, background (0.55, 0.72, 0.85).
+/// </summary>
+public sealed unsafe class Renderer : IDisposable
+{
+    private const int GlTextureWrapS = 0x2802, GlTextureWrapT = 0x2803;
+    private const int GlMagFilter = 0x2800, GlMinFilter = 0x2801;
+    private const int GlNearest = 0x2600, GlLinear = 0x2601, GlLinearMipmapLinear = 0x2703;
+    private const int GlRepeat = 0x2901, GlClampToEdge = 0x812F;
+    private const int AnisotropicFilter = 0x3000;
+
+    private static readonly Vector3 LightDirection = Vector3.Normalize(new Vector3(-0.36868784f, 0.76604444f, 0.5265408f));
+    private static readonly Vector3 LightColor = new ColorF(1f, 0.96f, 0.9f).SrgbToLinear().ToVector3();
+    private static readonly Vector3 Background = new ColorF(0.55f, 0.72f, 0.85f).SrgbToLinear().ToVector3();
+    private static readonly Vector3 Ambient = Background * 0.3f;
+    private static readonly ColorF UnitColor = new(0f, 0f, 1f);
+
+    private readonly ShaderProgram _terrain, _road, _water, _shore, _estuary, _river, _lit;
+    private readonly ShaderProgram _sceneCopy, _tonemap, _overlay;
+    private readonly ShaderProgram[] _sceneShaders;
+
+    private readonly uint _terrain0, _terrain1, _noise, _gridCoordinates;
+    private readonly Texture2D _gridTexture, _highlightTexture;
+    private readonly Vector3[] _terrainTints;
+    private readonly uint _emptyVao;
+    private readonly HexMesh _unitMesh = new() { UseCellData = true, UseUv = true };
+
+    private uint _cellData;
+    private int _cellDataWidth, _cellDataHeight;
+
+    private int _width, _height;
+    private uint _sceneFbo, _sceneColor, _sceneDepth;
+    private uint _copyFbo, _screenColor, _depthCopy;
+
+    public OverlayBatch Overlay { get; } = new();
+
+    public Renderer()
+    {
+        _terrain = new ShaderProgram("hex.vs", "terrain.fs");
+        _road = new ShaderProgram("hex.vs", "road.fs");
+        _water = new ShaderProgram("hex.vs", "water.fs", "water.glsl");
+        _shore = new ShaderProgram("hex.vs", "shore.fs", "water.glsl");
+        _estuary = new ShaderProgram("hex.vs", "estuary.fs", "water.glsl");
+        _river = new ShaderProgram("hex.vs", "river.fs", "water.glsl");
+        _lit = new ShaderProgram("lit.vs", "lit.fs");
+        _sceneCopy = new ShaderProgram("fullscreen.vs", "scenecopy.fs");
+        _tonemap = new ShaderProgram("fullscreen.vs", "tonemap.fs");
+        _overlay = new ShaderProgram("overlay.vs", "overlay.fs");
+        _sceneShaders = new[] { _terrain, _road, _water, _shore, _estuary, _river, _lit, _overlay };
+
+        byte[][] shades = HexMetrics.BuildTerrainShadeData();
+        _terrain0 = CreateTexture(shades[0], HexMetrics.TerrainTextureSize, HexMetrics.TerrainTextureSize, true, true);
+        _terrain1 = CreateTexture(shades[1], HexMetrics.TerrainTextureSize, HexMetrics.TerrainTextureSize, true, true);
+        _noise = CreateTexture(HexMetrics.BuildNoiseTextureData(), HexMetrics.NoiseTextureSize, HexMetrics.NoiseTextureSize, true, true);
+        _gridCoordinates = CreateTexture(HexMetrics.BuildGridCoordinatesData(),
+            HexMetrics.GridCoordinatesTextureSize, HexMetrics.GridCoordinatesTextureSize, false, true);
+        _terrainTints = Array.ConvertAll(HexMetrics.TerrainTints, c => c.ToVector3());
+
+        _gridTexture = Raylib.LoadTexture(Assets.Path("textures/grid.png"));
+        Raylib.GenTextureMipmaps(ref _gridTexture);
+        Raylib.SetTextureFilter(_gridTexture, TextureFilter.Trilinear);
+        Raylib.SetTextureWrap(_gridTexture, TextureWrap.Repeat);
+        _highlightTexture = Raylib.LoadTexture(Assets.Path("textures/highlight.png"));
+        Raylib.SetTextureFilter(_highlightTexture, TextureFilter.Bilinear);
+        Raylib.SetTextureWrap(_highlightTexture, TextureWrap.Clamp);
+
+        _emptyVao = Rlgl.LoadVertexArray();
+
+        _unitMesh.Clear();
+        LitGeometry.AddBox(_unitMesh, new Vector3(0f, HexUnit.Size * 0.5f, 0f), new Vector3(HexUnit.Size),
+            Vector3.UnitX, Vector3.UnitZ, UnitColor, 0.5f);
+        _unitMesh.Apply();
+    }
+
+    private static uint CreateTexture(byte[] rgba, int width, int height, bool mipmaps, bool repeat)
+    {
+        uint id;
+        fixed (byte* p = rgba)
+        {
+            id = Rlgl.LoadTexture(p, width, height, PixelFormat.UncompressedR8G8B8A8, 1);
+        }
+        if (mipmaps)
+        {
+            int levels;
+            Rlgl.GenTextureMipmaps(id, width, height, PixelFormat.UncompressedR8G8B8A8, &levels);
+            Rlgl.TextureParameters(id, GlMinFilter, GlLinearMipmapLinear);
+            Rlgl.TextureParameters(id, GlMagFilter, GlLinear);
+            Rlgl.TextureParameters(id, AnisotropicFilter, 4);
+        }
+        else
+        {
+            Rlgl.TextureParameters(id, GlMinFilter, GlNearest);
+            Rlgl.TextureParameters(id, GlMagFilter, GlNearest);
+        }
+        int wrap = repeat ? GlRepeat : GlClampToEdge;
+        Rlgl.TextureParameters(id, GlTextureWrapS, wrap);
+        Rlgl.TextureParameters(id, GlTextureWrapT, wrap);
+        return id;
+    }
+
+    private void EnsureTargets(int width, int height)
+    {
+        if (width == _width && height == _height && _sceneFbo != 0)
+        {
+            return;
+        }
+        ReleaseTargets();
+        _width = width;
+        _height = height;
+
+        _sceneFbo = Rlgl.LoadFramebuffer();
+        _sceneColor = Rlgl.LoadTexture(null, width, height, PixelFormat.UncompressedR16G16B16A16, 1);
+        _sceneDepth = Rlgl.LoadTextureDepth(width, height, false);
+        Rlgl.FramebufferAttach(_sceneFbo, _sceneColor, FramebufferAttachType.ColorChannel0, FramebufferAttachTextureType.Texture2D, 0);
+        Rlgl.FramebufferAttach(_sceneFbo, _sceneDepth, FramebufferAttachType.Depth, FramebufferAttachTextureType.Texture2D, 0);
+        if (!Rlgl.FramebufferComplete(_sceneFbo))
+        {
+            throw new InvalidOperationException("Scene framebuffer is incomplete.");
+        }
+        SetFilter(_sceneColor, GlLinear, GlLinear);
+        SetFilter(_sceneDepth, GlNearest, GlNearest);
+
+        _copyFbo = Rlgl.LoadFramebuffer();
+        _screenColor = Rlgl.LoadTexture(null, width, height, PixelFormat.UncompressedR16G16B16A16, 1);
+        _depthCopy = Rlgl.LoadTexture(null, width, height, PixelFormat.UncompressedR32, 1);
+        Rlgl.FramebufferAttach(_copyFbo, _screenColor, FramebufferAttachType.ColorChannel0, FramebufferAttachTextureType.Texture2D, 0);
+        Rlgl.FramebufferAttach(_copyFbo, _depthCopy, FramebufferAttachType.ColorChannel1, FramebufferAttachTextureType.Texture2D, 0);
+        if (!Rlgl.FramebufferComplete(_copyFbo))
+        {
+            throw new InvalidOperationException("Scene-copy framebuffer is incomplete.");
+        }
+        SetFilter(_screenColor, GlLinear, GlLinear);
+        SetFilter(_depthCopy, GlNearest, GlNearest);
+    }
+
+    private static void SetFilter(uint id, int min, int mag)
+    {
+        Rlgl.TextureParameters(id, GlMinFilter, min);
+        Rlgl.TextureParameters(id, GlMagFilter, mag);
+        Rlgl.TextureParameters(id, GlTextureWrapS, GlClampToEdge);
+        Rlgl.TextureParameters(id, GlTextureWrapT, GlClampToEdge);
+    }
+
+    private void ReleaseTargets()
+    {
+        foreach (uint fbo in new[] { _sceneFbo, _copyFbo })
+        {
+            if (fbo != 0)
+            {
+                Rlgl.UnloadFramebuffer(fbo);
+            }
+        }
+        foreach (uint tex in new[] { _sceneColor, _sceneDepth, _screenColor, _depthCopy })
+        {
+            if (tex != 0)
+            {
+                Rlgl.UnloadTexture(tex);
+            }
+        }
+        _sceneFbo = _copyFbo = _sceneColor = _sceneDepth = _screenColor = _depthCopy = 0;
+    }
+
+    private void UploadCellData(HexCellShaderData data)
+    {
+        if (data.Width != _cellDataWidth || data.Height != _cellDataHeight || _cellData == 0)
+        {
+            if (_cellData != 0)
+            {
+                Rlgl.UnloadTexture(_cellData);
+            }
+            _cellDataWidth = data.Width;
+            _cellDataHeight = data.Height;
+            fixed (byte* p = data.Data)
+            {
+                _cellData = Rlgl.LoadTexture(p, data.Width, data.Height, PixelFormat.UncompressedR8G8B8A8, 1);
+            }
+            Rlgl.TextureParameters(_cellData, GlMinFilter, GlNearest);
+            Rlgl.TextureParameters(_cellData, GlMagFilter, GlNearest);
+            // Repeat in U so lookups by world position wrap with the map.
+            Rlgl.TextureParameters(_cellData, GlTextureWrapS, GlRepeat);
+            Rlgl.TextureParameters(_cellData, GlTextureWrapT, GlClampToEdge);
+            data.Dirty = false;
+        }
+        else if (data.Dirty)
+        {
+            fixed (byte* p = data.Data)
+            {
+                Rlgl.UpdateTexture(_cellData, 0, 0, data.Width, data.Height, PixelFormat.UncompressedR8G8B8A8, p);
+            }
+            data.Dirty = false;
+        }
+    }
+
+    /// <summary>Render the map into the window. Call between BeginDrawing and the 2D UI.</summary>
+    public void Render(HexGrid grid, HexMapCamera camera, float time)
+    {
+        int width = Raylib.GetRenderWidth(), height = Raylib.GetRenderHeight();
+        if (width <= 0 || height <= 0)
+        {
+            return;
+        }
+        Rlgl.DrawRenderBatchActive();
+        EnsureTargets(width, height);
+        UploadCellData(grid.CellShaderData);
+
+        Matrix4x4 view = camera.View, proj = camera.Projection;
+        Matrix4x4 viewProj = Raymath.MatrixMultiply(view, proj);
+        Matrix4x4 invView = Raymath.MatrixInvert(view), invProj = Raymath.MatrixInvert(proj);
+        var cellTexel = new Vector4(1f / _cellDataWidth, 1f / _cellDataHeight, _cellDataWidth, _cellDataHeight);
+        foreach (ShaderProgram s in _sceneShaders)
+        {
+            s.Use();
+            s.Set("u_view", view);
+            s.Set("u_proj", proj);
+            s.Set("u_viewProj", viewProj);
+            s.Set("u_invView", invView);
+            s.Set("u_invProj", invProj);
+            s.Set("u_cameraPos", camera.EyePosition);
+            s.Set("u_time", time);
+            s.Set("u_lightDir", LightDirection);
+            s.Set("u_lightColor", LightColor);
+            s.Set("u_ambient", Ambient);
+            s.Set("u_background", Background);
+            s.Set("u_cellDataTexel", cellTexel);
+            s.Set("u_editMode", HexGridChunk.EditMode ? 1 : 0);
+            s.Set("u_screenSize", new Vector2(width, height));
+        }
+
+        var visible = new List<HexGridChunk>();
+        foreach (HexGridChunk chunk in grid.Chunks)
+        {
+            if (IsVisible(chunk, camera))
+            {
+                visible.Add(chunk);
+            }
+        }
+
+        // --- 1. Opaque ---------------------------------------------------------
+        Rlgl.EnableFramebuffer(_sceneFbo);
+        Rlgl.Viewport(0, 0, width, height);
+        Color bg = new ColorF(Background.X, Background.Y, Background.Z).ToRaylib();
+        Rlgl.ClearColor(bg.R, bg.G, bg.B, 255);
+        Rlgl.ClearScreenBuffers();
+        Rlgl.EnableDepthTest();
+        Rlgl.EnableDepthMask();
+        Rlgl.DisableColorBlend();
+        Rlgl.DisableBackfaceCulling();
+
+        _terrain.Use();
+        _terrain.Texture("u_cellData", _cellData);
+        _terrain.Texture("u_terrain0", _terrain0);
+        _terrain.Texture("u_terrain1", _terrain1);
+        _terrain.Texture("u_gridTex", _gridTexture.Id);
+        _terrain.Set("u_terrainTints", _terrainTints);
+        _terrain.Set("u_showGrid", HexGridChunk.ShowGrid ? 1 : 0);
+        _terrain.Set("u_showMapData", HexGridChunk.ShowMapData ? 1 : 0);
+        _terrain.Set("u_normalOffset", 0f);
+        foreach (HexGridChunk chunk in visible)
+        {
+            _terrain.Set("u_offset", new Vector3(chunk.OffsetX, 0f, 0f));
+            chunk.Terrain.Draw();
+        }
+
+        _lit.Use();
+        _lit.Texture("u_cellData", _cellData);
+        _lit.Texture("u_gridCoordinates", _gridCoordinates);
+        _lit.Set("u_model", Matrix4x4.Identity);
+        _lit.Set("u_fog", 1);
+        foreach (HexGridChunk chunk in visible)
+        {
+            _lit.Set("u_offset", new Vector3(chunk.OffsetX, 0f, 0f));
+            chunk.Features.Mesh.Draw();
+        }
+        Rlgl.EnableBackfaceCulling();
+        _lit.Set("u_fog", 0);
+        _lit.Set("u_offset", Vector3.Zero);
+        grid.Border.Mesh.Draw();
+        foreach (HexUnit unit in grid.Units)
+        {
+            Vector3 p = unit.Position + new Vector3(grid.GetColumnOffset(unit.ColumnIndex), 0f, 0f);
+            _lit.Set("u_model", Raymath.MatrixMultiply(
+                Raymath.MatrixRotateY(Mathf.DegToRad(unit.Yaw)), Raymath.MatrixTranslate(p.X, p.Y, p.Z)));
+            _unitMesh.Draw();
+        }
+        Rlgl.DisableBackfaceCulling();
+
+        Rlgl.EnableColorBlend();
+        Rlgl.SetBlendMode(BlendMode.Alpha);
+        Rlgl.DisableDepthMask();
+        _road.Use();
+        _road.Texture("u_cellData", _cellData);
+        _road.Texture("u_noise", _noise);
+        // Nudged up along the normal so the decal never z-fights the ground.
+        _road.Set("u_normalOffset", 0.06f);
+        foreach (HexGridChunk chunk in visible)
+        {
+            _road.Set("u_offset", new Vector3(chunk.OffsetX, 0f, 0f));
+            chunk.Roads.Draw();
+        }
+
+        // --- 2. Snapshot for the water -------------------------------------------
+        Rlgl.DisableColorBlend();
+        Rlgl.DisableDepthTest();
+        Rlgl.EnableFramebuffer(_copyFbo);
+        Rlgl.ActiveDrawBuffers(2);
+        Rlgl.Viewport(0, 0, width, height);
+        _sceneCopy.Use();
+        _sceneCopy.Texture("u_color", _sceneColor);
+        _sceneCopy.Texture("u_depth", _sceneDepth);
+        DrawFullscreen();
+        int levels;
+        Rlgl.GenTextureMipmaps(_screenColor, width, height, PixelFormat.UncompressedR16G16B16A16, &levels);
+
+        // --- 3. Water ---------------------------------------------------------------
+        Rlgl.EnableFramebuffer(_sceneFbo);
+        Rlgl.Viewport(0, 0, width, height);
+        Rlgl.EnableDepthTest();
+        Rlgl.DisableDepthMask();
+        Rlgl.EnableColorBlend();
+        Rlgl.SetBlendMode(BlendMode.Alpha);
+        DrawWater(_water, visible, c => c.Water);
+        DrawWater(_shore, visible, c => c.WaterShore);
+        DrawWater(_estuary, visible, c => c.Estuaries);
+        DrawWater(_river, visible, c => c.Rivers);
+
+        // --- 4. Overlays ------------------------------------------------------------
+        Rlgl.DisableDepthTest();
+        BuildHighlights(grid);
+        _overlay.Use();
+        _overlay.Texture("u_texture", _highlightTexture.Id);
+        _overlay.Set("u_offset", Vector3.Zero);
+        _overlay.Set("u_textured", 0);
+        Overlay.DrawFlat();
+        _overlay.Set("u_textured", 1);
+        Overlay.DrawTextured();
+        Overlay.Clear();
+
+        // --- 5. Tonemap to the window -----------------------------------------------
+        Rlgl.DisableFramebuffer();
+        Rlgl.Viewport(0, 0, width, height);
+        Rlgl.DisableColorBlend();
+        _tonemap.Use();
+        _tonemap.Texture("u_hdr", _sceneColor);
+        DrawFullscreen();
+
+        // Hand raylib back the state its 2D batch expects.
+        Rlgl.ActiveTextureSlot(0);
+        Rlgl.DisableShader();
+        Rlgl.EnableColorBlend();
+        Rlgl.SetBlendMode(BlendMode.Alpha);
+        Rlgl.EnableDepthMask();
+        Rlgl.EnableBackfaceCulling();
+    }
+
+    private void DrawWater(ShaderProgram program, List<HexGridChunk> chunks, Func<HexGridChunk, HexMesh> mesh)
+    {
+        program.Use();
+        program.Texture("u_cellData", _cellData);
+        program.Texture("u_noise", _noise);
+        program.Texture("u_sceneColor", _screenColor);
+        program.Texture("u_sceneDepth", _depthCopy);
+        program.Set("u_normalOffset", 0f);
+        foreach (HexGridChunk chunk in chunks)
+        {
+            program.Set("u_offset", new Vector3(chunk.OffsetX, 0f, 0f));
+            mesh(chunk).Draw();
+        }
+    }
+
+    private void DrawFullscreen()
+    {
+        Rlgl.EnableVertexArray(_emptyVao);
+        Rlgl.DrawVertexArray(0, 3);
+        Rlgl.DisableVertexArray();
+    }
+
+    /// <summary>Path highlights: the highlight ring texture, flat on each marked cell.</summary>
+    private void BuildHighlights(HexGrid grid)
+    {
+        // Sized as the original 256-pixel sprite at 0.05 units per pixel.
+        const float half = 256f * 0.05f * 0.5f;
+        foreach (HexGridChunk chunk in grid.Chunks)
+        {
+            foreach (HexCell cell in chunk.Cells)
+            {
+                if (cell?.Highlight is ColorF color)
+                {
+                    Vector3 c = cell.Position + new Vector3(chunk.OffsetX, 0.2f, 0f);
+                    Overlay.AddTexturedQuad(
+                        c + new Vector3(-half, 0f, -half), c + new Vector3(half, 0f, -half),
+                        c + new Vector3(-half, 0f, half), c + new Vector3(half, 0f, half), color);
+                }
+            }
+        }
+    }
+
+    /// <summary>Cull a chunk whose bounds sit wholly outside the view frustum.</summary>
+    private static bool IsVisible(HexGridChunk chunk, HexMapCamera camera)
+    {
+        HexMesh t = chunk.Terrain;
+        if (t.VertexCount == 0)
+        {
+            return true; // not triangulated yet; let the draw sort it out
+        }
+        Vector3 min = t.BoundsMin, max = t.BoundsMax;
+        // Features and water can stand above the ground mesh.
+        max.Y += 12f;
+        min.Y = MathF.Min(min.Y, -2f);
+        Vector3 center = (min + max) * 0.5f + new Vector3(chunk.OffsetX, 0f, 0f);
+        float radius = (max - min).Length() * 0.5f;
+
+        Vector3 v = Raymath.Vector3Transform(center, camera.View);
+        float depth = -v.Z;
+        if (depth < -radius || depth > camera.Far + radius)
+        {
+            return false;
+        }
+        float halfV = Mathf.DegToRad(camera.FieldOfView * 0.5f);
+        float aspect = (float)Raylib.GetScreenWidth() / Math.Max(1, Raylib.GetScreenHeight());
+        float halfH = MathF.Atan(MathF.Tan(halfV) * aspect);
+        // Signed distance from each side plane of the frustum.
+        if (MathF.Abs(v.Y) * MathF.Cos(halfV) - depth * MathF.Sin(halfV) > radius)
+        {
+            return false;
+        }
+        if (MathF.Abs(v.X) * MathF.Cos(halfH) - depth * MathF.Sin(halfH) > radius)
+        {
+            return false;
+        }
+        return true;
+    }
+
+    public void Dispose()
+    {
+        ReleaseTargets();
+        foreach (uint tex in new[] { _terrain0, _terrain1, _noise, _gridCoordinates, _cellData })
+        {
+            if (tex != 0)
+            {
+                Rlgl.UnloadTexture(tex);
+            }
+        }
+        Raylib.UnloadTexture(_gridTexture);
+        Raylib.UnloadTexture(_highlightTexture);
+        Rlgl.UnloadVertexArray(_emptyVao);
+        _unitMesh.Release();
+        Overlay.Release();
+    }
+}

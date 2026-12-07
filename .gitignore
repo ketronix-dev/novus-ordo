@@ -1,9 +1,4 @@
-# Godot 4+ specific ignores
-.godot/
-/android/
-
-# .NET / C#
-.mono/
+# .NET build output
 bin/
 obj/
 *.user
@@ -11,5 +6,5 @@ obj/
 # Tutorial reference material (large PDFs/HTML/images, not project code)
 hexmap/
 
-# Downloaded asset cache
-.asset_cache/
+# Local screenshots from --shot runs
+/shots/
