@@ -266,7 +266,9 @@ log` on `src/HexMapGenerator.cs` shows the pattern.
    difference between them shows as a seam, so shared maths lives in
    `water.glsl`, and so do the standing water's constants (`WaterMaterial`,
    read through `StandingWater()`; the river crossfades its own into them
-   towards the mouth). `WaveNormal` reads
+   towards the mouth). `StandingWater()` picks the calmer, greener `LAKE`
+   where the surface stands a water level above `HexGrid.SeaSurfaceY` (the
+   most common water level); a lake at sea level shades as sea. `WaveNormal` reads
    the noise's finite differences baked per wave layer
    (`HexMetrics.BuildWaveSlopeData`); change its scales or steps in both.
 4. Overlays, without depth test: path highlights and the hover outline.

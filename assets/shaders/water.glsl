@@ -66,9 +66,32 @@ const WaterMaterial SEA = WaterMaterial(
 	vec3(0.9114, 0.9551, 1.0),    // sRGB (0.96, 0.98, 1.0)
 	3.0, 0.45, 0.014, 0.26, 0.2, 0.10);
 
-// The material of the standing water at this fragment.
+// A lake: freshwater standing above the sea, calmer and clearer, a step
+// greener. Same depth fade, foam and contact distance as the sea, since a
+// generated lake is as deep as the sea and meets the land the same way.
+const WaterMaterial LAKE = WaterMaterial(
+	vec3(0.0220, 0.2738, 0.2957), // sRGB (0.16, 0.56, 0.58)
+	vec3(0.0039, 0.0637, 0.1329), // sRGB (0.05, 0.28, 0.40)
+	vec3(0.9114, 0.9551, 1.0),
+	3.0, 0.25, 0.010, 0.26, 0.25, 0.08);
+
+// Water surface height of the sea (HexGrid.SeaSurfaceY).
+uniform float u_seaSurfaceY;
+
+WaterMaterial MixMaterial(WaterMaterial a, WaterMaterial b, float t) {
+	return WaterMaterial(
+		mix(a.shallow, b.shallow, t), mix(a.deep, b.deep, t), mix(a.foam, b.foam, t),
+		mix(a.depthFade, b.depthFade, t), mix(a.waveStrength, b.waveStrength, t),
+		mix(a.refraction, b.refraction, t), mix(a.foamDistance, b.foamDistance, t),
+		mix(a.causticStrength, b.causticStrength, t), mix(a.minAbsorption, b.minAbsorption, t));
+}
+
+// The material of the standing water at this fragment: lake where the surface
+// stands a water level (3 units) or more above the sea. Water surfaces are
+// flat and every mesh of one body sits at its level, so sea, shore, estuary
+// and a river's mouth all pick the same material at a shared edge.
 WaterMaterial StandingWater() {
-	return SEA;
+	return MixMaterial(SEA, LAKE, smoothstep(1.0, 2.0, v_worldPos.y - u_seaSurfaceY));
 }
 
 // --- Stylisation ------------------------------------------------------------

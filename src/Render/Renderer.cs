@@ -63,6 +63,8 @@ public sealed unsafe class Renderer : IDisposable
     /// integrated GPU (the screen-space march is the costly part).
     /// </summary>
     public bool LowWater;
+
+    private float _seaSurfaceY;
     public static readonly string[] TimedPasses = { "terrain", "features", "roads", "copy", "water", "borders", "overlay", "tonemap", "ui" };
     public const int UiPass = 8;
     public int VisibleChunks { get; private set; }
@@ -280,6 +282,7 @@ public sealed unsafe class Renderer : IDisposable
     /// <summary>Render the map into the window. Call between BeginDrawing and the 2D UI.</summary>
     public void Render(HexGrid grid, HexMapCamera camera, float time)
     {
+        _seaSurfaceY = grid.SeaSurfaceY;
         int width = Raylib.GetRenderWidth(), height = Raylib.GetRenderHeight();
         if (width <= 0 || height <= 0)
         {
@@ -481,6 +484,7 @@ public sealed unsafe class Renderer : IDisposable
         program.Texture("u_sceneDepth", _depthCopy);
         program.Set("u_normalOffset", 0f);
         program.Set("u_waterQuality", LowWater ? 0 : 1);
+        program.Set("u_seaSurfaceY", _seaSurfaceY);
         foreach (HexGridChunk chunk in chunks)
         {
             program.Set("u_offset", new Vector3(chunk.OffsetX, 0f, 0f));

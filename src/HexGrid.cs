@@ -483,6 +483,27 @@ public sealed class HexGrid
     }
 
     /// <summary>Advance per-frame state: visibility fades, dirty chunks, unit travel.</summary>
+    /// <summary>
+    /// Water surface height of the sea: the most common water level among
+    /// underwater cells. Water standing higher is a lake (water.glsl's
+    /// StandingWater); a lake at sea level shades as sea.
+    /// </summary>
+    public float SeaSurfaceY { get; private set; }
+
+    private void FindSeaLevel()
+    {
+        var counts = new Dictionary<int, int>();
+        foreach (HexCell cell in _cells)
+        {
+            if (cell.IsUnderwater)
+            {
+                counts[cell.WaterLevel] = counts.GetValueOrDefault(cell.WaterLevel) + 1;
+            }
+        }
+        int level = counts.Count == 0 ? 0 : System.Linq.Enumerable.MaxBy(counts, kv => kv.Value).Key;
+        SeaSurfaceY = (level + HexMetrics.WaterElevationOffset) * HexMetrics.ElevationStep;
+    }
+
     public void Update(float delta)
     {
         _cellShaderData.Update(delta);
@@ -501,6 +522,7 @@ public sealed class HexGrid
             HexMetrics.EnsureMountainField();
             System.Threading.Tasks.Parallel.ForEach(_chunks, chunk => chunk.Update());
             StitchTerrainSeams();
+            FindSeaLevel();
         }
         foreach (HexGridChunk chunk in _chunks)
         {
