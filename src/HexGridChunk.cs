@@ -92,6 +92,9 @@ public sealed class HexGridChunk
     }
 
     /// <summary>Re-triangulate if anything changed since the last call; true if it did.</summary>
+    /// <summary>Needs re-triangulating (see <see cref="Update"/>).</summary>
+    public bool Dirty => _dirty;
+
     public bool Update()
     {
         if (!_dirty)

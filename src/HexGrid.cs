@@ -436,10 +436,17 @@ public sealed class HexGrid
         bool retriangulated = false;
         foreach (HexGridChunk chunk in _chunks)
         {
-            retriangulated |= chunk.Update();
+            retriangulated |= chunk.Dirty;
         }
         if (retriangulated)
         {
+            // Chunks triangulate independently: each only reads cells and the shared
+            // noise, hash grid and mountain field, and writes its own meshes (Apply is
+            // CPU-only; the upload happens at draw). Build the lazily made shared state
+            // first, so no thread builds it while another reads it.
+            HexMetrics.InitializeNoise();
+            HexMetrics.EnsureMountainField();
+            System.Threading.Tasks.Parallel.ForEach(_chunks, chunk => chunk.Update());
             StitchTerrainSeams();
         }
         foreach (HexGridChunk chunk in _chunks)

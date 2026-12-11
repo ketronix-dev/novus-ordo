@@ -8,7 +8,11 @@ namespace NovusOrdo;
 /// </summary>
 public static class ListPool<T>
 {
-    private static readonly Stack<List<T>> Stack = new();
+    // One pool per thread: chunks triangulate in parallel (HexGrid.Update), and a
+    // list is always taken and returned on the same thread.
+    [System.ThreadStatic] private static Stack<List<T>> _stack;
+
+    private static Stack<List<T>> Stack => _stack ??= new Stack<List<T>>();
 
     public static List<T> Get()
     {

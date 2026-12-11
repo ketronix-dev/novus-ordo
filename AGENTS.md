@@ -105,8 +105,11 @@ log` on `src/HexMapGenerator.cs` shows the pattern.
     onto the endpoints' tangent planes (Phong tessellation, Y only), which
     rounds slope tops and feet, hex corners and summits. On the old 40x30
     default map this took the terrain from 523k to 806k triangles; the
-    current 105x75 default has about 4.8M, and triangulating it takes
-    ~25 s on one thread. It stays watertight
+    current 105x75 default has about 4.8M. Triangulating it takes ~4 s:
+    `HexGrid.Update` runs dirty chunks in parallel (24 s on one thread).
+    Keep triangulation free of shared writes: a chunk reads cells and the
+    shared noise, hash grid and mountain field, and writes only its own
+    meshes; `ListPool` is per thread. It stays watertight
     because of four rules:
     - only edges two triangles of the same mesh share are split, never
       chunk-border edges;
