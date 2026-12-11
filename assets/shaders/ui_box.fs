@@ -9,16 +9,18 @@ in vec2 fragTexCoord;
 in vec4 fragColor;
 out vec4 finalColor;
 
-uniform vec2 u_size;        // the quad, UI units
-uniform vec4 u_box;         // box centre (xy) and half size (zw), from the quad's top left
-uniform float u_radius;
-uniform vec4 u_top;         // fill, top to bottom of the box (alpha 0: no fill)
-uniform vec4 u_bottom;
-uniform float u_border;     // border width inside the edge (0: none)
-uniform vec4 u_borderColor;
-uniform float u_blur;       // > 0: only the box's shadow, with this CSS blur radius, in u_top
-uniform float u_shadowY;    // the shadow's vertical offset
-uniform float u_px;         // one screen pixel in UI units
+// All parameters in one array, set with one call per box (Hud.DrawBox).
+uniform vec4 u_p[7];
+#define u_size u_p[1].xy    // the quad, UI units
+#define u_radius u_p[1].z
+#define u_border u_p[1].w   // border width inside the edge (0: none)
+#define u_box u_p[2]        // box centre (xy) and half size (zw), from the quad's top left
+#define u_top u_p[3]        // fill, top to bottom of the box (alpha 0: no fill)
+#define u_bottom u_p[4]
+#define u_borderColor u_p[5]
+#define u_blur u_p[6].x     // > 0: only the box's shadow, with this CSS blur radius, in u_top
+#define u_shadowY u_p[6].y  // the shadow's vertical offset
+#define u_px u_p[6].z       // one screen pixel in UI units
 
 float RoundBox(vec2 p, vec2 halfSize, float r) {
 	vec2 q = abs(p) - halfSize + r;

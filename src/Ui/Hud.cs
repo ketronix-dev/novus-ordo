@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Linq;
 using Raylib_cs;
 
@@ -109,7 +110,7 @@ public sealed class Hud
         UpdateMinimap(); // render-texture work, so outside BeginDrawing's 2D mode
     }
 
-    public void Unload()
+    public unsafe void Unload()
     {
         foreach (Texture2D t in _icons.Values)
         {
@@ -122,6 +123,10 @@ public sealed class Hud
         }
         if (_boxShader.Id != 0)
         {
+            Rlgl.DrawRenderBatchActive();
+            Rlgl.SetRenderBatchActive(null); // back to raylib's default batch
+            Rlgl.UnloadRenderBatch(*_batch);
+            NativeMemory.Free(_batch);
             Raylib.UnloadShader(_boxShader);
             Rlgl.UnloadVertexArray(_quadVao);
             Rlgl.UnloadVertexBuffer(_quadVbo);
@@ -176,7 +181,10 @@ public sealed class Hud
     // so their edges are anti-aliased and shadows are smooth Gaussians, as the browser draws them.
     private static Shader _boxShader;
     private static uint _quadVao, _quadVbo; // a static unit quad: boxes never upload vertices
-    private static int _locQuad, _locMvp, _locSize, _locBox, _locRadius, _locTop, _locBottom, _locBorder, _locBorderColor, _locBlur, _locShadowY, _locPx;
+    private static int _locMvp, _locParams;
+    // A render batch of our own in place of raylib's default, so we can see whether it holds
+    // anything: most boxes follow other boxes, and flushing an empty batch still cost ~1 us each.
+    private static unsafe RenderBatch* _batch;
 
     private static unsafe void DrawBox(Rectangle box, float radius, Color top, Color bottom, float border, Color borderColor,
         float blur = 0f, float shadowY = 0f)
@@ -184,9 +192,14 @@ public sealed class Hud
         if (_boxShader.Id == 0)
         {
             _boxShader = Raylib.LoadShader(Assets.Path("shaders/ui_box.vs"), Assets.Path("shaders/ui_box.fs"));
-            int Loc(string name) => Raylib.GetShaderLocation(_boxShader, name);
-            (_locQuad, _locMvp, _locSize, _locBox, _locRadius, _locTop) = (Loc("u_quad"), Loc("mvp"), Loc("u_size"), Loc("u_box"), Loc("u_radius"), Loc("u_top"));
-            (_locBottom, _locBorder, _locBorderColor, _locBlur, _locShadowY, _locPx) = (Loc("u_bottom"), Loc("u_border"), Loc("u_borderColor"), Loc("u_blur"), Loc("u_shadowY"), Loc("u_px"));
+            if (_boxShader.Id == Rlgl.GetShaderIdDefault())
+            {
+                // raylib hands back its default shader when ours fails: keeping it would retry
+                // this setup, a new vertex array and batch each, for every box.
+                throw new InvalidOperationException("ui_box shader failed to compile; see raylib's log above");
+            }
+            _locMvp = Raylib.GetShaderLocation(_boxShader, "mvp");
+            _locParams = Raylib.GetShaderLocation(_boxShader, "u_p");
             float* corners = stackalloc float[] { 0, 0, 0, 1, 1, 0, 1, 0, 0, 1, 1, 1 }; // counter-clockwise on screen: raylib culls the other way
             _quadVao = Rlgl.LoadVertexArray();
             Rlgl.EnableVertexArray(_quadVao);
@@ -194,6 +207,10 @@ public sealed class Hud
             Rlgl.SetVertexAttribute(0, 2, 0x1406 /* GL_FLOAT */, false, 2 * sizeof(float), 0);
             Rlgl.EnableVertexAttribute(0);
             Rlgl.DisableVertexArray();
+            Rlgl.DrawRenderBatchActive();
+            _batch = (RenderBatch*)NativeMemory.Alloc((nuint)sizeof(RenderBatch));
+            *_batch = Rlgl.LoadRenderBatch(1, 8192); // raylib's default size
+            Rlgl.SetRenderBatchActive(_batch);
         }
         // The quad: the box plus a pixel for anti-aliasing, or the shadow's reach (3 sigma).
         float pad = 1f + 1.5f * blur;
@@ -204,20 +221,21 @@ public sealed class Hud
         // is one draw of the static quad; raylib binds its own shader again at its next flush.
         // (Drawing boxes through raylib's batch flushed and re-uploaded it per box: 1.6 ms of
         // GPU per frame on an integrated Radeon.)
-        Rlgl.DrawRenderBatchActive();
+        if (_batch->DrawCounter > 1 || _batch->Draws[0].VertexCount > 0)
+        {
+            Rlgl.DrawRenderBatchActive();
+        }
         Rlgl.EnableShader(_boxShader.Id);
-        Raylib.SetShaderValueMatrix(_boxShader, _locMvp, Raymath.MatrixMultiply(Rlgl.GetMatrixModelview(), Rlgl.GetMatrixProjection()));
-        Raylib.SetShaderValue(_boxShader, _locQuad, new Vector4(quad.X, quad.Y, quad.Width, quad.Height), ShaderUniformDataType.Vec4);
-        Raylib.SetShaderValue(_boxShader, _locSize, new Vector2(quad.Width, quad.Height), ShaderUniformDataType.Vec2);
-        Raylib.SetShaderValue(_boxShader, _locBox, new Vector4(box.X - quad.X + box.Width / 2, box.Y - quad.Y + box.Height / 2, box.Width / 2, box.Height / 2), ShaderUniformDataType.Vec4);
-        Raylib.SetShaderValue(_boxShader, _locRadius, radius, ShaderUniformDataType.Float);
-        Raylib.SetShaderValue(_boxShader, _locTop, V(top), ShaderUniformDataType.Vec4);
-        Raylib.SetShaderValue(_boxShader, _locBottom, V(bottom), ShaderUniformDataType.Vec4);
-        Raylib.SetShaderValue(_boxShader, _locBorder, border, ShaderUniformDataType.Float);
-        Raylib.SetShaderValue(_boxShader, _locBorderColor, V(borderColor), ShaderUniformDataType.Vec4);
-        Raylib.SetShaderValue(_boxShader, _locBlur, blur, ShaderUniformDataType.Float);
-        Raylib.SetShaderValue(_boxShader, _locShadowY, shadowY, ShaderUniformDataType.Float);
-        Raylib.SetShaderValue(_boxShader, _locPx, 1f / Ui.Scale, ShaderUniformDataType.Float);
+        Rlgl.SetUniformMatrix(_locMvp, Raymath.MatrixMultiply(Rlgl.GetMatrixModelview(), Rlgl.GetMatrixProjection()));
+        Vector4* p = stackalloc Vector4[7];
+        p[0] = new Vector4(quad.X, quad.Y, quad.Width, quad.Height);
+        p[1] = new Vector4(quad.Width, quad.Height, radius, border);
+        p[2] = new Vector4(box.X - quad.X + box.Width / 2, box.Y - quad.Y + box.Height / 2, box.Width / 2, box.Height / 2);
+        p[3] = V(top);
+        p[4] = V(bottom);
+        p[5] = V(borderColor);
+        p[6] = new Vector4(blur, shadowY, 1f / Ui.Scale, 0f);
+        Rlgl.SetUniform(_locParams, p, (int)ShaderUniformDataType.Vec4, 7);
         Rlgl.EnableVertexArray(_quadVao);
         Rlgl.DrawVertexArray(0, 6);
         Rlgl.DisableVertexArray();

@@ -228,8 +228,11 @@ log` on `src/HexMapGenerator.cs` shows the pattern.
     bronze widgets and claims their area with `Ui.Block`. Its boxes,
     borders, discs, rings and shadows go through `assets/shaders/ui_box.fs`
     (a signed-distance rounded box: anti-aliased like the browser, Gaussian
-    `box-shadow`): one draw of a static unit quad each, outside raylib's
-    batch (through it, every box flushed and re-uploaded the batch); headings use
+    `box-shadow`): one draw of a static unit quad each, its parameters in
+    one uniform array, outside raylib's batch (through it, every box flushed
+    and re-uploaded the batch). The app runs on a render batch of its own
+    (created on the first box), so a box flushes raylib only when something
+    is queued under it; headings use
     `fonts/CormorantSC-Bold.ttf` through `Ui.Text`'s font argument. Icons are
     game-icons.net SVGs rasterized to white PNGs in `assets/icons/` and
     tinted at draw time; `assets/icons/CREDITS.txt` lists their authors
