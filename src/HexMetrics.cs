@@ -599,11 +599,15 @@ public static class HexMetrics
         {
             for (int x = 0; x < NoiseSize; x++)
             {
+                // Seamless, like the shaders' copy: SampleBilinear repeats the tile every
+                // 1 / scale world units (333 for Perturb, 77 for the mountain ridges), and a
+                // plain tile's edges disagree, which tore cliffs into every range and folded
+                // the ground along those lines.
                 _noise[y * NoiseSize + x] = new ColorF(
-                    generators[0].GetNoise(x, y) * 0.5f + 0.5f,
-                    generators[1].GetNoise(x, y) * 0.5f + 0.5f,
-                    generators[2].GetNoise(x, y) * 0.5f + 0.5f,
-                    generators[3].GetNoise(x, y) * 0.5f + 0.5f);
+                    SeamlessNoise(generators[0], x, y) * 0.5f + 0.5f,
+                    SeamlessNoise(generators[1], x, y) * 0.5f + 0.5f,
+                    SeamlessNoise(generators[2], x, y) * 0.5f + 0.5f,
+                    SeamlessNoise(generators[3], x, y) * 0.5f + 0.5f);
             }
         }
     }
@@ -803,14 +807,12 @@ public static class HexMetrics
     /// (crest 0.62/0.80, foam lace 0.48/0.78, caustics 0.34/0.60) was picked
     /// against that spread.
     ///
-    /// The vertex-perturbing noise in <see cref="_noise"/> is deliberately left
-    /// alone. It is sampled on the CPU and every cell's geometry derives from it,
-    /// so regenerating it would move the entire map.
+    /// The vertex-perturbing noise in <see cref="_noise"/> is made the same way
+    /// (<see cref="SeamlessNoise"/>), at full float precision.
     /// </summary>
     public static byte[] BuildNoiseTextureData()
     {
         const int n = NoiseSize;
-        const float skirt = 0.1f * n;
         var data = new byte[n * n * 4];
         for (int c = 0; c < 4; c++)
         {
@@ -819,27 +821,36 @@ public static class HexMetrics
             FastNoiseLite generator = CreatePerlin(1337 + c * 131);
             for (int y = 0; y < n; y++)
             {
-                float ty = y < skirt ? y / skirt : 1f;
                 for (int x = 0; x < n; x++)
                 {
-                    float tx = x < skirt ? x / skirt : 1f;
-                    float v = generator.GetNoise(x, y);
-                    if (tx < 1f || ty < 1f)
-                    {
-                        // Below the skirt, fade towards the sample one period on,
-                        // which is what sits just across the opposite edge.
-                        float vx = generator.GetNoise(x + n, y);
-                        float vy = generator.GetNoise(x, y + n);
-                        float vxy = generator.GetNoise(x + n, y + n);
-                        float top = Mathf.Lerp(vx, v, tx);
-                        float bottom = Mathf.Lerp(vxy, vy, tx);
-                        v = Mathf.Lerp(bottom, top, ty);
-                    }
-                    data[(y * n + x) * 4 + c] = ToByte(v * 0.5f + 0.5f);
+                    data[(y * n + x) * 4 + c] = ToByte(SeamlessNoise(generator, x, y) * 0.5f + 0.5f);
                 }
             }
         }
         return data;
+    }
+
+    /// <summary>
+    /// The generator's value at texel (x, y) of a NoiseSize tile that repeats without
+    /// a seam: within a skirt a tenth of the tile wide along the low edges, it fades
+    /// towards the sample one period on, which is what sits just across the opposite edge.
+    /// </summary>
+    private static float SeamlessNoise(FastNoiseLite generator, int x, int y)
+    {
+        const int n = NoiseSize;
+        const float skirt = 0.1f * n;
+        float tx = x < skirt ? x / skirt : 1f, ty = y < skirt ? y / skirt : 1f;
+        float v = generator.GetNoise(x, y);
+        if (tx < 1f || ty < 1f)
+        {
+            float vx = generator.GetNoise(x + n, y);
+            float vy = generator.GetNoise(x, y + n);
+            float vxy = generator.GetNoise(x + n, y + n);
+            float top = Mathf.Lerp(vx, v, tx);
+            float bottom = Mathf.Lerp(vxy, vy, tx);
+            v = Mathf.Lerp(bottom, top, ty);
+        }
+        return v;
     }
 
     private static byte ToByte(float v) => (byte)Mathf.Clamp(Mathf.RoundToInt(v * 255f), 0, 255);

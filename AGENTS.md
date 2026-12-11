@@ -269,8 +269,10 @@ has known defects:
 
 - a few dozen open edges at lake cells (water above elevation) that have
   rivers in and out;
-- a few hundred near-degenerate face-down slivers from perturbation, which
-  is why terrain draws with culling off.
+- on a wrapping map, a few face-down slivers where `SampleNoise` blends
+  across the wrap seam (terrain still draws with culling off). The
+  thousands that ran along every 333-unit line before were the CPU noise
+  tile's seam; `HexMetrics.SeamlessNoise` removed them.
 
 Don't make those numbers worse. Pass the baseline as `--max-open` and
 `--max-facedown`: `--check` then exits 1 only when the map is worse than
@@ -281,9 +283,9 @@ same way as its parent, and splitting one sliver yields several. The
 current baseline therefore includes subdivision, with interior open edges /
 face-down triangles of:
 
-- 320/6064 on the default map (105x75);
-- 584/7803 with `--seed 1234`;
-- 380/6636 with `--wrap`.
+- 320/0 on the default map (105x75);
+- 580/0 with `--seed 1234`;
+- 380/26 with `--wrap`.
 
 `--size` only takes effect together with `--seed`.
 
