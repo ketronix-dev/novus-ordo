@@ -532,7 +532,34 @@ float River(vec2 riverUV, sampler2D noiseTex, float t) {
 // Continuous ocean surface detail shared by sea, shores, and estuaries.
 // A few broad travelling swells give the reflection a readable direction while
 // WaveNormal supplies the smaller, noise-driven ripples.
-vec3 OceanSurfaceNormal(vec2 worldXZ, sampler2D noiseTex, float t, float strength) {
+// Wind waves for the sea: twelve crests running mostly downwind, from 26 world
+// units long down to 2.2, each at deep-water speed (omega = sqrt(g k), so long
+// waves outrun short ones and the pattern never slides as one sheet). Crests
+// are sharp and troughs broad (exp(sin - 1) profile). A wave shorter than about
+// two pixels fades out, so the far sea doesn't alias; footprint is the world
+// size of a pixel, from derivatives taken in uniform control flow.
+vec2 WindWaveSlope(vec2 p, float t, float footprint) {
+	const vec2 WIND = vec2(0.8209, 0.5711);
+	const float G = 7.0;        // world units / s^2: a 10-unit wave takes ~3 s
+	const float STEEP = 0.16;   // slope amplitude of each wave
+	vec2 slope = vec2(0.0);
+	float lambda = 26.0;
+	for (int i = 0; i < 12; i++) {
+		float h = fract(sin(float(i) * 12.9898 + 4.1) * 43758.5453);
+		// Spread +-40 degrees round the wind, alternating sides.
+		float angle = (h * 0.7 + 0.1) * ((i & 1) == 0 ? 1.0 : -1.0);
+		vec2 d = vec2(WIND.x * cos(angle) - WIND.y * sin(angle), WIND.x * sin(angle) + WIND.y * cos(angle));
+		float k = 6.2831853 / lambda;
+		float phase = k * dot(d, p) - sqrt(G * k) * t + h * 6.2831853;
+		float fade = 1.0 - smoothstep(0.4, 0.9, k * footprint / 3.1415927);
+		slope += d * (STEEP * cos(phase) * exp(sin(phase) - 1.0) * fade);
+		lambda *= 0.8;
+	}
+	return slope;
+}
+
+// Lakes (and the sea before wind waves): the noise ripples plus two broad swells.
+vec3 LakeSurfaceNormal(vec2 worldXZ, float t, float strength) {
 	vec2 direction_a = normalize(vec2(0.82, 0.57));
 	vec2 direction_b = normalize(vec2(-0.38, 0.92));
 	float phase_a = dot(worldXZ, direction_a) * 0.34 - t * 0.72;
@@ -543,6 +570,23 @@ vec3 OceanSurfaceNormal(vec2 worldXZ, sampler2D noiseTex, float t, float strengt
 	vec3 ripples = WaveNormal(worldXZ, t, strength);
 	return normalize(vec3(ripples.x + swell_slope.x * strength,
 		ripples.y, ripples.z + swell_slope.y * strength));
+}
+
+vec3 OceanSurfaceNormal(vec2 worldXZ, sampler2D noiseTex, float t, float strength) {
+	float footprint = max(length(dFdx(worldXZ)), length(dFdy(worldXZ)));
+	float lakeness = LakeFactor();
+	vec3 lake = LakeSurfaceNormal(worldXZ, t, strength);
+	if (lakeness >= 1.0) {
+		return lake;
+	}
+	// The sea: wind waves, calmer in bays and along the coast, over the fine
+	// ripple of the noise so the sines' interference never reads as a lattice.
+	vec2 ripple_uv = worldXZ * (13.0 * TILING_SCALE) + vec2(t * 0.06, -t * 0.045);
+	vec2 slope = WindWaveSlope(worldXZ, t, footprint) * mix(0.55, 1.0, Offshore())
+		+ texture(u_waveSlopeA, worldXZ * (2.5 * TILING_SCALE) + vec2(t * 0.025, t * 0.015)).rg * (0.25 / 0.7)
+		+ texture(u_waveSlopeB, ripple_uv).ba * 1.2;
+	vec3 sea = normalize(vec3(slope.x * strength, 1.0, slope.y * strength));
+	return normalize(mix(sea, lake, lakeness));
 }
 
 
