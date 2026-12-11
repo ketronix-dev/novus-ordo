@@ -853,6 +853,51 @@ public static class HexMetrics
         return v;
     }
 
+    /// <summary>
+    /// The finite differences water.glsl's WaveNormal takes of the noise texture,
+    /// baked: two RGBA16F tiles of NoiseSize, one two-channel (dx, dz) difference
+    /// per wave layer, so the shader reads 4 texels where it read 16. A: R/G layer
+    /// 1 (red channel), B/A layer 2 (green); B: R/G layer 3 (blue), B/A the ripple
+    /// (red). Each layer's step is its world step times its uv scale; these must
+    /// match WaveNormal. Sampled bilinearly from the same 8-bit texels the GPU reads.
+    /// </summary>
+    public static (Half[] A, Half[] B) BuildWaveSlopeData(byte[] noise)
+    {
+        const int n = NoiseSize;
+        float tiling = 1f / (ChunkSizeX * 2f * OuterRadius / OuterToInner); // TILING_SCALE
+        const float e = 0.7f, f = 0.18f;
+        // (channel, step in texels) per output pair: layers 1-3 at uv scale 2.5, 4.3, 7.9, ripple at f.
+        (int Channel, float Step)[] layers =
+        {
+            (0, e * 2.5f * tiling * n), (1, e * 4.3f * tiling * n),
+            (2, e * 7.9f * tiling * n), (0, f * tiling * n),
+        };
+        float Sample(int c, float x, float y)
+        {
+            int x0 = (int)MathF.Floor(x), y0 = (int)MathF.Floor(y);
+            float fx = x - x0, fy = y - y0;
+            float T(int tx, int ty) => noise[(Mathf.PosMod(ty, n) * n + Mathf.PosMod(tx, n)) * 4 + c] / 255f;
+            return Mathf.Lerp(Mathf.Lerp(T(x0, y0), T(x0 + 1, y0), fx), Mathf.Lerp(T(x0, y0 + 1), T(x0 + 1, y0 + 1), fx), fy);
+        }
+        var a = new Half[n * n * 4];
+        var b = new Half[n * n * 4];
+        System.Threading.Tasks.Parallel.For(0, n, y =>
+        {
+            for (int x = 0; x < n; x++)
+            {
+                for (int l = 0; l < 4; l++)
+                {
+                    (int c, float s) = layers[l];
+                    Half[] target = l < 2 ? a : b;
+                    int o = (y * n + x) * 4 + (l % 2) * 2;
+                    target[o] = (Half)(Sample(c, x - s, y) - Sample(c, x + s, y));
+                    target[o + 1] = (Half)(Sample(c, x, y - s) - Sample(c, x, y + s));
+                }
+            }
+        });
+        return (a, b);
+    }
+
     private static byte ToByte(float v) => (byte)Mathf.Clamp(Mathf.RoundToInt(v * 255f), 0, 255);
 
     public const int GridCoordinatesTextureSize = 256;

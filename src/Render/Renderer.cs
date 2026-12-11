@@ -38,7 +38,7 @@ public sealed unsafe class Renderer : IDisposable
     private readonly ShaderProgram _sceneCopy, _tonemap, _overlay;
     private readonly ShaderProgram[] _sceneShaders;
 
-    private readonly uint _terrain0, _terrain1, _noise, _gridCoordinates;
+    private readonly uint _terrain0, _terrain1, _noise, _waveSlopeA, _waveSlopeB, _gridCoordinates;
     private readonly Texture2D _gridTexture, _highlightTexture;
     private readonly Vector3[] _terrainTints;
     private readonly uint _emptyVao;
@@ -95,7 +95,11 @@ public sealed unsafe class Renderer : IDisposable
         byte[][] shades = HexMetrics.BuildTerrainShadeData();
         _terrain0 = CreateTexture(shades[0], HexMetrics.TerrainTextureSize, HexMetrics.TerrainTextureSize, true, true);
         _terrain1 = CreateTexture(shades[1], HexMetrics.TerrainTextureSize, HexMetrics.TerrainTextureSize, true, true);
-        _noise = CreateTexture(HexMetrics.BuildNoiseTextureData(), HexMetrics.NoiseTextureSize, HexMetrics.NoiseTextureSize, true, true);
+        byte[] noise = HexMetrics.BuildNoiseTextureData();
+        _noise = CreateTexture(noise, HexMetrics.NoiseTextureSize, HexMetrics.NoiseTextureSize, true, true);
+        (Half[] slopeA, Half[] slopeB) = HexMetrics.BuildWaveSlopeData(noise);
+        _waveSlopeA = CreateTexture(slopeA, HexMetrics.NoiseTextureSize);
+        _waveSlopeB = CreateTexture(slopeB, HexMetrics.NoiseTextureSize);
         _gridCoordinates = CreateTexture(HexMetrics.BuildGridCoordinatesData(),
             HexMetrics.GridCoordinatesTextureSize, HexMetrics.GridCoordinatesTextureSize, false, true);
         _terrainTints = Array.ConvertAll(HexMetrics.TerrainTints, c => c.ToVector3());
@@ -118,15 +122,28 @@ public sealed unsafe class Renderer : IDisposable
 
     private static uint CreateTexture(byte[] rgba, int width, int height, bool mipmaps, bool repeat)
     {
-        uint id;
         fixed (byte* p = rgba)
         {
-            id = Rlgl.LoadTexture(p, width, height, PixelFormat.UncompressedR8G8B8A8, 1);
+            return CreateTexture(p, PixelFormat.UncompressedR8G8B8A8, width, height, mipmaps, repeat);
         }
+    }
+
+    /// <summary>A square RGBA16F tile, mipmapped and repeating like the noise.</summary>
+    private static uint CreateTexture(Half[] rgba, int size)
+    {
+        fixed (Half* p = rgba)
+        {
+            return CreateTexture(p, PixelFormat.UncompressedR16G16B16A16, size, size, true, true);
+        }
+    }
+
+    private static uint CreateTexture(void* data, PixelFormat format, int width, int height, bool mipmaps, bool repeat)
+    {
+        uint id = Rlgl.LoadTexture(data, width, height, format, 1);
         if (mipmaps)
         {
             int levels;
-            Rlgl.GenTextureMipmaps(id, width, height, PixelFormat.UncompressedR8G8B8A8, &levels);
+            Rlgl.GenTextureMipmaps(id, width, height, format, &levels);
             Rlgl.TextureParameters(id, GlMinFilter, GlLinearMipmapLinear);
             Rlgl.TextureParameters(id, GlMagFilter, GlLinear);
             Rlgl.TextureParameters(id, AnisotropicFilter, 4);
@@ -451,6 +468,8 @@ public sealed unsafe class Renderer : IDisposable
         program.Texture("u_cellData", _cellData);
         program.Texture("u_resourceData", _resourceData);
         program.Texture("u_noise", _noise);
+        program.Texture("u_waveSlopeA", _waveSlopeA);
+        program.Texture("u_waveSlopeB", _waveSlopeB);
         program.Texture("u_sceneColor", _screenColor);
         program.Texture("u_sceneDepth", _depthCopy);
         program.Set("u_normalOffset", 0f);
@@ -527,7 +546,7 @@ public sealed unsafe class Renderer : IDisposable
     public void Dispose()
     {
         ReleaseTargets();
-        foreach (uint tex in new[] { _terrain0, _terrain1, _noise, _gridCoordinates, _cellData, _resourceData })
+        foreach (uint tex in new[] { _terrain0, _terrain1, _noise, _waveSlopeA, _waveSlopeB, _gridCoordinates, _cellData, _resourceData })
         {
             if (tex != 0)
             {

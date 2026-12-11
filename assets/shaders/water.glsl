@@ -21,6 +21,10 @@ in float v_viewDepth;
 in vec4 v_resource;
 
 uniform sampler2D u_noise;
+// WaveNormal's finite differences of u_noise, baked per wave layer
+// (HexMetrics.BuildWaveSlopeData): A = layers 1 and 2, B = layer 3 and the ripple.
+uniform sampler2D u_waveSlopeA;
+uniform sampler2D u_waveSlopeB;
 // The opaque scene behind the water (linear HDR, mipmapped) and its raw depth.
 uniform sampler2D u_sceneColor;
 uniform sampler2D u_sceneDepth;
@@ -213,23 +217,24 @@ float WaveHeight(vec2 worldXZ, sampler2D noiseTex, float t) {
 // sampled at a much smaller step. The coarse layer gives the swell its shape;
 // the fine one is what catches the light and makes the surface glitter instead
 // of looking like tinted glass.
-vec3 WaveNormal(vec2 worldXZ, sampler2D noiseTex, float t, float strength) {
-	float e = 0.7;
-	float hL = WaveHeight(worldXZ - vec2(e, 0.0), noiseTex, t);
-	float hR = WaveHeight(worldXZ + vec2(e, 0.0), noiseTex, t);
-	float hD = WaveHeight(worldXZ - vec2(0.0, e), noiseTex, t);
-	float hU = WaveHeight(worldXZ + vec2(0.0, e), noiseTex, t);
+//
+// The differences (taps 0.7 world units either side for the swell, 0.18 texture
+// units for the ripple) come baked, one texel per layer instead of four; the
+// steps and scales here must match HexMetrics.BuildWaveSlopeData.
+vec3 WaveNormal(vec2 worldXZ, float t, float strength) {
+	const float e = 0.7;
+	// WaveHeight's three layers, with its weights and drift.
+	vec2 uv1 = worldXZ * (2.5 * TILING_SCALE) + vec2(t * 0.025, t * 0.015);
+	vec2 uv2 = worldXZ * (4.3 * TILING_SCALE) + vec2(-t * 0.018, t * 0.032);
+	vec2 uv3 = worldXZ * (7.9 * TILING_SCALE) + vec2(t * 0.041, -t * 0.027);
 	// Divided by the sample distance so `strength` means the same thing
 	// regardless of how far apart the taps are.
-	vec2 slope = vec2(hL - hR, hD - hU) / e;
+	vec2 slope = (texture(u_waveSlopeA, uv1).rg * 0.55
+		+ texture(u_waveSlopeA, uv2).ba * 0.30
+		+ texture(u_waveSlopeB, uv3).rg * 0.15) / e;
 
-	float f = 0.18;
 	vec2 ripple_uv = worldXZ * (13.0 * TILING_SCALE) + vec2(t * 0.06, -t * 0.045);
-	float rL = texture(noiseTex, ripple_uv - vec2(f * TILING_SCALE, 0.0)).r;
-	float rR = texture(noiseTex, ripple_uv + vec2(f * TILING_SCALE, 0.0)).r;
-	float rD = texture(noiseTex, ripple_uv - vec2(0.0, f * TILING_SCALE)).r;
-	float rU = texture(noiseTex, ripple_uv + vec2(0.0, f * TILING_SCALE)).r;
-	slope += vec2(rL - rR, rD - rU) * 2.5;
+	slope += texture(u_waveSlopeB, ripple_uv).ba * 2.5;
 
 	return normalize(vec3(slope.x * strength, 1.0, slope.y * strength));
 }
@@ -425,7 +430,7 @@ vec3 OceanSurfaceNormal(vec2 worldXZ, sampler2D noiseTex, float t, float strengt
 	vec2 swell_slope = direction_a * cos(phase_a) * 0.18
 		+ direction_b * cos(phase_b) * 0.10;
 
-	vec3 ripples = WaveNormal(worldXZ, noiseTex, t, strength);
+	vec3 ripples = WaveNormal(worldXZ, t, strength);
 	return normalize(vec3(ripples.x + swell_slope.x * strength,
 		ripples.y, ripples.z + swell_slope.y * strength));
 }
