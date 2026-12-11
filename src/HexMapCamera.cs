@@ -300,18 +300,19 @@ public sealed class HexMapCamera
             Axis2(KeyboardKey.D, KeyboardKey.Right, KeyboardKey.A, KeyboardKey.Left),
             Axis2(KeyboardKey.S, KeyboardKey.Down, KeyboardKey.W, KeyboardKey.Up));
 
-        if (EdgeScrollEnabled && input == Vector2.Zero && !pointerOverUi)
+        if (EdgeScrollEnabled && input == Vector2.Zero)
         {
-            input = ReadEdgeScroll();
+            input = ReadEdgeScroll(pointerOverUi);
         }
 
         return input.LengthSquared() > 1f ? input.Normalized() : input;
     }
 
-    private Vector2 ReadEdgeScroll()
+    private Vector2 ReadEdgeScroll(bool pointerOverUi)
     {
-        // The caller skips this while the pointer is over the editor panel,
-        // otherwise the UI along the left edge would constantly drag the view.
+        // Over UI only the window's outermost pixels scroll: otherwise the editor
+        // panel along the left edge would constantly drag the view, while the HUD's
+        // full-width top bar would stop the top edge from ever scrolling.
         if (!Raylib.IsWindowFocused() || !Raylib.IsCursorOnScreen())
         {
             return Vector2.Zero; // pointer left the window
@@ -331,23 +332,24 @@ public sealed class HexMapCamera
             _pointerMoved = true;
         }
         var size = new Vector2(Raylib.GetScreenWidth(), Raylib.GetScreenHeight());
+        int margin = pointerOverUi ? 1 : EdgeScrollMargin;
 
         var edge = Vector2.Zero;
-        if (mouse.X <= EdgeScrollMargin)
+        if (mouse.X <= margin)
         {
             edge.X = -1f;
         }
-        else if (mouse.X >= size.X - EdgeScrollMargin)
+        else if (mouse.X >= size.X - 1 - margin)
         {
             edge.X = 1f;
         }
         // The camera looks down -Z, so the top of the screen is -Z, matching what
         // W produces on the keyboard.
-        if (mouse.Y <= EdgeScrollMargin)
+        if (mouse.Y <= margin)
         {
             edge.Y = -1f;
         }
-        else if (mouse.Y >= size.Y - EdgeScrollMargin)
+        else if (mouse.Y >= size.Y - 1 - margin)
         {
             edge.Y = 1f;
         }
