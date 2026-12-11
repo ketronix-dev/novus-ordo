@@ -402,10 +402,16 @@ public class HexCell
         {
             if (_terrainTypeIndex != value)
             {
+                bool wasMountain = HexMetrics.IsMountainTerrain(_terrainTypeIndex);
                 _terrainTypeIndex = value;
-                // Terrain type now lives in the shader data texture, so changing
-                // it only re-uploads a pixel — no re-triangulation needed.
+                // The colour lives in the shader data texture: one pixel re-uploads.
                 ShaderData?.RefreshTerrain(this);
+                // But mountains also rise from the height field and shed their trees
+                // (HexGridChunk), so going into or out of mountain re-triangulates.
+                if (wasMountain != HexMetrics.IsMountainTerrain(value))
+                {
+                    Refresh();
+                }
             }
         }
     }
