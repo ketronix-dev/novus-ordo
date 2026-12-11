@@ -149,6 +149,12 @@ public static class Game
             bench = new Benchmark(grid, camera, renderer.Timer);
         }
 
+        if (options.Focus is (int fx, int fz))
+        {
+            HexCell focus = grid.GetCellByOffset(Math.Clamp(fx, 0, grid.CellCountXValue - 1), Math.Clamp(fz, 0, grid.CellCountZValue - 1));
+            camera.CenterOn(focus.Position);
+        }
+
         int frame = 0;
         while (!Raylib.WindowShouldClose())
         {
@@ -169,7 +175,8 @@ public static class Game
             hovered = null;
             // The benchmark picks at the window's centre, so the user's pointer can't change its numbers.
             Vector2 pointer = bench != null ? new Vector2(Raylib.GetScreenWidth(), Raylib.GetScreenHeight()) / 2 : Raylib.GetMousePosition();
-            if (!overUi || bench != null)
+            // A shot leaves the pointer out: it would draw a hover outline wherever the real pointer sits.
+            if ((!overUi || bench != null) && options.ShotPath == null)
             {
                 (Vector3 origin, Vector3 direction) = camera.ScreenRay(pointer);
                 if (grid.Raycast(origin, direction, out Vector3 hit))
@@ -190,7 +197,8 @@ public static class Game
             }
 
             Raylib.BeginDrawing();
-            renderer.Render(grid, camera, (float)(Raylib.GetTime() % 3600.0));
+            // A shot animates by frame, not wall clock, so the same command draws the same image.
+            renderer.Render(grid, camera, options.ShotPath != null ? frame / 60f : (float)(Raylib.GetTime() % 3600.0));
             renderer.Timer?.Begin(Renderer.UiPass);
             DrawLabels(grid, camera);
             zoneLabels.Draw(grid, camera);
@@ -316,6 +324,8 @@ public sealed class Options
     public bool Edit;
     /// <summary>Start zoomed (0 = farthest, 1 = closest) instead of the default.</summary>
     public float? Zoom;
+    /// <summary>Centre the camera on this cell (offset column, row) at startup.</summary>
+    public (int X, int Z)? Focus;
 
     public static Options Parse(string[] args)
     {
@@ -351,6 +361,14 @@ public sealed class Options
                 case "--wrap": o.Wrap = true; break;
                 case "--edit": o.Edit = true; break;
                 case "--zoom": o.Zoom = float.Parse(Next(), System.Globalization.CultureInfo.InvariantCulture); break;
+                case "--focus":
+                    string[] cell = Next().Split(',');
+                    if (cell.Length != 2 || !int.TryParse(cell[0], out int cx) || !int.TryParse(cell[1], out int cz))
+                    {
+                        throw new ArgumentException("--focus is COLUMN,ROW, e.g. 40,30");
+                    }
+                    o.Focus = (cx, cz);
+                    break;
                 case "--size":
                     string[] parts = Next().Split('x');
                     if (parts.Length != 2 || !int.TryParse(parts[0], out o.SizeX) || !int.TryParse(parts[1], out o.SizeZ) ||

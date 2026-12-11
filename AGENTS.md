@@ -21,6 +21,7 @@ dotnet run -- --seed 1234 --size 80x60     # specific generated map (size: multi
 dotnet run -- --wrap                       # wrapping map
 dotnet run -- --check [--seed N] [--wrap] [--max-open N --max-facedown N]  # headless mesh check, exit 1 if worse
 dotnet run -- --shot shots/a.png --frames 60 --zoom 0.5   # render N frames, save PNG, quit
+dotnet run -- --shot shots/b.png --focus 27,16 --zoom 0.85 # centred on a cell (offset column,row)
 dotnet run -- --uncapped                   # no 60 FPS cap
 dotnet run -- --water low                  # water reflects only the sky, no caustics (default high)
 dotnet run -- --benchmark [--seed N --size WxH]   # fixed views, uncapped, 1280x720: print frame and GPU-pass times
@@ -34,7 +35,12 @@ visible chunks, then GPU milliseconds per render pass from timer queries
 terrain's CPU collision geometry. Meshes upload on first draw and drop
 their CPU vertex arrays then, so chunks never seen still hold theirs. Run it before and after a performance change.
 
-To verify a visual change, use `--shot` and look at the PNG. `shots/` is
+To verify a visual change, use `--shot` and look at the PNG. A shot is
+deterministic: animation runs on the frame count, not the clock, and the
+pointer is ignored (no hover outline), so two runs of one command give the
+same pixels and `magick compare -metric AE` between before and after counts
+only real changes. On the default map, `--focus 27,16` frames a river mouth
+into the sea and `--focus 61,7` a lake with one. `shots/` is
 git-ignored. `--shot` opens a real window, so it needs a display. Frames are
 capped at 60 FPS (`SetTargetFPS`), with vsync off.
 
