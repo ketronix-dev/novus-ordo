@@ -49,6 +49,33 @@ const vec3 SNOW = vec3(0.8900, 0.9331, 1.0); // sRGB (0.95, 0.97, 1.0)
 const float SNOW_SLOPE_MIN = 0.30;
 const float SNOW_SLOPE_MAX = 0.62;
 
+// Per terrain type (sand, grass, swamp, stone, snow): GGX roughness, so wet mud
+// and snow catch a sheen the dry ground doesn't, and the strength of the
+// small-scale relief (DetailNormal) lit by the sun.
+// Picked by comparisons, not by indexing an array: a dynamically indexed
+// constant array cost the terrain pass 1.5 ms on an integrated Radeon.
+float PerType(int t, float sand, float grass, float swamp, float stone, float snow) {
+	return t == 0 ? sand : t == 1 ? grass : t == 2 ? swamp : t == 3 ? stone : snow;
+}
+float Roughness(int t) { return PerType(t, 0.85, 0.93, 0.55, 0.78, 0.60); }
+float Detail(int t) { return PerType(t, 1.5, 3.5, 2.0, 4.5, 1.0); }
+const float ROCK_ROUGHNESS = 0.72, ROCK_DETAIL = 6.0;
+const float SNOW_ROUGHNESS = 0.6, SNOW_DETAIL = 1.0;
+
+// The noise's baked slopes (Renderer.CreateDetailSlope, from the water's ripple
+// layer): tilting the normal by them gives the ground relief finer than the
+// mesh -- tussocks, ruts, stones -- that the sun picks out. Faded out once a
+// pixel covers more than ~0.4 world units so the far ground doesn't shimmer.
+uniform sampler2D u_detailSlope; // rg: slope, signed; b: its scale / 4
+
+vec3 DetailNormal(vec3 N, vec3 wp, float strength) {
+	float footprint = max(length(dFdx(wp.xz)), length(dFdy(wp.xz)));
+	float fade = 1.0 - smoothstep(0.2, 0.45, footprint);
+	vec4 t = texture(u_detailSlope, wp.xz * (9.0 * TILING_SCALE));
+	vec2 slope = (t.rg * 2.0 - 1.0) * (t.b * 4.0) * (strength * fade);
+	return normalize(N - vec3(slope.x, 0.0, slope.y));
+}
+
 out vec4 fragColor;
 
 float Shade01(vec2 uv, float layer) {
@@ -102,6 +129,13 @@ void main() {
 	// Unexplored: no albedo, no light, emit the background colour so the cell
 	// is indistinguishable from empty space.
 	vec3 albedo = c * grid * explored;
-	vec3 color = Shade(albedo, N, v_worldPos, 0.5 * explored, 0.9, explored);
+	ivec3 types = clamp(ivec3(vec3(v_cell0.w, v_cell1.w, v_cell2.w) + 0.5), 0, 4);
+	float roughness = dot(vec3(Roughness(types.x), Roughness(types.y), Roughness(types.z)), v_weights);
+	float detail = dot(vec3(Detail(types.x), Detail(types.y), Detail(types.z)), v_weights);
+	roughness = mix(roughness, ROCK_ROUGHNESS, rocky);
+	detail = mix(detail, ROCK_DETAIL, rocky);
+	roughness = mix(roughness, SNOW_ROUGHNESS, snow_height * snow_face);
+	detail = mix(detail, SNOW_DETAIL, snow_height * snow_face);
+	vec3 color = Shade(albedo, DetailNormal(N, v_worldPos, detail), v_worldPos, 0.5 * explored, roughness, explored);
 	fragColor = vec4(ResourceView(color, v_resource * explored) + u_background * (1.0 - explored), 1.0);
 }

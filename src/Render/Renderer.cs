@@ -39,7 +39,7 @@ public sealed unsafe class Renderer : IDisposable
     private readonly ShaderProgram _sceneCopy, _tonemap, _overlay, _fxaa;
     private readonly ShaderProgram[] _sceneShaders;
 
-    private readonly uint _terrain0, _terrain1, _noise, _waveSlopeA, _waveSlopeB, _gridCoordinates;
+    private readonly uint _terrain0, _terrain1, _noise, _waveSlopeA, _waveSlopeB, _gridCoordinates, _detailSlope;
     private readonly Texture2D _gridTexture, _highlightTexture;
     private readonly Vector3[] _terrainTints;
     private readonly uint _emptyVao;
@@ -126,6 +126,7 @@ public sealed unsafe class Renderer : IDisposable
         (Half[] slopeA, Half[] slopeB) = HexMetrics.BuildWaveSlopeData(noise);
         _waveSlopeA = CreateTexture(slopeA, HexMetrics.NoiseTextureSize);
         _waveSlopeB = CreateTexture(slopeB, HexMetrics.NoiseTextureSize);
+        _detailSlope = CreateDetailSlope(slopeB, HexMetrics.NoiseTextureSize);
         _gridCoordinates = CreateTexture(HexMetrics.BuildGridCoordinatesData(),
             HexMetrics.GridCoordinatesTextureSize, HexMetrics.GridCoordinatesTextureSize, false, true);
         _terrainTints = Array.ConvertAll(HexMetrics.TerrainTints, c => c.ToVector3());
@@ -161,6 +162,32 @@ public sealed unsafe class Renderer : IDisposable
         {
             return CreateTexture(p, PixelFormat.UncompressedR16G16B16A16, size, size, true, true);
         }
+    }
+
+    /// <summary>
+    /// The terrain's detail relief (terrain.fs DetailNormal): the fine noise slope of the
+    /// water's ripple layer (slope B's BA) as two signed bytes, mipmapped but not
+    /// anisotropic. Read from the RGBA16F original with 4x anisotropy, as the water does,
+    /// it cost the terrain pass 1.45 ms over a screen of ground.
+    /// </summary>
+    private static uint CreateDetailSlope(Half[] slopeB, int size)
+    {
+        float max = 1e-6f;
+        for (int i = 0; i < size * size; i++)
+        {
+            max = MathF.Max(max, MathF.Max(MathF.Abs((float)slopeB[i * 4 + 2]), MathF.Abs((float)slopeB[i * 4 + 3])));
+        }
+        var rgba = new byte[size * size * 4];
+        for (int i = 0; i < size * size; i++)
+        {
+            rgba[i * 4] = (byte)MathF.Round(127.5f + 127.5f * (float)slopeB[i * 4 + 2] / max);
+            rgba[i * 4 + 1] = (byte)MathF.Round(127.5f + 127.5f * (float)slopeB[i * 4 + 3] / max);
+            rgba[i * 4 + 2] = (byte)MathF.Round(max * 255f / 4f); // the scale, for the shader to undo (max < 4)
+            rgba[i * 4 + 3] = 255;
+        }
+        uint id = CreateTexture(rgba, size, size, true, true);
+        Rlgl.TextureParameters(id, AnisotropicFilter, 1);
+        return id;
     }
 
     private static uint CreateTexture(void* data, PixelFormat format, int width, int height, bool mipmaps, bool repeat)
@@ -376,6 +403,7 @@ public sealed unsafe class Renderer : IDisposable
         _terrain.Texture("u_terrain0", _terrain0);
         _terrain.Texture("u_terrain1", _terrain1);
         _terrain.Texture("u_gridTex", _gridTexture.Id);
+        _terrain.Texture("u_detailSlope", _detailSlope);
         _terrain.Set("u_terrainTints", _terrainTints);
         _terrain.Set("u_showGrid", HexGridChunk.ShowGrid ? 1 : 0);
         _terrain.Set("u_normalOffset", 0f);
@@ -641,7 +669,7 @@ public sealed unsafe class Renderer : IDisposable
     {
         ReleaseTargets();
         _bakeMaps.Dispose();
-        foreach (uint tex in new[] { _terrain0, _terrain1, _noise, _waveSlopeA, _waveSlopeB, _gridCoordinates, _cellData, _resourceData, _offshore })
+        foreach (uint tex in new[] { _terrain0, _terrain1, _noise, _waveSlopeA, _waveSlopeB, _gridCoordinates, _detailSlope, _cellData, _resourceData, _offshore })
         {
             if (tex != 0)
             {
