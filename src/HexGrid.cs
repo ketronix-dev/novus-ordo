@@ -356,10 +356,9 @@ public sealed class HexGrid
             {
                 continue;
             }
-            Vector3[] tris = terrain.CollisionTriangles;
             foreach (int t in terrain.CollisionTrianglesNear(x, z))
             {
-                Vector3 a = tris[t], b = tris[t + 1], c = tris[t + 2];
+                terrain.CollisionTriangle(t, out Vector3 a, out Vector3 b, out Vector3 c);
                 // Barycentric weights in XZ; either winding.
                 float det = (b.Z - c.Z) * (a.X - c.X) + (c.X - b.X) * (a.Z - c.Z);
                 if (MathF.Abs(det) < 1e-9f)
@@ -390,7 +389,6 @@ public sealed class HexGrid
     private static void RaycastChunk(HexMesh mesh, Vector3 o, Vector3 d, float enter, float exit, ref float best)
     {
         const float size = HexMesh.BucketSize;
-        Vector3[] tris = mesh.CollisionTriangles;
         Vector3 start = o + d * enter;
         int bx = Math.Clamp((int)MathF.Floor((start.X - mesh.BoundsMin.X) / size), 0, mesh.BucketsX - 1);
         int bz = Math.Clamp((int)MathF.Floor((start.Z - mesh.BoundsMin.Z) / size), 0, mesh.BucketsZ - 1);
@@ -404,7 +402,8 @@ public sealed class HexGrid
         {
             foreach (int t in mesh.BucketTriangles(bx, bz))
             {
-                if (RayHitsTriangle(o, d, tris[t], tris[t + 1], tris[t + 2], out float hit) && hit < best)
+                mesh.CollisionTriangle(t, out Vector3 a, out Vector3 b, out Vector3 c);
+                if (RayHitsTriangle(o, d, a, b, c, out float hit) && hit < best)
                 {
                     best = hit;
                 }

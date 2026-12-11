@@ -23,7 +23,7 @@ public sealed class Benchmark
 
     private readonly HexGrid _grid;
 
-    private long CollisionBytes() => _grid.Chunks.Sum(c => c.Terrain.CollisionTriangles.Length * 12L);
+    private long CollisionBytes() => _grid.Chunks.Sum(c => c.Terrain.CollisionBytes);
 
     public Benchmark(HexGrid grid, HexMapCamera camera, GpuTimer timer)
     {
@@ -120,7 +120,7 @@ public sealed class Benchmark
             return true;
         }
         Console.WriteLine($"memory: working set {Environment.WorkingSet >> 20} MiB, live managed heap {GC.GetTotalMemory(true) >> 20} MiB, " +
-            $"terrain collision triangles {CollisionBytes() >> 20} MiB");
+            $"terrain collision geometry {CollisionBytes() >> 20} MiB");
         return false;
     }
 

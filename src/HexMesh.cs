@@ -103,8 +103,22 @@ public sealed class HexMesh
     /// <summary>Triangle list into <see cref="VertexData"/>, CCW front (GL convention).</summary>
     public int[] Indices { get; private set; } = Array.Empty<int>();
 
-    /// <summary>World-space positions, three per triangle, kept only when UseCollider is set.</summary>
-    public Vector3[] CollisionTriangles { get; private set; } = Array.Empty<Vector3>();
+    // Collision geometry, kept only when UseCollider is set: one world-space position per
+    // welded vertex and 16-bit triangle indices into them (the GL winding), 18 bytes a
+    // triangle where three positions each took 36. The same surface the GPU draws.
+    private Vector3[] _collisionPositions = Array.Empty<Vector3>();
+    private ushort[] _collisionIndices = Array.Empty<ushort>();
+
+    /// <summary>Bytes held by the collision geometry (not counting the grid buckets).</summary>
+    public long CollisionBytes => _collisionPositions.Length * 12L + _collisionIndices.Length * 2L;
+
+    /// <summary>Corners of the collision triangle at offset <paramref name="t"/> (a multiple of 3).</summary>
+    public void CollisionTriangle(int t, out Vector3 a, out Vector3 b, out Vector3 c)
+    {
+        a = _collisionPositions[_collisionIndices[t]];
+        b = _collisionPositions[_collisionIndices[t + 1]];
+        c = _collisionPositions[_collisionIndices[t + 2]];
+    }
 
     public const float BucketSize = 2f;
     private int _bucketsX, _bucketsZ;
@@ -112,7 +126,7 @@ public sealed class HexMesh
     public int BucketsX => _bucketsX;
     public int BucketsZ => _bucketsZ;
 
-    /// <summary>Collision triangles (offsets into <see cref="CollisionTriangles"/>) in grid square (bx, bz).</summary>
+    /// <summary>Collision triangles (offsets for <see cref="CollisionTriangle"/>) in grid square (bx, bz).</summary>
     public ReadOnlySpan<int> BucketTriangles(int bx, int bz)
     {
         int b = bz * _bucketsX + bx;
@@ -121,7 +135,7 @@ public sealed class HexMesh
     private int[] _bucketStart = Array.Empty<int>(), _bucketTriangles = Array.Empty<int>();
 
     /// <summary>
-    /// Collision triangles (as offsets into <see cref="CollisionTriangles"/>)
+    /// Collision triangles (as offsets for <see cref="CollisionTriangle"/>)
     /// whose XZ box overlaps the 2-unit grid square holding (x, z); empty
     /// outside the bounds. Lets a height probe test a handful of triangles
     /// instead of a whole chunk.
@@ -137,14 +151,14 @@ public sealed class HexMesh
         return BucketTriangles(bx, bz);
     }
 
-    private void BuildBuckets(Vector3[] tris)
+    private void BuildBuckets()
     {
         _bucketsX = (int)((BoundsMax.X - BoundsMin.X) / BucketSize) + 1;
         _bucketsZ = (int)((BoundsMax.Z - BoundsMin.Z) / BucketSize) + 1;
         _bucketStart = new int[_bucketsX * _bucketsZ + 1];
         (int x0, int x1, int z0, int z1) Range(int t)
         {
-            Vector3 a = tris[t], b = tris[t + 1], c = tris[t + 2];
+            CollisionTriangle(t, out Vector3 a, out Vector3 b, out Vector3 c);
             return (
                 (int)((MathF.Min(a.X, MathF.Min(b.X, c.X)) - BoundsMin.X) / BucketSize),
                 (int)((MathF.Max(a.X, MathF.Max(b.X, c.X)) - BoundsMin.X) / BucketSize),
@@ -152,7 +166,7 @@ public sealed class HexMesh
                 (int)((MathF.Max(a.Z, MathF.Max(b.Z, c.Z)) - BoundsMin.Z) / BucketSize));
         }
         // Counting pass, prefix sum, then fill: one flat array, no per-bucket lists.
-        for (int t = 0; t < tris.Length; t += 3)
+        for (int t = 0; t < _collisionIndices.Length; t += 3)
         {
             var (x0, x1, z0, z1) = Range(t);
             for (int z = z0; z <= z1; z++)
@@ -169,7 +183,7 @@ public sealed class HexMesh
         }
         _bucketTriangles = new int[_bucketStart[^1]];
         int[] fill = _bucketStart[..^1];
-        for (int t = 0; t < tris.Length; t += 3)
+        for (int t = 0; t < _collisionIndices.Length; t += 3)
         {
             var (x0, x1, z0, z1) = Range(t);
             for (int z = z0; z <= z1; z++)
@@ -294,13 +308,20 @@ public sealed class HexMesh
 
         if (UseCollider)
         {
-            var tris = new Vector3[count];
-            for (int t = 0; t < count; t++)
+            // shortcut: 16-bit collision indices; a terrain chunk peaks near 18k vertices.
+            // Past 65536 this fails loudly rather than pick the wrong triangle.
+            if (VertexCount > ushort.MaxValue + 1)
             {
-                tris[t] = _vertices[_triangles[t]];
+                throw new InvalidOperationException($"Collision mesh has {VertexCount} vertices, over 16-bit indices");
             }
-            CollisionTriangles = tris;
-            BuildBuckets(tris);
+            var positions = new Vector3[VertexCount];
+            for (int i = 0; i < positions.Length; i++)
+            {
+                positions[i] = new Vector3(VertexData[i * FloatsPerVertex], VertexData[i * FloatsPerVertex + 1], VertexData[i * FloatsPerVertex + 2]);
+            }
+            _collisionPositions = positions;
+            _collisionIndices = Array.ConvertAll(indices, i => (ushort)i);
+            BuildBuckets();
         }
 
         ListPool<Vector3>.Add(_vertices);
