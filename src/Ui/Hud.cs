@@ -123,7 +123,8 @@ public sealed class Hud
         if (_boxShader.Id != 0)
         {
             Raylib.UnloadShader(_boxShader);
-            Raylib.UnloadTexture(_white);
+            Rlgl.UnloadVertexArray(_quadVao);
+            Rlgl.UnloadVertexBuffer(_quadVbo);
             _boxShader = default;
         }
     }
@@ -174,27 +175,39 @@ public sealed class Hud
     // Boxes, borders and shadows go through one signed-distance shader (assets/shaders/ui_box.fs),
     // so their edges are anti-aliased and shadows are smooth Gaussians, as the browser draws them.
     private static Shader _boxShader;
-    private static Texture2D _white; // 1x1: a quad drawn with it gets 0..1 texture coordinates
-    private static int _locSize, _locBox, _locRadius, _locTop, _locBottom, _locBorder, _locBorderColor, _locBlur, _locShadowY, _locPx;
+    private static uint _quadVao, _quadVbo; // a static unit quad: boxes never upload vertices
+    private static int _locQuad, _locMvp, _locSize, _locBox, _locRadius, _locTop, _locBottom, _locBorder, _locBorderColor, _locBlur, _locShadowY, _locPx;
 
-    private static void DrawBox(Rectangle box, float radius, Color top, Color bottom, float border, Color borderColor,
+    private static unsafe void DrawBox(Rectangle box, float radius, Color top, Color bottom, float border, Color borderColor,
         float blur = 0f, float shadowY = 0f)
     {
         if (_boxShader.Id == 0)
         {
-            _boxShader = Raylib.LoadShader(null, Assets.Path("shaders/ui_box.fs"));
-            _white = Raylib.LoadTextureFromImage(Raylib.GenImageColor(1, 1, Color.White));
+            _boxShader = Raylib.LoadShader(Assets.Path("shaders/ui_box.vs"), Assets.Path("shaders/ui_box.fs"));
             int Loc(string name) => Raylib.GetShaderLocation(_boxShader, name);
-            (_locSize, _locBox, _locRadius, _locTop, _locBottom) = (Loc("u_size"), Loc("u_box"), Loc("u_radius"), Loc("u_top"), Loc("u_bottom"));
-            (_locBorder, _locBorderColor, _locBlur, _locShadowY, _locPx) = (Loc("u_border"), Loc("u_borderColor"), Loc("u_blur"), Loc("u_shadowY"), Loc("u_px"));
+            (_locQuad, _locMvp, _locSize, _locBox, _locRadius, _locTop) = (Loc("u_quad"), Loc("mvp"), Loc("u_size"), Loc("u_box"), Loc("u_radius"), Loc("u_top"));
+            (_locBottom, _locBorder, _locBorderColor, _locBlur, _locShadowY, _locPx) = (Loc("u_bottom"), Loc("u_border"), Loc("u_borderColor"), Loc("u_blur"), Loc("u_shadowY"), Loc("u_px"));
+            float* corners = stackalloc float[] { 0, 0, 0, 1, 1, 0, 1, 0, 0, 1, 1, 1 }; // counter-clockwise on screen: raylib culls the other way
+            _quadVao = Rlgl.LoadVertexArray();
+            Rlgl.EnableVertexArray(_quadVao);
+            _quadVbo = Rlgl.LoadVertexBuffer(corners, 12 * sizeof(float), false);
+            Rlgl.SetVertexAttribute(0, 2, 0x1406 /* GL_FLOAT */, false, 2 * sizeof(float), 0);
+            Rlgl.EnableVertexAttribute(0);
+            Rlgl.DisableVertexArray();
         }
         // The quad: the box plus a pixel for anti-aliasing, or the shadow's reach (3 sigma).
         float pad = 1f + 1.5f * blur;
         var quad = new Rectangle(box.X - pad, box.Y - pad + MathF.Min(shadowY, 0), box.Width + 2 * pad, box.Height + 2 * pad + MathF.Abs(shadowY));
         static Vector4 V(Color c) => new(c.R / 255f, c.G / 255f, c.B / 255f, c.A / 255f);
 
-        // Uniforms are per box, so each box is its own draw: Begin/EndShaderMode flush raylib's batch.
-        Raylib.BeginShaderMode(_boxShader);
+        // Whatever raylib has batched so far lies under this box: draw it first. Then the box
+        // is one draw of the static quad; raylib binds its own shader again at its next flush.
+        // (Drawing boxes through raylib's batch flushed and re-uploaded it per box: 1.6 ms of
+        // GPU per frame on an integrated Radeon.)
+        Rlgl.DrawRenderBatchActive();
+        Rlgl.EnableShader(_boxShader.Id);
+        Raylib.SetShaderValueMatrix(_boxShader, _locMvp, Raymath.MatrixMultiply(Rlgl.GetMatrixModelview(), Rlgl.GetMatrixProjection()));
+        Raylib.SetShaderValue(_boxShader, _locQuad, new Vector4(quad.X, quad.Y, quad.Width, quad.Height), ShaderUniformDataType.Vec4);
         Raylib.SetShaderValue(_boxShader, _locSize, new Vector2(quad.Width, quad.Height), ShaderUniformDataType.Vec2);
         Raylib.SetShaderValue(_boxShader, _locBox, new Vector4(box.X - quad.X + box.Width / 2, box.Y - quad.Y + box.Height / 2, box.Width / 2, box.Height / 2), ShaderUniformDataType.Vec4);
         Raylib.SetShaderValue(_boxShader, _locRadius, radius, ShaderUniformDataType.Float);
@@ -205,8 +218,10 @@ public sealed class Hud
         Raylib.SetShaderValue(_boxShader, _locBlur, blur, ShaderUniformDataType.Float);
         Raylib.SetShaderValue(_boxShader, _locShadowY, shadowY, ShaderUniformDataType.Float);
         Raylib.SetShaderValue(_boxShader, _locPx, 1f / Ui.Scale, ShaderUniformDataType.Float);
-        Raylib.DrawTexturePro(_white, new Rectangle(0, 0, 1, 1), quad, Vector2.Zero, 0f, Color.White);
-        Raylib.EndShaderMode();
+        Rlgl.EnableVertexArray(_quadVao);
+        Rlgl.DrawVertexArray(0, 6);
+        Rlgl.DisableVertexArray();
+        Rlgl.DisableShader();
     }
 
     /// <summary>Rounded box filled with a vertical gradient.</summary>

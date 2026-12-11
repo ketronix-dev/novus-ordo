@@ -2,8 +2,8 @@
 // A rounded box for the 2D UI (Hud), drawn per pixel from its signed distance, so
 // it renders the way the mockup's CSS does: anti-aliased edges and corners
 // (border-radius), an inside border, a top-to-bottom gradient, and a Gaussian
-// box-shadow. Used with raylib's default vertex shader on a quad whose texture
-// coordinates run 0..1; Hud.DrawBox sets the uniforms for each box.
+// box-shadow. ui_box.vs draws it on a unit quad whose coordinates run 0..1;
+// Hud.DrawBox sets the uniforms for each box.
 
 in vec2 fragTexCoord;
 in vec4 fragColor;
