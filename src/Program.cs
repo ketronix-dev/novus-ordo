@@ -72,7 +72,7 @@ public static class Game
             camera.EdgeScrollEnabled = false; // wherever the real pointer sits, the shot stays put
         }
 
-        var renderer = new Renderer { LowWater = options.LowWater };
+        var renderer = new Renderer { WaterQuality = options.WaterQuality };
         var newMapMenu = new NewMapMenu(editor);
         var saveLoadMenu = new SaveLoadMenu(editor);
         var tooltip = new HexCellTooltip();
@@ -310,8 +310,8 @@ public sealed class Options
     public int MaxOpen, MaxFaceDown;
     /// <summary>No 60 FPS cap.</summary>
     public bool Uncapped;
-    /// <summary>Water reflects only the sky and has no caustics (<c>--water low</c>).</summary>
-    public bool LowWater;
+    /// <summary>Water quality profile: 0 low, 1 medium, 2 high (<c>--water</c>, see Renderer.WaterQuality).</summary>
+    public int WaterQuality = 2;
     /// <summary>Measure fixed camera views uncapped in a 1280x720 window, print the numbers, quit.</summary>
     public bool Benchmark;
     /// <summary>Save a screenshot to this path after <see cref="ShotFrames"/> frames, then exit.</summary>
@@ -341,11 +341,11 @@ public sealed class Options
                 case "--uncapped": o.Uncapped = true; break;
                 case "--water":
                     string water = Next();
-                    if (water != "low" && water != "high")
+                    o.WaterQuality = Array.IndexOf(new[] { "low", "medium", "high" }, water);
+                    if (o.WaterQuality < 0)
                     {
-                        throw new ArgumentException("--water is low or high");
+                        throw new ArgumentException("--water is low, medium or high");
                     }
-                    o.LowWater = water == "low";
                     break;
                 case "--benchmark": o.Benchmark = true; break;
                 case "--max-facedown": o.MaxFaceDown = int.Parse(Next()); break;

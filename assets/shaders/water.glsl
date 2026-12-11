@@ -29,7 +29,8 @@ uniform sampler2D u_waveSlopeB;
 uniform sampler2D u_sceneColor;
 uniform sampler2D u_sceneDepth;
 uniform vec2 u_screenSize;
-// Quality profile (Renderer.LowWater): 0 low (sky reflection, no caustics), 1 high.
+// Quality profile (Renderer.WaterQuality): 0 low (sky reflection, no caustics),
+// 1 medium (a shorter reflection march), 2 high.
 uniform int u_waterQuality;
 
 out vec4 fragColor;
@@ -214,7 +215,10 @@ vec3 SeaReflection(vec3 worldNormal, vec3 worldView) {
 	if (dir.y <= 0.0 || weight <= 0.0 || u_waterQuality == 0) {
 		return sky;
 	}
-	const int STEPS = 20;
+	// Medium marches 12 coarser steps (growing 1.4x, reaching about as far) with
+	// 3 bisections instead of 20 and 5.
+	bool medium = u_waterQuality == 1;
+	int STEPS = medium ? 12 : 20;
 	float stepLen = 0.6;
 	float t = 0.3;
 	float prevT = 0.0;
@@ -232,7 +236,7 @@ vec3 SeaReflection(vec3 worldNormal, vec3 worldView) {
 		if (behind > 0.0 && behind < stepLen * 2.0 + 0.5) {
 			// Bisect between the last step in front and this one behind.
 			float lo = prevT, hi = t;
-			for (int j = 0; j < 5; j++) {
+			for (int j = 0; j < (medium ? 3 : 5); j++) {
 				float mid = 0.5 * (lo + hi);
 				vec4 c = u_viewProj * vec4(v_worldPos + dir * mid, 1.0);
 				vec2 u = c.xy / c.w * 0.5 + 0.5;
@@ -251,7 +255,7 @@ vec3 SeaReflection(vec3 worldNormal, vec3 worldView) {
 		}
 		prevT = t;
 		t += stepLen;
-		stepLen *= 1.22;
+		stepLen *= medium ? 1.4 : 1.22;
 	}
 	return sky;
 }

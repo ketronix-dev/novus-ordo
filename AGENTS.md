@@ -23,7 +23,7 @@ dotnet run -- --check [--seed N] [--wrap] [--max-open N --max-facedown N]  # hea
 dotnet run -- --shot shots/a.png --frames 60 --zoom 0.5   # render N frames, save PNG, quit
 dotnet run -- --shot shots/b.png --focus 27,16 --zoom 0.85 # centred on a cell (offset column,row)
 dotnet run -- --uncapped                   # no 60 FPS cap
-dotnet run -- --water low                  # water reflects only the sky, no caustics (default high)
+dotnet run -- --water low                  # low: sky reflection, no caustics; medium: shorter reflection march (default high)
 dotnet run -- --benchmark [--seed N --size WxH]   # fixed views, uncapped, 1280x720: print frame and GPU-pass times
 ```
 
@@ -268,7 +268,9 @@ log` on `src/HexMapGenerator.cs` shows the pattern.
    read through `StandingWater()`; the river crossfades its own into them
    towards the mouth). `StandingWater()` picks the calmer, greener `LAKE`
    where the surface stands a water level above `HexGrid.SeaSurfaceY` (the
-   most common water level); a lake at sea level shades as sea. `WaveNormal` reads
+   most common water level); a lake at sea level shades as sea. The river
+   calls it too, so a reach upstream of a sea mouth, already above sea
+   level, takes a little of the lake tint where it starts to blend. `WaveNormal` reads
    the noise's finite differences baked per wave layer
    (`HexMetrics.BuildWaveSlopeData`); change its scales or steps in both.
 4. Overlays, without depth test: path highlights and the hover outline.
