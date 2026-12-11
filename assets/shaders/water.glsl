@@ -29,6 +29,8 @@ uniform sampler2D u_waveSlopeB;
 uniform sampler2D u_sceneColor;
 uniform sampler2D u_sceneDepth;
 uniform vec2 u_screenSize;
+// Quality profile (Renderer.LowWater): 0 low (sky reflection, no caustics), 1 high.
+uniform int u_waterQuality;
 
 out vec4 fragColor;
 
@@ -149,7 +151,7 @@ vec3 SeaReflection(vec3 worldNormal, vec3 worldView) {
 	// with that weight and skip it below the ramp. The weight comes from the
 	// surface alone, so every water mesh skips at the same places.
 	float weight = smoothstep(0.02, 0.04, SeaFresnel(worldNormal, worldView));
-	if (dir.y <= 0.0 || weight <= 0.0) {
+	if (dir.y <= 0.0 || weight <= 0.0 || u_waterQuality == 0) {
 		return sky;
 	}
 	const int STEPS = 20;
@@ -399,7 +401,7 @@ float DepthIntersectionFoam(
 // Light focused by the surface onto the sea floor. Two offset noise samples
 // intersected give the characteristic web of bright lines.
 float Caustics(vec2 worldXZ, float depthBelow, sampler2D noiseTex, float t) {
-	if (depthBelow <= 0.02) {
+	if (depthBelow <= 0.02 || u_waterQuality == 0) {
 		return 0.0;
 	}
 	vec2 uv1 = worldXZ * (3.6 * TILING_SCALE) + vec2(t * 0.035, t * 0.02);

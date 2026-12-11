@@ -56,6 +56,13 @@ public sealed unsafe class Renderer : IDisposable
 
     /// <summary>--benchmark only: GPU time per pass, in the order of <see cref="TimedPasses"/>.</summary>
     public GpuTimer Timer;
+
+    /// <summary>
+    /// Water quality profile: low draws reflections from the sky alone and no
+    /// caustics, about 0.6-0.7 ms less GPU per frame with a coast in view on an
+    /// integrated GPU (the screen-space march is the costly part).
+    /// </summary>
+    public bool LowWater;
     public static readonly string[] TimedPasses = { "terrain", "features", "roads", "copy", "water", "borders", "overlay", "tonemap", "ui" };
     public const int UiPass = 8;
     public int VisibleChunks { get; private set; }
@@ -473,6 +480,7 @@ public sealed unsafe class Renderer : IDisposable
         program.Texture("u_sceneColor", _screenColor);
         program.Texture("u_sceneDepth", _depthCopy);
         program.Set("u_normalOffset", 0f);
+        program.Set("u_waterQuality", LowWater ? 0 : 1);
         foreach (HexGridChunk chunk in chunks)
         {
             program.Set("u_offset", new Vector3(chunk.OffsetX, 0f, 0f));

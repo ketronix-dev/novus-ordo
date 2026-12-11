@@ -22,6 +22,7 @@ dotnet run -- --wrap                       # wrapping map
 dotnet run -- --check [--seed N] [--wrap] [--max-open N --max-facedown N]  # headless mesh check, exit 1 if worse
 dotnet run -- --shot shots/a.png --frames 60 --zoom 0.5   # render N frames, save PNG, quit
 dotnet run -- --uncapped                   # no 60 FPS cap
+dotnet run -- --water low                  # water reflects only the sky, no caustics (default high)
 dotnet run -- --benchmark [--seed N --size WxH]   # fixed views, uncapped, 1280x720: print frame and GPU-pass times
 ```
 

@@ -72,7 +72,7 @@ public static class Game
             camera.EdgeScrollEnabled = false; // wherever the real pointer sits, the shot stays put
         }
 
-        var renderer = new Renderer();
+        var renderer = new Renderer { LowWater = options.LowWater };
         var newMapMenu = new NewMapMenu(editor);
         var saveLoadMenu = new SaveLoadMenu(editor);
         var tooltip = new HexCellTooltip();
@@ -302,6 +302,8 @@ public sealed class Options
     public int MaxOpen, MaxFaceDown;
     /// <summary>No 60 FPS cap.</summary>
     public bool Uncapped;
+    /// <summary>Water reflects only the sky and has no caustics (<c>--water low</c>).</summary>
+    public bool LowWater;
     /// <summary>Measure fixed camera views uncapped in a 1280x720 window, print the numbers, quit.</summary>
     public bool Benchmark;
     /// <summary>Save a screenshot to this path after <see cref="ShotFrames"/> frames, then exit.</summary>
@@ -327,6 +329,14 @@ public sealed class Options
                 case "--check": o.Check = true; break;
                 case "--max-open": o.MaxOpen = int.Parse(Next()); break;
                 case "--uncapped": o.Uncapped = true; break;
+                case "--water":
+                    string water = Next();
+                    if (water != "low" && water != "high")
+                    {
+                        throw new ArgumentException("--water is low or high");
+                    }
+                    o.LowWater = water == "low";
+                    break;
                 case "--benchmark": o.Benchmark = true; break;
                 case "--max-facedown": o.MaxFaceDown = int.Parse(Next()); break;
                 case "--shot": o.ShotPath = Next(); break;
