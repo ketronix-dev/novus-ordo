@@ -10,6 +10,7 @@ public sealed class SaveLoadMenu
     private bool _open;
     private bool _saveMode;
     private string _name = "";
+    private string _deleteArmed; // map name the Delete button asks to confirm; a second click deletes it
     private string[] _maps = Array.Empty<string>();
     private float _scroll;
 
@@ -23,6 +24,7 @@ public sealed class SaveLoadMenu
         _saveMode = saveMode;
         _maps = _editor.ListMaps();
         _scroll = 0f;
+        _deleteArmed = null;
         _open = true;
         Ui.ModalOpen = true;
         Ui.Focus(FieldId);
@@ -102,11 +104,23 @@ public sealed class SaveLoadMenu
                 Close();
                 return;
             }
-            if (Ui.Button(new Rectangle(x + third + 4, y, third, 30), "Delete") && valid)
+            if (_deleteArmed != mapName)
             {
-                _editor.DeleteMap(mapName);
-                _name = "";
-                _maps = _editor.ListMaps();
+                _deleteArmed = null; // the name changed since the first click
+            }
+            if (Ui.Button(new Rectangle(x + third + 4, y, third, 30), _deleteArmed != null ? "Sure?" : "Delete") && valid)
+            {
+                if (_deleteArmed == null)
+                {
+                    _deleteArmed = mapName;
+                }
+                else
+                {
+                    _editor.DeleteMap(mapName);
+                    _deleteArmed = null;
+                    _name = "";
+                    _maps = _editor.ListMaps();
+                }
             }
             if (Ui.Button(new Rectangle(x + 2 * (third + 4), y, third, 30), "Cancel") || Raylib.IsKeyPressed(KeyboardKey.Escape))
             {
