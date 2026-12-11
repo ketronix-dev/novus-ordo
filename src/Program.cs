@@ -196,13 +196,16 @@ public static class Game
                 selectedOutline.Build(hud.Selected, renderer.Overlay);
             }
 
+            bench?.Lap("update");
             Raylib.BeginDrawing();
             // A shot animates by frame, not wall clock, so the same command draws the same image.
             renderer.Render(grid, camera, options.ShotPath != null ? frame / 60f : (float)(Raylib.GetTime() % 3600.0));
+            bench?.Lap("render");
             renderer.Timer?.Begin(Renderer.UiPass);
             DrawLabels(grid, camera);
             zoneLabels.Draw(grid, camera);
             hud?.DrawWorld(camera);
+            bench?.Lap("labels");
             Ui.Begin();
             if (hud != null)
             {
@@ -222,8 +225,10 @@ public static class Game
 
             if (bench != null)
             {
+                bench.Lap("ui");
                 Rlgl.DrawRenderBatchActive(); // the UI's GPU work happens at this flush
                 renderer.Timer.End();
+                bench.Lap("flush");
                 bench.CpuDone(renderer.VisibleChunks);
                 Raylib.EndDrawing();
                 if (!bench.EndFrame())

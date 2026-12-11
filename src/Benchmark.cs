@@ -19,7 +19,9 @@ public sealed class Benchmark
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private int _view, _frame;
     private long _draws, _triangles, _chunks;
-    private double _frameStart;
+    private double _frameStart, _lapStart;
+    /// <summary>CPU ms per section of the frame (see <see cref="Lap"/>), summed over the measured frames.</summary>
+    private readonly List<(string Name, double Ms)> _laps = new();
 
     private readonly HexGrid _grid;
 
@@ -89,10 +91,25 @@ public sealed class Benchmark
             _timer.Reset();
             _frameMs.Clear();
             _cpuMs.Clear();
+            _laps.Clear();
             _draws = _triangles = _chunks = 0;
         }
         HexMesh.DrawCalls = HexMesh.TrianglesDrawn = 0;
-        _frameStart = _clock.Elapsed.TotalMilliseconds;
+        _frameStart = _lapStart = _clock.Elapsed.TotalMilliseconds;
+    }
+
+    /// <summary>Close a CPU section of the frame begun at the previous lap (or the frame's start).</summary>
+    public void Lap(string name)
+    {
+        double now = _clock.Elapsed.TotalMilliseconds;
+        int i = _laps.FindIndex(l => l.Name == name);
+        if (i < 0)
+        {
+            _laps.Add((name, 0));
+            i = _laps.Count - 1;
+        }
+        _laps[i] = (name, _laps[i].Ms + now - _lapStart);
+        _lapStart = now;
     }
 
     /// <summary>Call just before EndDrawing: the CPU's part of the frame ends here.</summary>
@@ -131,6 +148,7 @@ public sealed class Benchmark
         int n = _cpuMs.Count;
         Console.WriteLine($"{name}: {1000 / mean:F0} FPS, frame {mean:F2} ms (P95 {p95:F2}, P99 {p99:F2}), CPU {_cpuMs.Average():F2} ms; " +
             $"{_draws / n} draws, {_triangles / n / 1000}k triangles, {_chunks / n} chunks");
+        Console.WriteLine($"  CPU: {string.Join(", ", _laps.Select(l => $"{l.Name} {l.Ms / n:F2}"))}");
         int frames = Math.Max(1, _timer.FramesRead);
         double total = _timer.TotalMs.Sum() / frames;
         var passes = Renderer.TimedPasses.Select((p, i) => $"{p} {_timer.TotalMs[i] / frames:F2}");

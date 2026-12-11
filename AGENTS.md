@@ -30,7 +30,8 @@ dotnet run -- --benchmark [--seed N --size WxH]   # fixed views, uncapped, 1280x
 `--benchmark` renders four views (the start view, zoomed all the way out,
 open sea, mountains), 60 warm-up and 300 measured frames each, and prints
 FPS, frame time (mean, P95, P99), the CPU's share, draws, triangles and
-visible chunks, then GPU milliseconds per render pass from timer queries
+visible chunks, the CPU's milliseconds per section of the frame (update and
+picking, render, world labels, UI, final flush), then GPU milliseconds per render pass from timer queries
 (`Render/GpuTimer`), and at the end the working set, managed heap and the
 terrain's CPU collision geometry. Meshes upload on first draw and drop
 their CPU vertex arrays then, so chunks never seen still hold theirs. Run it before and after a performance change.
