@@ -1,3 +1,4 @@
+using System.Text;
 using Raylib_cs;
 
 namespace NovusOrdo;
@@ -177,12 +178,98 @@ public static class Ui
     // The atlas is rasterized at the pixel size the text ends up on screen.
     private static Font ScaledFont(float size, string file = "NotoSans-Regular.ttf") => Font(file, (int)MathF.Round(size * _drawScale));
 
-    public static Vector2 Measure(string text, float size, string file = "NotoSans-Regular.ttf", float spacing = 0f) =>
-        Raylib.MeasureTextEx(ScaledFont(size, file), text, size, spacing);
+    // raylib's DrawTextEx and MeasureTextEx find each glyph by a linear search of the font's
+    // ~450 (Cyrillic last), after converting the string to UTF-8: 0.7 ms of CPU a frame for the
+    // HUD's text. These do the same maths with a codepoint lookup.
+    private static readonly Dictionary<uint, Dictionary<int, int>> GlyphIndices = new();
+    private const float LineSpacing = 2f; // raylib's default textLineSpacing
 
-    public static void Text(string text, Vector2 position, float size, Color color, string file = "NotoSans-Regular.ttf", float spacing = 0f) =>
-        Raylib.DrawTextEx(ScaledFont(size, file), text,
-            new Vector2(MathF.Round(position.X * _drawScale) / _drawScale, MathF.Round(position.Y * _drawScale) / _drawScale), size, spacing, color);
+    private static unsafe int GlyphIndex(Font font, Dictionary<int, int> map, int codepoint)
+    {
+        if (!map.TryGetValue(codepoint, out int index))
+        {
+            index = -1;
+            for (int i = 0; i < font.GlyphCount; i++)
+            {
+                if (font.Glyphs[i].Value == codepoint)
+                {
+                    index = i;
+                    break;
+                }
+            }
+            map[codepoint] = index = index >= 0 ? index : (codepoint == '?' ? 0 : GlyphIndex(font, map, '?'));
+        }
+        return index;
+    }
+
+    private static Dictionary<int, int> GlyphMap(Font font)
+    {
+        if (!GlyphIndices.TryGetValue(font.Texture.Id, out var map))
+        {
+            GlyphIndices[font.Texture.Id] = map = new Dictionary<int, int>();
+        }
+        return map;
+    }
+
+    /// <summary>raylib's MeasureTextEx.</summary>
+    public static unsafe Vector2 Measure(string text, float size, string file = "NotoSans-Regular.ttf", float spacing = 0f)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return Vector2.Zero;
+        }
+        Font font = ScaledFont(size, file);
+        var map = GlyphMap(font);
+        float width = 0f, widest = 0f, height = size;
+        int count = 0, most = 0;
+        foreach (Rune rune in text.EnumerateRunes())
+        {
+            count++;
+            if (rune.Value == '\n')
+            {
+                widest = MathF.Max(widest, width);
+                width = 0f;
+                height += size + LineSpacing;
+                count = 0;
+                continue;
+            }
+            int i = GlyphIndex(font, map, rune.Value);
+            width += font.Glyphs[i].AdvanceX != 0 ? font.Glyphs[i].AdvanceX : font.Recs[i].Width + font.Glyphs[i].OffsetX;
+            most = Math.Max(most, count);
+        }
+        widest = MathF.Max(widest, width);
+        return new Vector2(widest * size / font.BaseSize + (most - 1) * spacing, height);
+    }
+
+    /// <summary>raylib's DrawTextEx, the position snapped to whole pixels.</summary>
+    public static unsafe void Text(string text, Vector2 position, float size, Color color, string file = "NotoSans-Regular.ttf", float spacing = 0f)
+    {
+        Font font = ScaledFont(size, file);
+        var map = GlyphMap(font);
+        position = new Vector2(MathF.Round(position.X * _drawScale) / _drawScale, MathF.Round(position.Y * _drawScale) / _drawScale);
+        float scale = size / font.BaseSize, pad = font.GlyphPadding;
+        float x = 0f, y = 0f;
+        foreach (Rune rune in text.EnumerateRunes())
+        {
+            if (rune.Value == '\n')
+            {
+                y += size + LineSpacing;
+                x = 0f;
+                continue;
+            }
+            int i = GlyphIndex(font, map, rune.Value);
+            GlyphInfo glyph = font.Glyphs[i];
+            Rectangle rec = font.Recs[i];
+            if (rune.Value != ' ' && rune.Value != '\t')
+            {
+                var dst = new Rectangle(position.X + x + (glyph.OffsetX - pad) * scale, position.Y + y + (glyph.OffsetY - pad) * scale,
+                    (rec.Width + 2 * pad) * scale, (rec.Height + 2 * pad) * scale);
+                var src = new Rectangle(rec.X - pad, rec.Y - pad, rec.Width + 2 * pad, rec.Height + 2 * pad);
+                Raylib.DrawTexturePro(font.Texture, src, dst, Vector2.Zero, 0f, color);
+            }
+            x += (glyph.AdvanceX != 0 ? glyph.AdvanceX : rec.Width) * scale + spacing;
+        }
+    }
 
     /// <summary>Text with a dark outline, for drawing straight over the map.</summary>
     public static void OutlinedText(string text, Vector2 position, int size, Color color, Color outline)
