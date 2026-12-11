@@ -161,7 +161,8 @@ log` on `src/HexMapGenerator.cs` shows the pattern.
   `common.glsl` (terrain and water shaders) tints those zones over a muted
   map, stronger where there is more. `ResourceZoneLabels` writes the
   resource names over those zones (one per small zone, one per 10x10-cell
-  block of a big one, overlapping labels dropped). Map format 8 stores a count and (kind, amount) pairs;
+  block of a big one, overlapping labels dropped). Map format 8 stores a count and (kind, amount) pairs (format 9 adds the
+  hill flag in the walled byte);
   format 7's single resource still loads.
 - `HexFeatureManager.cs`, `LitGeometry.cs`, `HexMapBorder.cs`: props, walls
   and the map frame. They are built from lit boxes; albedo goes in the weights

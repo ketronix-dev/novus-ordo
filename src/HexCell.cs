@@ -623,7 +623,7 @@ public class HexCell
         writer.Write((byte)_farmLevel);
         writer.Write((byte)_plantLevel);
         writer.Write((byte)_specialIndex);
-        writer.Write(_walled);
+        writer.Write((byte)((_walled ? 1 : 0) | (IsHill ? 2 : 0))); // format 9: bit 1 is IsHill
 
         // River: high bit flags existence, low 3 bits store the direction.
         writer.Write(_hasIncomingRiver ? (byte)(_incomingRiver + 128) : (byte)0);
@@ -675,7 +675,9 @@ public class HexCell
         _farmLevel = reader.ReadByte();
         _plantLevel = reader.ReadByte();
         _specialIndex = reader.ReadByte();
-        _walled = reader.ReadBoolean();
+        byte flags = reader.ReadByte(); // before format 9 only 0 or 1: walled
+        _walled = (flags & 1) != 0;
+        IsHill = header >= 9 && (flags & 2) != 0;
 
         byte riverData = reader.ReadByte();
         _hasIncomingRiver = riverData >= 128;

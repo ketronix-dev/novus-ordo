@@ -418,7 +418,7 @@ public sealed class HexMapEditor
     /// cell's owning faction, 7 its natural resource and amount, 8 any number
     /// of resources per cell. Older files still load.
     /// </summary>
-    private const int MapFileVersion = 8;
+    private const int MapFileVersion = 9;
 
     /// <summary>Save the current map to user://maps/&lt;name&gt;.map.</summary>
     private static string MapPath(string mapName) => System.IO.Path.Combine(MapDir, mapName + ".map");
