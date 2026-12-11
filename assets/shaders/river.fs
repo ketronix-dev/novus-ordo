@@ -71,7 +71,7 @@ void main() {
 
 	// Ease the refraction off as the water thins, so the offset can't drag the
 	// bank out over the water's edge.
-	float ref_fade = smoothstep(0.0, mix(0.2, 0.6, sea_blend), depth_below);
+	float ref_fade = smoothstep(0.0, mix(0.2, 0.5, sea_blend), depth_below); // sea end: water.fs
 	vec2 refract_uv = screen_uv + n.xz * REFRACTION_STRENGTH * ref_fade;
 	float refract_depth = SceneDepthAt(u_sceneDepth, refract_uv, u_invProj) - surface_z;
 	if (refract_depth <= 0.0) {

@@ -1,7 +1,7 @@
 // Open sea: transparent water over the seabed.
-//   - Crystal transparent shallow water over sand (min absorption 0.10, depth fade 4.5)
+//   - Crystal transparent shallow water over sand (min absorption 0.10, depth fade 3.0)
 //   - Oceanic palette: coastal turquoise to deep navy
-//   - Ocean swells & glittering ripples (wave strength 0.55)
+//   - Ocean swells & glittering ripples (wave strength 0.45)
 //   - Crisp, aerated white seafoam
 
 const vec3 SHALLOW = vec3(0.0134, 0.2330, 0.3185); // sRGB (0.12, 0.52, 0.60)
@@ -11,12 +11,15 @@ const vec3 DEEP = vec3(0.0039, 0.0397, 0.1473);    // sRGB (0.05, 0.22, 0.42)
 const vec3 FOAM = vec3(0.9114, 0.9551, 1.0);       // sRGB (0.96, 0.98, 1.0)
 
 // Water thickness over which the deep colour is reached. A generated map's
-// water is exactly one step -- 1.5 world units -- deep everywhere; 4.5 lands
-// that near a third, so the seabed reads through and hand-painted deeper water
+// water is exactly one step -- 1.5 world units -- deep everywhere; 3.0 lands
+// that near 40%, so the seabed reads through and hand-painted deeper water
 // still sinks to the deep colour.
 const float DEPTH_FADE = 3.0;
-const float WAVE_STRENGTH = 0.55;
-const float REFRACTION_STRENGTH = 0.018;
+// Waves, refraction and its fade-out depth must equal shore.fs and estuary.fs
+// (and river.fs's SEA_ values): a coast cell's fan is drawn here and its surf
+// strip there, and any difference shows on the shared edge.
+const float WAVE_STRENGTH = 0.45;
+const float REFRACTION_STRENGTH = 0.014;
 // How thin the water has to get before geometry breaking the surface grows a
 // contact ring. Must stay equal across sea, shore and estuary -- they meet
 // along shared edges.
@@ -38,7 +41,7 @@ void main() {
 
 	// Refract the floor, easing the offset off as the water thins so the
 	// distortion can't drag the beach out over the waterline.
-	float ref_fade = smoothstep(0.0, 0.6, depth_below);
+	float ref_fade = smoothstep(0.0, 0.5, depth_below);
 	vec2 refract_uv = screen_uv + n.xz * REFRACTION_STRENGTH * ref_fade;
 	float refract_depth = SceneDepthAt(u_sceneDepth, refract_uv, u_invProj) - surface_z;
 	if (refract_depth <= 0.0) {
