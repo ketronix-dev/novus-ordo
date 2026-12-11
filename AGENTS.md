@@ -19,7 +19,7 @@ dotnet run                                 # fly-around camera over the startup 
 dotnet run -- --edit                       # editor panel, painting, units, fog of war
 dotnet run -- --seed 1234 --size 80x60     # specific generated map (size: multiples of 5, at least 15x15)
 dotnet run -- --wrap                       # wrapping map
-dotnet run -- --check [--seed N] [--wrap]  # headless mesh-integrity check, exit 1 if broken
+dotnet run -- --check [--seed N] [--wrap] [--max-open N --max-facedown N]  # headless mesh check, exit 1 if worse
 dotnet run -- --shot shots/a.png --frames 60 --zoom 0.5   # render N frames, save PNG, quit
 ```
 
@@ -269,7 +269,10 @@ has known defects:
 - a few hundred near-degenerate face-down slivers from perturbation, which
   is why terrain draws with culling off.
 
-Don't make those numbers worse. Curve subdivision raises the face-down
+Don't make those numbers worse. Pass the baseline as `--max-open` and
+`--max-facedown`: `--check` then exits 1 only when the map is worse than
+it (or has an edge shared by more than two triangles). Without them any
+defect fails, which every current map has. Curve subdivision raises the face-down
 count without adding any: it moves only Y, so a child triangle faces the
 same way as its parent, and splitting one sliver yields several. The
 current baseline therefore includes subdivision, with interior open edges /

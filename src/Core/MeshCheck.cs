@@ -29,7 +29,7 @@ public static class MeshCheck
             $"nbrs {roads}]";
     }
 
-    public static int Run(int sizeX, int sizeZ, int? seed, bool wrapping)
+    public static int Run(int sizeX, int sizeZ, int? seed, bool wrapping, int maxOpen, int maxFaceDown)
     {
         var grid = new HexGrid();
         var gameUI = new HexGameUI { Grid = grid };
@@ -178,7 +178,7 @@ public static class MeshCheck
         Console.WriteLine($"generate {generateMs} ms, triangulate {triangulateMs} ms");
         Console.WriteLine($"terrain triangles {triangles}, vertices {positions.Count}, edges {edges.Count}");
         Console.WriteLine($"open edges {open} (interior {interiorOpen}), edges shared by >2: {overShared}, face-down land triangles {faceDown}");
-        bool ok = interiorOpen == 0 && overShared == 0 && faceDown == 0;
+        bool ok = interiorOpen <= maxOpen && overShared == 0 && faceDown <= maxFaceDown;
         Console.WriteLine(ok ? "MESH OK" : "MESH BROKEN");
         return ok ? 0 : 1;
     }

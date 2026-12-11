@@ -18,7 +18,7 @@ public static class Program
         }
         if (options.Check)
         {
-            return MeshCheck.Run(options.SizeX, options.SizeZ, options.Seed, options.Wrap);
+            return MeshCheck.Run(options.SizeX, options.SizeZ, options.Seed, options.Wrap, options.MaxOpen, options.MaxFaceDown);
         }
         return Game.Run(options);
     }
@@ -271,6 +271,8 @@ public sealed class Options
 {
     /// <summary>Generate, triangulate and verify the terrain mesh, then exit (no window).</summary>
     public bool Check;
+    /// <summary>--check passes with at most this many interior open edges / face-down triangles (the known baseline).</summary>
+    public int MaxOpen, MaxFaceDown;
     /// <summary>Save a screenshot to this path after <see cref="ShotFrames"/> frames, then exit.</summary>
     public string ShotPath;
     public int ShotFrames = 90;
@@ -292,6 +294,8 @@ public sealed class Options
             switch (a)
             {
                 case "--check": o.Check = true; break;
+                case "--max-open": o.MaxOpen = int.Parse(Next()); break;
+                case "--max-facedown": o.MaxFaceDown = int.Parse(Next()); break;
                 case "--shot": o.ShotPath = Next(); break;
                 case "--frames":
                     o.ShotFrames = int.Parse(Next());
