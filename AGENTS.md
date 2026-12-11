@@ -103,7 +103,9 @@ log` on `src/HexMapGenerator.cs` shows the pattern.
   interleaved floats: position, normal, cell indices, cell weights, uv, uv2.
   Winding is flipped at `Apply` so that GL front faces are CCW. `Apply`
   also welds bit-identical vertex records (about 3.9x fewer vertices) and
-  draws through a 16-bit index buffer. Terrain is vertex-bound, so this
+  draws through a 16-bit index buffer. The terrain (`CompactVertices`)
+  uploads 32 bytes a vertex instead: 10-bit packed normal, integer cell
+  indices, 8-bit weights, no uvs; the CPU copy keeps the float layout. Terrain is vertex-bound, so this
   matters more than any fragment-side saving.
   - Smooth normals are pooled per position, then averaged over two passes of
     neighbours. Points on a chunk's open boundary are left out of the

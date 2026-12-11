@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Raylib_cs;
 
 namespace NovusOrdo;
@@ -48,6 +49,36 @@ public sealed class HexMesh
     /// data and no uvs (the terrain layer).
     /// </summary>
     public int CurveSubdivisions = 0;
+
+    /// <summary>
+    /// Upload as 32 bytes a vertex instead of 64: position, the normal packed
+    /// into 10 bits a component, integer cell indices and 8-bit cell weights,
+    /// no uvs. For the terrain, which holds nearly every vertex: it halves the
+    /// GPU copy (system RAM on an integrated GPU). Not for meshes that keep
+    /// other data in the weights or uv slots (lit features: albedo, roughness).
+    /// </summary>
+    public bool CompactVertices = false;
+
+    [StructLayout(LayoutKind.Sequential, Pack = 1)]
+    private struct CompactVertex
+    {
+        public Vector3 Position;
+        public uint Normal;            // GL_INT_2_10_10_10_REV, signed normalized
+        public uint Cell0, Cell1, Cell2;
+        public uint Weights;           // 4 x unsigned byte, normalized
+
+        public static uint PackNormal(float x, float y, float z)
+        {
+            static uint Bits(float v) => (uint)Mathf.RoundToInt(Math.Clamp(v, -1f, 1f) * 511f) & 0x3FF;
+            return Bits(x) | Bits(y) << 10 | Bits(z) << 20;
+        }
+
+        public static uint PackWeights(float r, float g, float b)
+        {
+            static uint Byte(float v) => (uint)Mathf.RoundToInt(Math.Clamp(v, 0f, 1f) * 255f);
+            return Byte(r) | Byte(g) << 8 | Byte(b) << 16;
+        }
+    }
 
     private List<Vector3> _vertices;
     private List<Vector3> _cellIndices;
@@ -319,7 +350,15 @@ public sealed class HexMesh
             {
                 // shortcut: a mesh past 65536 vertices is drawn expanded and is
                 // not patched here; none of the terrain chunks gets near that.
-                Rlgl.UpdateVertexBuffer(_vbo, &normal, 3 * sizeof(float), (id * FloatsPerVertex + 3) * sizeof(float));
+                if (CompactVertices)
+                {
+                    uint packed = CompactVertex.PackNormal(normal.X, normal.Y, normal.Z);
+                    Rlgl.UpdateVertexBuffer(_vbo, &packed, sizeof(uint), id * sizeof(CompactVertex) + 12);
+                }
+                else
+                {
+                    Rlgl.UpdateVertexBuffer(_vbo, &normal, 3 * sizeof(float), (id * FloatsPerVertex + 3) * sizeof(float));
+                }
             }
         }
     }
@@ -381,9 +420,30 @@ public sealed class HexMesh
         _drawCount = Indices.Length;
         _vao = Rlgl.LoadVertexArray();
         Rlgl.EnableVertexArray(_vao);
-        fixed (float* p = vertices)
+        if (CompactVertices)
         {
-            _vbo = Rlgl.LoadVertexBuffer(p, vertices.Length * sizeof(float), false);
+            var packed = new CompactVertex[vertices.Length / FloatsPerVertex];
+            for (int i = 0, f = 0; i < packed.Length; i++, f += FloatsPerVertex)
+            {
+                packed[i] = new CompactVertex
+                {
+                    Position = new Vector3(vertices[f], vertices[f + 1], vertices[f + 2]),
+                    Normal = CompactVertex.PackNormal(vertices[f + 3], vertices[f + 4], vertices[f + 5]),
+                    Cell0 = (uint)vertices[f + 6], Cell1 = (uint)vertices[f + 7], Cell2 = (uint)vertices[f + 8],
+                    Weights = CompactVertex.PackWeights(vertices[f + 9], vertices[f + 10], vertices[f + 11]),
+                };
+            }
+            fixed (CompactVertex* p = packed)
+            {
+                _vbo = Rlgl.LoadVertexBuffer(p, packed.Length * sizeof(CompactVertex), false);
+            }
+        }
+        else
+        {
+            fixed (float* p = vertices)
+            {
+                _vbo = Rlgl.LoadVertexBuffer(p, vertices.Length * sizeof(float), false);
+            }
         }
         if (indexed)
         {
@@ -393,15 +453,31 @@ public sealed class HexMesh
                 _ebo = Rlgl.LoadVertexBufferElement(p, shorts.Length * sizeof(ushort), false);
             }
         }
-        const int stride = FloatsPerVertex * sizeof(float);
-        const int glFloat = 0x1406;
-        int[] sizes = { 3, 3, 3, 3, 2, 2 };
-        int offset = 0;
-        for (uint a = 0; a < sizes.Length; a++)
+        const int glFloat = 0x1406, glUnsignedInt = 0x1405, glUnsignedByte = 0x1401, glInt2101010Rev = 0x8D9F;
+        if (CompactVertices)
         {
-            Rlgl.SetVertexAttribute(a, sizes[a], glFloat, false, stride, offset * sizeof(float));
-            Rlgl.EnableVertexAttribute(a);
-            offset += sizes[a];
+            // The shader still reads floats: GL converts. uv and uv2 stay disabled (read as 0).
+            int stride = sizeof(CompactVertex);
+            Rlgl.SetVertexAttribute(0, 3, glFloat, false, stride, 0);
+            Rlgl.SetVertexAttribute(1, 4, glInt2101010Rev, true, stride, 12);
+            Rlgl.SetVertexAttribute(2, 3, glUnsignedInt, false, stride, 16);
+            Rlgl.SetVertexAttribute(3, 4, glUnsignedByte, true, stride, 28);
+            for (uint a = 0; a < 4; a++)
+            {
+                Rlgl.EnableVertexAttribute(a);
+            }
+        }
+        else
+        {
+            const int stride = FloatsPerVertex * sizeof(float);
+            int[] sizes = { 3, 3, 3, 3, 2, 2 };
+            int offset = 0;
+            for (uint a = 0; a < sizes.Length; a++)
+            {
+                Rlgl.SetVertexAttribute(a, sizes[a], glFloat, false, stride, offset * sizeof(float));
+                Rlgl.EnableVertexAttribute(a);
+                offset += sizes[a];
+            }
         }
         Rlgl.DisableVertexArray();
         // The GPU copy is all that is needed from here on.

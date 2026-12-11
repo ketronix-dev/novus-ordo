@@ -53,6 +53,7 @@ public sealed class HexGridChunk
         {
             UseCollider = true, UseCellData = true, SmoothNormals = true,
             ApplyMountainRise = true, ApplyGroundRelief = true, CurveSubdivisions = 2,
+            CompactVertices = true,
         };
         _rivers = new HexMesh
         {
