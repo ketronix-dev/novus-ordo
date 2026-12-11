@@ -143,7 +143,13 @@ vec3 SkyRadiance(vec3 dir) {
 vec3 SeaReflection(vec3 worldNormal, vec3 worldView) {
 	vec3 dir = reflect(-worldView, worldNormal);
 	vec3 sky = SkyRadiance(dir);
-	if (dir.y <= 0.0) {
+	// The march is the water's dearest term (~0.45 ms of a 1.9 ms water pass), and
+	// the strategic camera mostly looks down steeply, where SeaFresnel lets ~1% of
+	// the reflection through and the sky alone looks the same. Fade the march in
+	// with that weight and skip it below the ramp. The weight comes from the
+	// surface alone, so every water mesh skips at the same places.
+	float weight = smoothstep(0.02, 0.04, SeaFresnel(worldNormal, worldView));
+	if (dir.y <= 0.0 || weight <= 0.0) {
 		return sky;
 	}
 	const int STEPS = 20;
@@ -178,7 +184,7 @@ vec3 SeaReflection(vec3 worldNormal, vec3 worldView) {
 			vec2 hitUV = c.xy / c.w * 0.5 + 0.5;
 			vec2 edge = min(hitUV, 1.0 - hitUV);
 			float fade = smoothstep(0.0, 0.08, min(edge.x, edge.y))
-				* (1.0 - smoothstep(0.6, 1.0, float(i) / float(STEPS)));
+				* (1.0 - smoothstep(0.6, 1.0, float(i) / float(STEPS))) * weight;
 			return mix(sky, textureLod(u_sceneColor, hitUV, 0.0).rgb, fade);
 		}
 		prevT = t;
