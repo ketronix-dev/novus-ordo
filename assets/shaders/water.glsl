@@ -34,6 +34,43 @@ uniform int u_waterQuality;
 
 out vec4 fragColor;
 
+// --- Standing water material -------------------------------------------------
+//
+// Sea, shore, estuary and the river's mouth end draw one body of standing
+// water and meet along shared mesh edges, so they read their constants from
+// here: any difference between two of them shows as a seam on the edge.
+struct WaterMaterial {
+	vec3 shallow;
+	// Still dark, but not near-black: with the map's water only ever one
+	// elevation step deep, near-black turned every pond into an ink blot.
+	vec3 deep;
+	vec3 foam;
+	// Water thickness over which the deep colour is reached. A generated map's
+	// water is exactly one step -- 1.5 world units -- deep everywhere; 3.0 lands
+	// that near 40%, so the seabed reads through and hand-painted deeper water
+	// still sinks to the deep colour.
+	float depthFade;
+	float waveStrength;
+	float refraction;
+	// How thin the water has to get before geometry breaking the surface grows
+	// a contact ring.
+	float foamDistance;
+	float causticStrength;
+	// Floor on absorption (0.10 = transparent shallow water revealing seabed).
+	float minAbsorption;
+};
+
+const WaterMaterial SEA = WaterMaterial(
+	vec3(0.0134, 0.2330, 0.3185), // sRGB (0.12, 0.52, 0.60)
+	vec3(0.0039, 0.0397, 0.1473), // sRGB (0.05, 0.22, 0.42)
+	vec3(0.9114, 0.9551, 1.0),    // sRGB (0.96, 0.98, 1.0)
+	3.0, 0.45, 0.014, 0.26, 0.2, 0.10);
+
+// The material of the standing water at this fragment.
+WaterMaterial StandingWater() {
+	return SEA;
+}
+
 // --- Stylisation ------------------------------------------------------------
 //
 // Low-poly water gets its look from the *surface*, not from the palette: the

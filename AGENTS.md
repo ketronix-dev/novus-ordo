@@ -264,8 +264,9 @@ log` on `src/HexMapGenerator.cs` shows the pattern.
 
    The four water shaders meet along shared mesh edges. Any shading
    difference between them shows as a seam, so shared maths lives in
-   `water.glsl`, and constants that must match (`DEPTH_FADE`,
-   `CAUSTIC_STRENGTH`, colours) are kept equal by hand. `WaveNormal` reads
+   `water.glsl`, and so do the standing water's constants (`WaterMaterial`,
+   read through `StandingWater()`; the river crossfades its own into them
+   towards the mouth). `WaveNormal` reads
    the noise's finite differences baked per wave layer
    (`HexMetrics.BuildWaveSlopeData`); change its scales or steps in both.
 4. Overlays, without depth test: path highlights and the hover outline.

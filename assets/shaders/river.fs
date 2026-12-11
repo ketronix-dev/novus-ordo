@@ -20,15 +20,9 @@
 const vec3 SHALLOW = vec3(0.1329, 0.7484, 0.5705);  // sRGB (0.40, 0.88, 0.78)
 const vec3 DEEP = vec3(0.0039, 0.1065, 0.1789);     // sRGB (0.05, 0.36, 0.46)
 const vec3 FOAM = vec3(0.8900, 0.9551, 1.0);        // sRGB (0.95, 0.98, 1.0)
-// The sea's own shading constants; sea_blend crossfades every one of them, or
-// a visible step remains exactly on the shared mesh edge. Must match water.fs,
-// shore.fs and estuary.fs.
-const vec3 SEA_SHALLOW = vec3(0.0134, 0.2330, 0.3185);
-const vec3 SEA_DEEP = vec3(0.0039, 0.0397, 0.1473);
-const float SEA_MIN_ABSORPTION = 0.10;
-const float SEA_DEPTH_FADE = 3.0;
-const float SEA_CAUSTIC_STRENGTH = 0.2;
-const float SEA_WAVE_STRENGTH = 0.45;
+// The mouth end crossfades every constant to the standing water's
+// (water.glsl's StandingWater), or a visible step remains exactly on the
+// shared mesh edge.
 
 // A river is a fraction of the sea's depth, so this is correspondingly small.
 const float DEPTH_FADE = 0.30;
@@ -48,6 +42,7 @@ const float FACET_SIZE = 0.7;
 const float FACET_RELIEF = 0.16;
 
 void main() {
+	WaterMaterial sea = StandingWater();
 	vec2 screen_uv = ScreenUV();
 	float visibility = mix(0.25, 1.0, v_cell0.x * v_weights.r + v_cell1.x * v_weights.g);
 	float explored = v_cell0.y * v_weights.r + v_cell1.y * v_weights.g;
@@ -62,7 +57,7 @@ void main() {
 
 	// The surface converges on the sea's too: faceted normals meeting rolling
 	// swells would catch the light differently along the shared edge.
-	float wave_here = mix(WAVE_STRENGTH, SEA_WAVE_STRENGTH, sea_blend);
+	float wave_here = mix(WAVE_STRENGTH, sea.waveStrength, sea_blend);
 	vec3 n = normalize(mix(
 		FacetNormal(v_worldPos.xz, u_noise, u_time, FACET_SIZE, FACET_RELIEF, wave_here, surface_z),
 		OceanSurfaceNormal(v_worldPos.xz, u_noise, u_time, wave_here),
@@ -83,17 +78,17 @@ void main() {
 	vec3 bed_world = SceneWorldPosAt(u_sceneDepth, refract_uv, u_invProj, u_invView);
 	float thickness = max(0.0, v_worldPos.y - bed_world.y);
 
-	float depth_fade_here = mix(DEPTH_FADE, SEA_DEPTH_FADE, sea_blend);
-	float min_absorption_here = mix(MIN_ABSORPTION, SEA_MIN_ABSORPTION, sea_blend);
+	float depth_fade_here = mix(DEPTH_FADE, sea.depthFade, sea_blend);
+	float min_absorption_here = mix(MIN_ABSORPTION, sea.minAbsorption, sea_blend);
 	float absorbed = 1.0 - exp(-thickness / max(0.01, depth_fade_here));
 	absorbed = mix(min_absorption_here, 1.0, absorbed);
 
 	vec3 bed = textureLod(u_sceneColor, refract_uv, 0.0).rgb;
 	bed += Caustics(v_worldPos.xz, refract_depth, u_noise, u_time)
-		* mix(CAUSTIC_STRENGTH, SEA_CAUSTIC_STRENGTH, sea_blend);
+		* mix(CAUSTIC_STRENGTH, sea.causticStrength, sea_blend);
 
-	vec3 shallow_here = mix(SHALLOW, SEA_SHALLOW, sea_blend);
-	vec3 deep_here = mix(DEEP, SEA_DEEP, sea_blend);
+	vec3 shallow_here = mix(SHALLOW, sea.shallow, sea_blend);
+	vec3 deep_here = mix(DEEP, sea.deep, sea_blend);
 
 	// Two water models, crossfaded: the river keeps the bed multiplied through
 	// its tint, the sea keeps its colour dominant over a faint bed.
@@ -102,7 +97,7 @@ void main() {
 	vec3 body_sea = SeaBody(bed, shallow_here, deep_here, absorbed);
 	vec3 body = mix(body_river, body_sea, sea_blend);
 	// The estuary and the sea add this too; without it the mouth stays a step darker.
-	body += SeaScatter(SEA_SHALLOW, n, world_view, absorbed) * sea_blend;
+	body += SeaScatter(sea.shallow, n, world_view, absorbed) * sea_blend;
 
 	// A waterfall sees the sky or the sea in the screen copy, not a riverbed;
 	// keep the water colour dominant so it cannot turn into a dark wedge.
