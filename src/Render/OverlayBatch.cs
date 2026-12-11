@@ -99,10 +99,12 @@ public sealed unsafe class OverlayBatch
 
     public void Clear()
     {
+        // An empty batch stays clean: no buffer rebuilt every frame nothing is highlighted.
+        _flatSlot.Dirty |= _flat.Count + _under.Count > 0;
+        _texturedSlot.Dirty |= _textured.Count > 0;
         _flat.Clear();
         _under.Clear();
         _textured.Clear();
-        _flatSlot.Dirty = _texturedSlot.Dirty = true;
     }
 
     public void Release()
