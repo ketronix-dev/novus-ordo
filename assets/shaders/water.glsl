@@ -565,7 +565,9 @@ vec2 WindWaveSlope(vec2 p, float t, float footprint) {
 		float phase = k * dot(d, p) - sqrt(G * k) * t + h * 6.2831853;
 		float fade = 1.0 - smoothstep(0.4, 0.9, k * footprint / 3.1415927);
 		float profile = exp(sin(phase) - 1.0);
-		slope += d * (STEEP * cos(phase) * profile * fade);
+		// Short waves less steep: at full steepness their crossing crests drew a
+		// lattice into the sun's glitter path.
+		slope += d * (STEEP * sqrt(sqrt(lambda / 26.0)) * cos(phase) * profile * fade);
 		g_seaCrest += (profile - 0.466) * fade * smoothstep(2.5, 5.0, lambda) * (1.0 - smoothstep(9.0, 16.0, lambda));
 		lambda *= 0.8;
 	}
@@ -598,7 +600,11 @@ vec3 OceanSurfaceNormal(vec2 worldXZ, sampler2D noiseTex, float t, float strengt
 	vec2 ripple_uv = worldXZ * (13.0 * TILING_SCALE) + vec2(t * 0.06, -t * 0.045);
 	vec2 slope = WindWaveSlope(worldXZ, t, footprint) * mix(0.55, 1.0, Offshore())
 		+ texture(u_waveSlopeA, worldXZ * (2.5 * TILING_SCALE) + vec2(t * 0.025, t * 0.015)).rg * (0.25 / 0.7)
-		+ texture(u_waveSlopeB, ripple_uv).ba * 1.2;
+		+ texture(u_waveSlopeB, ripple_uv).ba * 1.6
+		// Capillary chop, three times finer, so the sun's reflection breaks into
+		// sparkles up close instead of white patches; gone by mid zoom.
+		+ texture(u_waveSlopeB, worldXZ * (39.0 * TILING_SCALE) + vec2(-t * 0.05, t * 0.07)).ba
+			* (3.5 * (1.0 - smoothstep(0.15, 0.35, footprint)));
 	vec3 sea = normalize(vec3(slope.x * strength, 1.0, slope.y * strength));
 	g_seaCrest *= 1.0 - lakeness;
 	return normalize(mix(sea, lake, lakeness));
@@ -618,7 +624,7 @@ vec4 WaterOutput(vec3 radiance, vec3 n, float specular, float roughness, float a
 	// burned white blotches into the sea.
 	// Compressed softly so the sparkle keeps its shape instead of clipping flat.
 	// The sea, darker and under wind, takes a brighter glitter path.
-	float glintMax = mix(1.6, 0.5, LakeFactor());
+	float glintMax = mix(0.85, 0.5, LakeFactor());
 	vec3 glint = Shade(vec3(0.0), n, v_worldPos, specular, roughness, 1.0);
 	return vec4(ResourceView(radiance + glint / (1.0 + glint) * glintMax, v_resource), alpha);
 }
