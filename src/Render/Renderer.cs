@@ -7,8 +7,8 @@ namespace NovusOrdo;
 ///
 /// 1. Opaque pass into an HDR target (RGBA16F colour + depth texture):
 ///    terrain, features, border, units, then the road decals blended on top.
-/// 2. Snapshot of that pass for the water: colour into a mipmapped texture
-///    (refraction with depth blur) and raw depth into a float texture, so the
+/// 2. Snapshot of that pass for the water: colour (refraction, reflections)
+///    and raw depth into a float texture, so the
 ///    water can read both while still depth-testing against the live buffer.
 /// 3. Transparent pass into the same target: sea, shore and estuary water,
 ///    then rivers over them (blended, depth-tested, no depth writes).
@@ -354,8 +354,6 @@ public sealed unsafe class Renderer : IDisposable
         _sceneCopy.Texture("u_color", _sceneColor);
         _sceneCopy.Texture("u_depth", _sceneDepth);
         DrawFullscreen();
-        int levels;
-        Rlgl.GenTextureMipmaps(_screenColor, width, height, PixelFormat.UncompressedR16G16B16A16, &levels);
 
         // --- 3. Water ---------------------------------------------------------------
         Rlgl.EnableFramebuffer(_sceneFbo);

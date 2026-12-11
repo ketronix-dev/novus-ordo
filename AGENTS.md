@@ -222,8 +222,9 @@ log` on `src/HexMapGenerator.cs` shows the pattern.
    - terrain;
    - features, border and units;
    - road decals, alpha-blended without depth writes.
-2. Scene copy: colour goes to a mipmapped texture (used for water refraction
-   blur), and depth goes to an R32F texture.
+2. Scene copy: colour goes to a texture (water refraction and reflections),
+   and depth goes to an R32F texture. It has no mipmaps: the water reads it
+   sharp.
 3. Transparent pass:
    - water, shore and estuary;
    - then rivers;

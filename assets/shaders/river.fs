@@ -88,9 +88,7 @@ void main() {
 	float absorbed = 1.0 - exp(-thickness / max(0.01, depth_fade_here));
 	absorbed = mix(min_absorption_here, 1.0, absorbed);
 
-	// Barely blurred: you can see the stones in a river.
-	float blur_here = mix(mix(0.0, 1.1, absorbed), mix(0.0, 1.0, absorbed), sea_blend);
-	vec3 bed = textureLod(u_sceneColor, refract_uv, blur_here).rgb;
+	vec3 bed = textureLod(u_sceneColor, refract_uv, 0.0).rgb;
 	bed += Caustics(v_worldPos.xz, refract_depth, u_noise, u_time)
 		* mix(CAUSTIC_STRENGTH, SEA_CAUSTIC_STRENGTH, sea_blend);
 

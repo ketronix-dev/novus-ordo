@@ -1,5 +1,5 @@
-// Snapshot of the opaque scene for the water: colour into a mipmapped texture
-// (refraction with depth blur) and raw depth into a float texture, so the
+// Snapshot of the opaque scene for the water: colour (refraction, reflections)
+// and raw depth into a float texture, so the
 // water can read both while depth-testing against the live depth buffer.
 in vec2 v_uv;
 uniform sampler2D u_color;

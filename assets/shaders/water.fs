@@ -52,9 +52,7 @@ void main() {
 	float absorbed = 1.0 - exp(-thickness / max(0.01, DEPTH_FADE));
 	absorbed = mix(MIN_ABSORPTION, 1.0, absorbed);
 
-	// Dynamic depth blur: shallow floor is sharp, deep floor diffuses naturally.
-	float blur_lod = mix(0.1, 1.8, absorbed);
-	vec3 seabed = textureLod(u_sceneColor, refract_uv, blur_lod).rgb;
+	vec3 seabed = textureLod(u_sceneColor, refract_uv, 0.0).rgb;
 
 	// Sunlight focused on the floor, so it belongs on the seabed term.
 	seabed += Caustics(v_worldPos.xz, refract_depth, u_noise, u_time) * CAUSTIC_STRENGTH;
