@@ -331,7 +331,8 @@ public sealed class Hud
         Ring(s, r + 1.5f * k, 3 * k, C("#4a4030"));
         Raylib.DrawRing(s, r - 1.5f * k, r + 1.5f * k, -90, -90 + 360 * progress, 48, Gold);
         string pct = (int)(progress * 100) + "%";
-        float size = MathF.Max(8, 11 * k);
+        // Every pixel size is its own font atlas: step it, or each zoom notch loads a new one.
+        float size = Math.Clamp(MathF.Round(11 * k / 3) * 3, 9, 33);
         Line(pct, s.X - W(pct, size, Bold) * 0.5f, s.Y - size * 0.6f, size, size * 1.2f, Gold, Bold);
     }
 
