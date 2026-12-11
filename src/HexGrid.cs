@@ -298,28 +298,27 @@ public sealed class HexGrid
         }
         float best = float.MaxValue;
         Vector3 invDir = new(1f / direction.X, 1f / direction.Y, 1f / direction.Z);
+        // Test the chunks the ray enters nearest first: once a hit is closer than where the
+        // next box begins, no further chunk can beat it. In index order a far chunk could be
+        // tested first, and every chunk between it and the camera after it.
+        _rayChunks.Clear();
         foreach (HexGridChunk chunk in _chunks)
         {
             HexMesh terrain = chunk.Terrain;
-            if (terrain.VertexCount == 0)
+            Vector3 o = origin - new Vector3(chunk.OffsetX, 0f, 0f); // the chunk's own space: move the ray, not the mesh
+            if (terrain.VertexCount > 0 && RayEntersBox(o, invDir, terrain.BoundsMin, terrain.BoundsMax, out float enter, out float exit))
             {
-                continue;
+                _rayChunks.Add((enter, exit, chunk));
             }
-            var shift = new Vector3(chunk.OffsetX, 0f, 0f);
-            // Work in the chunk's own space: move the ray instead of the mesh.
-            Vector3 o = origin - shift;
-            if (!RayHitsBox(o, invDir, terrain.BoundsMin, terrain.BoundsMax, best))
+        }
+        _rayChunks.Sort((x, y) => x.Enter.CompareTo(y.Enter));
+        foreach ((float enter, float exit, HexGridChunk chunk) in _rayChunks)
+        {
+            if (enter > best)
             {
-                continue;
+                break;
             }
-            Vector3[] tris = terrain.CollisionTriangles;
-            for (int t = 0; t < tris.Length; t += 3)
-            {
-                if (RayHitsTriangle(o, direction, tris[t], tris[t + 1], tris[t + 2], out float d) && d < best)
-                {
-                    best = d;
-                }
-            }
+            RaycastChunk(chunk.Terrain, origin - new Vector3(chunk.OffsetX, 0f, 0f), direction, enter, exit, ref best);
         }
         if (best == float.MaxValue)
         {
@@ -380,7 +379,60 @@ public sealed class HexGrid
         return best;
     }
 
-    private static bool RayHitsBox(Vector3 o, Vector3 invDir, Vector3 min, Vector3 max, float maxDistance)
+    private readonly List<(float Enter, float Exit, HexGridChunk Chunk)> _rayChunks = new();
+
+    /// <summary>
+    /// Walk the chunk's 2-unit collision grid squares under the ray, nearest first (a 2D DDA
+    /// over XZ between <paramref name="enter"/> and <paramref name="exit"/>), testing only
+    /// their triangles; stop once a hit lies within the square being left. A mountain chunk
+    /// has ~17k triangles, and an oblique ray used to test every one of several chunks.
+    /// </summary>
+    private static void RaycastChunk(HexMesh mesh, Vector3 o, Vector3 d, float enter, float exit, ref float best)
+    {
+        const float size = HexMesh.BucketSize;
+        Vector3[] tris = mesh.CollisionTriangles;
+        Vector3 start = o + d * enter;
+        int bx = Math.Clamp((int)MathF.Floor((start.X - mesh.BoundsMin.X) / size), 0, mesh.BucketsX - 1);
+        int bz = Math.Clamp((int)MathF.Floor((start.Z - mesh.BoundsMin.Z) / size), 0, mesh.BucketsZ - 1);
+        int stepX = d.X > 0 ? 1 : -1, stepZ = d.Z > 0 ? 1 : -1;
+        // Ray distance to the next square boundary in X and Z, and per square crossed.
+        float nextX = d.X == 0 ? float.MaxValue : (mesh.BoundsMin.X + (bx + (stepX > 0 ? 1 : 0)) * size - o.X) / d.X;
+        float nextZ = d.Z == 0 ? float.MaxValue : (mesh.BoundsMin.Z + (bz + (stepZ > 0 ? 1 : 0)) * size - o.Z) / d.Z;
+        float deltaX = d.X == 0 ? float.MaxValue : size / MathF.Abs(d.X);
+        float deltaZ = d.Z == 0 ? float.MaxValue : size / MathF.Abs(d.Z);
+        while (true)
+        {
+            foreach (int t in mesh.BucketTriangles(bx, bz))
+            {
+                if (RayHitsTriangle(o, d, tris[t], tris[t + 1], tris[t + 2], out float hit) && hit < best)
+                {
+                    best = hit;
+                }
+            }
+            float leave = MathF.Min(MathF.Min(nextX, nextZ), exit);
+            if (best <= leave || leave >= exit)
+            {
+                return;
+            }
+            if (nextX < nextZ)
+            {
+                bx += stepX;
+                nextX += deltaX;
+            }
+            else
+            {
+                bz += stepZ;
+                nextZ += deltaZ;
+            }
+            if (bx < 0 || bz < 0 || bx >= mesh.BucketsX || bz >= mesh.BucketsZ)
+            {
+                return;
+            }
+        }
+    }
+
+    /// <summary>Whether the ray meets the box, and how far along it enters (0 if it starts inside) and leaves it.</summary>
+    private static bool RayEntersBox(Vector3 o, Vector3 invDir, Vector3 min, Vector3 max, out float enter, out float exit)
     {
         float t1 = (min.X - o.X) * invDir.X, t2 = (max.X - o.X) * invDir.X;
         float tMin = Mathf.Min(t1, t2), tMax = Mathf.Max(t1, t2);
@@ -388,7 +440,9 @@ public sealed class HexGrid
         tMin = Mathf.Max(tMin, Mathf.Min(t1, t2)); tMax = Mathf.Min(tMax, Mathf.Max(t1, t2));
         t1 = (min.Z - o.Z) * invDir.Z; t2 = (max.Z - o.Z) * invDir.Z;
         tMin = Mathf.Max(tMin, Mathf.Min(t1, t2)); tMax = Mathf.Min(tMax, Mathf.Max(t1, t2));
-        return tMax >= Mathf.Max(tMin, 0f) && tMin <= maxDistance;
+        enter = Mathf.Max(tMin, 0f);
+        exit = tMax;
+        return tMax >= enter;
     }
 
     /// <summary>Two-sided Moller-Trumbore intersection.</summary>

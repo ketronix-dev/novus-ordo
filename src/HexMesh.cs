@@ -75,8 +75,18 @@ public sealed class HexMesh
     /// <summary>World-space positions, three per triangle, kept only when UseCollider is set.</summary>
     public Vector3[] CollisionTriangles { get; private set; } = Array.Empty<Vector3>();
 
-    private const float BucketSize = 2f;
+    public const float BucketSize = 2f;
     private int _bucketsX, _bucketsZ;
+
+    public int BucketsX => _bucketsX;
+    public int BucketsZ => _bucketsZ;
+
+    /// <summary>Collision triangles (offsets into <see cref="CollisionTriangles"/>) in grid square (bx, bz).</summary>
+    public ReadOnlySpan<int> BucketTriangles(int bx, int bz)
+    {
+        int b = bz * _bucketsX + bx;
+        return _bucketTriangles.AsSpan(_bucketStart[b], _bucketStart[b + 1] - _bucketStart[b]);
+    }
     private int[] _bucketStart = Array.Empty<int>(), _bucketTriangles = Array.Empty<int>();
 
     /// <summary>
@@ -93,8 +103,7 @@ public sealed class HexMesh
         {
             return ReadOnlySpan<int>.Empty;
         }
-        int b = bz * _bucketsX + bx;
-        return _bucketTriangles.AsSpan(_bucketStart[b], _bucketStart[b + 1] - _bucketStart[b]);
+        return BucketTriangles(bx, bz);
     }
 
     private void BuildBuckets(Vector3[] tris)
