@@ -321,6 +321,9 @@ public sealed class HexMesh
         return (Mathf.RoundToInt(v.X * 1024f), Mathf.RoundToInt(v.Y * 1024f), Mathf.RoundToInt(v.Z * 1024f));
     }
 
+    /// <summary>Draws and triangles since the last reset, for --benchmark.</summary>
+    public static int DrawCalls, TrianglesDrawn;
+
     /// <summary>Draw with whatever shader is bound, uploading the last Apply first if needed.</summary>
     public unsafe void Draw()
     {
@@ -332,6 +335,8 @@ public sealed class HexMesh
         {
             return;
         }
+        DrawCalls++;
+        TrianglesDrawn += _drawCount / 3;
         Rlgl.EnableVertexArray(_vao);
         if (_ebo != 0)
         {

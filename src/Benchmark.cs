@@ -1,0 +1,128 @@
+using System.Linq;
+using System.Diagnostics;
+
+namespace NovusOrdo;
+
+/// <summary>
+/// --benchmark: renders a few fixed camera views of the current map, uncapped, and
+/// prints per view the frame time (mean, P95, P99), the CPU share of it, GPU time per
+/// render pass (timer queries) and what was drawn. Same map and window size each run,
+/// so numbers compare across commits.
+/// </summary>
+public sealed class Benchmark
+{
+    private const int WarmupFrames = 60, MeasuredFrames = 300;
+
+    private readonly (string Name, System.Action Place)[] _views;
+    private readonly GpuTimer _timer;
+    private readonly List<double> _frameMs = new(), _cpuMs = new();
+    private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private int _view, _frame;
+    private long _draws, _triangles, _chunks;
+    private double _frameStart;
+
+    public Benchmark(HexGrid grid, HexMapCamera camera, GpuTimer timer)
+    {
+        _timer = timer;
+        camera.EdgeScrollEnabled = false;
+        HexCell sea = Densest(grid, c => c.IsUnderwater), peaks = Densest(grid, c => HexMetrics.IsMountainTerrain(c.TerrainTypeIndex));
+        _views = new (string, System.Action)[]
+        {
+            ("start", () => { }), // the view the game opens with
+            ("far", () => { camera.SetZoom(0f); camera.CenterOnMap(); }),
+            ("sea", () => { camera.SetZoom(0.5f); camera.CenterOn(sea.Position); }),
+            ("mountains", () => { camera.SetZoom(0.5f); camera.CenterOn(peaks.Position); }),
+        };
+        Console.WriteLine($"benchmark: map {grid.CellCountXValue}x{grid.CellCountZValue}, window {Raylib_cs.Raylib.GetScreenWidth()}x{Raylib_cs.Raylib.GetScreenHeight()}, " +
+            $"{WarmupFrames} warm-up + {MeasuredFrames} measured frames per view");
+    }
+
+    /// <summary>The cell with the most cells within two steps that match, itself matching.</summary>
+    private static HexCell Densest(HexGrid grid, System.Func<HexCell, bool> match)
+    {
+        HexCell best = grid.GetCellByIndex(0);
+        int bestCount = -1;
+        for (int i = 0; i < grid.CellCountXValue * grid.CellCountZValue; i++)
+        {
+            HexCell cell = grid.GetCellByIndex(i);
+            if (!match(cell))
+            {
+                continue;
+            }
+            int count = 0;
+            for (var d = HexDirection.NE; d <= HexDirection.NW; d++)
+            {
+                HexCell n = cell.GetNeighbor(d);
+                if (n == null || !match(n))
+                {
+                    continue;
+                }
+                count++;
+                for (var d2 = HexDirection.NE; d2 <= HexDirection.NW; d2++)
+                {
+                    HexCell m = n.GetNeighbor(d2);
+                    count += m != null && match(m) ? 1 : 0;
+                }
+            }
+            if (count > bestCount)
+            {
+                (best, bestCount) = (cell, count);
+            }
+        }
+        return best;
+    }
+
+    /// <summary>Call at the top of the frame, before the camera updates.</summary>
+    public void BeginFrame()
+    {
+        if (_frame == 0)
+        {
+            _views[_view].Place();
+        }
+        if (_frame == WarmupFrames)
+        {
+            _timer.Reset();
+            _frameMs.Clear();
+            _cpuMs.Clear();
+            _draws = _triangles = _chunks = 0;
+        }
+        HexMesh.DrawCalls = HexMesh.TrianglesDrawn = 0;
+        _frameStart = _clock.Elapsed.TotalMilliseconds;
+    }
+
+    /// <summary>Call just before EndDrawing: the CPU's part of the frame ends here.</summary>
+    public void CpuDone(int visibleChunks)
+    {
+        _cpuMs.Add(_clock.Elapsed.TotalMilliseconds - _frameStart);
+        _draws += HexMesh.DrawCalls;
+        _triangles += HexMesh.TrianglesDrawn;
+        _chunks += visibleChunks;
+    }
+
+    /// <summary>Call after EndDrawing. False once every view has been measured.</summary>
+    public bool EndFrame()
+    {
+        _frameMs.Add(_clock.Elapsed.TotalMilliseconds - _frameStart);
+        _timer.EndFrame();
+        if (++_frame < WarmupFrames + MeasuredFrames)
+        {
+            return true;
+        }
+        Report(_views[_view].Name);
+        _frame = 0;
+        return ++_view < _views.Length;
+    }
+
+    private void Report(string name)
+    {
+        _frameMs.Sort();
+        double mean = _frameMs.Average(), p95 = _frameMs[(int)(_frameMs.Count * 0.95)], p99 = _frameMs[(int)(_frameMs.Count * 0.99)];
+        int n = _cpuMs.Count;
+        Console.WriteLine($"{name}: {1000 / mean:F0} FPS, frame {mean:F2} ms (P95 {p95:F2}, P99 {p99:F2}), CPU {_cpuMs.Average():F2} ms; " +
+            $"{_draws / n} draws, {_triangles / n / 1000}k triangles, {_chunks / n} chunks");
+        int frames = Math.Max(1, _timer.FramesRead);
+        double total = _timer.TotalMs.Sum() / frames;
+        var passes = Renderer.TimedPasses.Select((p, i) => $"{p} {_timer.TotalMs[i] / frames:F2}");
+        Console.WriteLine($"  GPU {total:F2} ms: {string.Join(", ", passes)}");
+    }
+}

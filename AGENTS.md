@@ -21,7 +21,15 @@ dotnet run -- --seed 1234 --size 80x60     # specific generated map (size: multi
 dotnet run -- --wrap                       # wrapping map
 dotnet run -- --check [--seed N] [--wrap] [--max-open N --max-facedown N]  # headless mesh check, exit 1 if worse
 dotnet run -- --shot shots/a.png --frames 60 --zoom 0.5   # render N frames, save PNG, quit
+dotnet run -- --uncapped                   # no 60 FPS cap
+dotnet run -- --benchmark [--seed N --size WxH]   # fixed views, uncapped, 1280x720: print frame and GPU-pass times
 ```
+
+`--benchmark` renders four views (the start view, zoomed all the way out,
+open sea, mountains), 60 warm-up and 300 measured frames each, and prints
+FPS, frame time (mean, P95, P99), the CPU's share, draws, triangles and
+visible chunks, then GPU milliseconds per render pass from timer queries
+(`Render/GpuTimer`). Run it before and after a performance change.
 
 To verify a visual change, use `--shot` and look at the PNG. `shots/` is
 git-ignored. `--shot` opens a real window, so it needs a display. Frames are

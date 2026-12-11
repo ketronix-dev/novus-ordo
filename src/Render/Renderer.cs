@@ -54,6 +54,24 @@ public sealed unsafe class Renderer : IDisposable
 
     public OverlayBatch Overlay { get; } = new();
 
+    /// <summary>--benchmark only: GPU time per pass, in the order of <see cref="TimedPasses"/>.</summary>
+    public GpuTimer Timer;
+    public static readonly string[] TimedPasses = { "terrain", "features", "roads", "copy", "water", "borders", "overlay", "tonemap", "ui" };
+    public const int UiPass = 8;
+    public int VisibleChunks { get; private set; }
+
+    private void Pass(int pass)
+    {
+        if (Timer != null)
+        {
+            if (pass > 0)
+            {
+                Timer.End();
+            }
+            Timer.Begin(pass);
+        }
+    }
+
     /// <summary>Territory border half-width on screen, in pixels (the rim adds to it).</summary>
     public float BorderHalfWidthPixels = 2.5f;
 
@@ -280,7 +298,10 @@ public sealed unsafe class Renderer : IDisposable
             }
         }
 
+        VisibleChunks = visible.Count;
+
         // --- 1. Opaque ---------------------------------------------------------
+        Pass(0);
         Rlgl.EnableFramebuffer(_sceneFbo);
         Rlgl.Viewport(0, 0, width, height);
         Color bg = new ColorF(Background.X, Background.Y, Background.Z).ToRaylib();
@@ -306,6 +327,7 @@ public sealed unsafe class Renderer : IDisposable
             chunk.Terrain.Draw();
         }
 
+        Pass(1);
         _lit.Use();
         _lit.Texture("u_cellData", _cellData);
         _lit.Texture("u_gridCoordinates", _gridCoordinates);
@@ -329,6 +351,7 @@ public sealed unsafe class Renderer : IDisposable
         }
         Rlgl.DisableBackfaceCulling();
 
+        Pass(2);
         Rlgl.EnableColorBlend();
         Rlgl.SetBlendMode(BlendMode.Alpha);
         Rlgl.DisableDepthMask();
@@ -344,6 +367,7 @@ public sealed unsafe class Renderer : IDisposable
         }
 
         // --- 2. Snapshot for the water -------------------------------------------
+        Pass(3);
         Rlgl.DisableColorBlend();
         Rlgl.DisableDepthTest();
         Rlgl.EnableFramebuffer(_copyFbo);
@@ -355,6 +379,7 @@ public sealed unsafe class Renderer : IDisposable
         DrawFullscreen();
 
         // --- 3. Water ---------------------------------------------------------------
+        Pass(4);
         Rlgl.EnableFramebuffer(_sceneFbo);
         Rlgl.Viewport(0, 0, width, height);
         Rlgl.EnableDepthTest();
@@ -368,6 +393,7 @@ public sealed unsafe class Renderer : IDisposable
 
         // Territory borders: depth-tested so hills in front hide them, and after
         // the water so its surface doesn't wash out a border on the shore.
+        Pass(5);
         _overlay.Use();
         _overlay.Set("u_textured", 0);
         _overlay.Set("u_widePixels", BorderHalfWidthPixels);
@@ -381,6 +407,7 @@ public sealed unsafe class Renderer : IDisposable
         _overlay.Set("u_widePixels", 0f);
 
         // --- 4. Overlays ------------------------------------------------------------
+        Pass(6);
         Rlgl.DisableDepthTest();
         BuildHighlights(grid);
         _overlay.Use();
@@ -393,6 +420,7 @@ public sealed unsafe class Renderer : IDisposable
         Overlay.Clear();
 
         // --- 5. Tonemap to the window -----------------------------------------------
+        Pass(7);
         Rlgl.DisableFramebuffer();
         Rlgl.Viewport(0, 0, width, height);
         Rlgl.DisableColorBlend();
@@ -407,6 +435,7 @@ public sealed unsafe class Renderer : IDisposable
         Rlgl.SetBlendMode(BlendMode.Alpha);
         Rlgl.EnableDepthMask();
         Rlgl.EnableBackfaceCulling();
+        Timer?.End();
     }
 
     private void DrawWater(ShaderProgram program, List<HexGridChunk> chunks, Func<HexGridChunk, HexMesh> mesh)

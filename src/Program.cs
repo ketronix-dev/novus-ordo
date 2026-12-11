@@ -33,10 +33,10 @@ public static class Game
         Raylib.SetConfigFlags(ConfigFlags.ResizableWindow);
         Raylib.SetTraceLogLevel(TraceLogLevel.Warning);
         Raylib.InitWindow(1280, 720, "Novus Ordo");
-        Raylib.SetTargetFPS(60);
+        Raylib.SetTargetFPS(options.Uncapped || options.Benchmark ? 0 : 60);
         Raylib.SetExitKey(KeyboardKey.Null); // Escape closes dialogs instead
         Raylib.SetWindowMinSize(640, 400);
-        if (options.ShotPath == null)
+        if (options.ShotPath == null && !options.Benchmark) // those two keep a fixed 1280x720 window
         {
             // Borderless full screen, pixel for pixel. Under xwayland-satellite a desktop maximize
             // never resizes the X window (nor says so): a 1280x720 window was stretched, pixelated,
@@ -142,9 +142,17 @@ public static class Game
         editor.CellUnderCursor = () => hovered;
         gameUI.CellUnderCursor = () => hovered;
 
+        Benchmark bench = null;
+        if (options.Benchmark)
+        {
+            renderer.Timer = new GpuTimer(Renderer.TimedPasses);
+            bench = new Benchmark(grid, camera, renderer.Timer);
+        }
+
         int frame = 0;
         while (!Raylib.WindowShouldClose())
         {
+            bench?.BeginFrame();
             float dt = Raylib.GetFrameTime();
             if (Raylib.IsKeyPressed(KeyboardKey.F11))
             {
@@ -181,6 +189,7 @@ public static class Game
 
             Raylib.BeginDrawing();
             renderer.Render(grid, camera, (float)(Raylib.GetTime() % 3600.0));
+            renderer.Timer?.Begin(Renderer.UiPass);
             DrawLabels(grid, camera);
             zoneLabels.Draw(grid, camera);
             hud?.DrawWorld(camera);
@@ -201,6 +210,19 @@ public static class Game
             Ui.End();
             Ui.EndFrame();
 
+            if (bench != null)
+            {
+                Rlgl.DrawRenderBatchActive(); // the UI's GPU work happens at this flush
+                renderer.Timer.End();
+                bench.CpuDone(renderer.VisibleChunks);
+                Raylib.EndDrawing();
+                if (!bench.EndFrame())
+                {
+                    break;
+                }
+                continue;
+            }
+
             frame++;
             if (options.ShotPath != null && frame == options.ShotFrames)
             {
@@ -219,6 +241,7 @@ public static class Game
         {
             chunk.Release();
         }
+        renderer.Timer?.Dispose();
         renderer.Dispose();
         hud?.Unload();
         Ui.UnloadFonts();
@@ -275,6 +298,10 @@ public sealed class Options
     public bool Check;
     /// <summary>--check passes with at most this many interior open edges / face-down triangles (the known baseline).</summary>
     public int MaxOpen, MaxFaceDown;
+    /// <summary>No 60 FPS cap.</summary>
+    public bool Uncapped;
+    /// <summary>Measure fixed camera views uncapped in a 1280x720 window, print the numbers, quit.</summary>
+    public bool Benchmark;
     /// <summary>Save a screenshot to this path after <see cref="ShotFrames"/> frames, then exit.</summary>
     public string ShotPath;
     public int ShotFrames = 90;
@@ -297,6 +324,8 @@ public sealed class Options
             {
                 case "--check": o.Check = true; break;
                 case "--max-open": o.MaxOpen = int.Parse(Next()); break;
+                case "--uncapped": o.Uncapped = true; break;
+                case "--benchmark": o.Benchmark = true; break;
                 case "--max-facedown": o.MaxFaceDown = int.Parse(Next()); break;
                 case "--shot": o.ShotPath = Next(); break;
                 case "--frames":
