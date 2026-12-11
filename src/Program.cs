@@ -72,7 +72,7 @@ public static class Game
             camera.EdgeScrollEnabled = false; // wherever the real pointer sits, the shot stays put
         }
 
-        var renderer = new Renderer { WaterQuality = options.WaterQuality };
+        var renderer = new Renderer { WaterQuality = options.WaterQuality, Fxaa = !options.Off.Contains("fxaa") };
         var newMapMenu = new NewMapMenu(editor);
         var saveLoadMenu = new SaveLoadMenu(editor);
         var tooltip = new HexCellTooltip();
@@ -317,6 +317,8 @@ public sealed class Options
     public bool Uncapped;
     /// <summary>Water quality profile: 0 low, 1 medium, 2 high (<c>--water</c>, see Renderer.WaterQuality).</summary>
     public int WaterQuality = 2;
+    /// <summary>Effects turned off (<c>--off fxaa</c>), to see or time what each costs.</summary>
+    public string[] Off = Array.Empty<string>();
     /// <summary>Measure fixed camera views uncapped in a 1280x720 window, print the numbers, quit.</summary>
     public bool Benchmark;
     /// <summary>Save a screenshot to this path after <see cref="ShotFrames"/> frames, then exit.</summary>
@@ -350,6 +352,13 @@ public sealed class Options
                     if (o.WaterQuality < 0)
                     {
                         throw new ArgumentException("--water is low, medium or high");
+                    }
+                    break;
+                case "--off":
+                    o.Off = Next().Split(',');
+                    if (System.Linq.Enumerable.FirstOrDefault(System.Linq.Enumerable.Except(o.Off, new[] { "fxaa" })) is string unknown)
+                    {
+                        throw new ArgumentException($"--off takes a comma list of: fxaa (not {unknown})");
                     }
                     break;
                 case "--benchmark": o.Benchmark = true; break;

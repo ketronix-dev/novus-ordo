@@ -25,6 +25,7 @@ dotnet run -- --shot shots/b.png --focus 27,16 --zoom 0.85 # centred on a cell (
 dotnet run -- --uncapped                   # no 60 FPS cap
 dotnet run -- --water low                  # low: sky reflection, no caustics; medium: shorter reflection march (default high)
 dotnet run -- --benchmark [--seed N --size WxH]   # fixed views, uncapped, 1280x720: print frame and GPU-pass times
+dotnet run -- --off fxaa                   # turn effects off (comma list), to see or time what each costs
 ```
 
 `--benchmark` renders four views (the start view, zoomed all the way out,
@@ -286,7 +287,9 @@ log` on `src/HexMapGenerator.cs` shows the pattern.
    the noise's finite differences baked per wave layer
    (`HexMetrics.BuildWaveSlopeData`); change its scales or steps in both.
 4. Overlays, without depth test: path highlights and the hover outline.
-5. Filmic tonemap to the window. The 2D UI is then drawn by raylib.
+5. Filmic tonemap, into an RGBA8 target.
+6. FXAA (`fxaa.fs`) to the window. The 2D UI is then drawn by raylib, so
+   it is never blurred. `--off fxaa` tonemaps straight to the window.
 
 Lighting is one sun plus flat ambient. There are no shadows.
 

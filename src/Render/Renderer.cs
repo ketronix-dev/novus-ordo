@@ -14,7 +14,8 @@ namespace NovusOrdo;
 ///    then rivers over them (blended, depth-tested, no depth writes).
 /// 4. Overlays drawn over everything without depth: path highlights and the
 ///    hover outline.
-/// 5. Filmic tonemap to the window; 2D UI is drawn after by the caller.
+/// 5. Filmic tonemap (to an LDR target when FXAA is on).
+/// 6. FXAA to the window; 2D UI is drawn after by the caller.
 ///
 /// Lighting is a single sun plus flat ambient, matching the original scene:
 /// light along -(-0.3687, 0.7660, 0.5265), colour (1, 0.96, 0.9), ambient
@@ -35,7 +36,7 @@ public sealed unsafe class Renderer : IDisposable
     private static readonly ColorF UnitColor = new(0f, 0f, 1f);
 
     private readonly ShaderProgram _terrain, _road, _water, _shore, _estuary, _river, _lit;
-    private readonly ShaderProgram _sceneCopy, _tonemap, _overlay;
+    private readonly ShaderProgram _sceneCopy, _tonemap, _overlay, _fxaa;
     private readonly ShaderProgram[] _sceneShaders;
 
     private readonly uint _terrain0, _terrain1, _noise, _waveSlopeA, _waveSlopeB, _gridCoordinates;
@@ -51,6 +52,7 @@ public sealed unsafe class Renderer : IDisposable
     private int _width, _height;
     private uint _sceneFbo, _sceneColor, _sceneDepth;
     private uint _copyFbo, _screenColor, _depthCopy;
+    private uint _ldrFbo, _ldrColor; // the tonemapped frame, for FXAA
 
     public OverlayBatch Overlay { get; } = new();
 
@@ -69,8 +71,11 @@ public sealed unsafe class Renderer : IDisposable
     private uint _offshore;
     private int _offshoreVersion = -1;
     private Vector4 _offshoreRect;
-    public static readonly string[] TimedPasses = { "terrain", "features", "roads", "copy", "water", "borders", "overlay", "tonemap", "ui" };
-    public const int UiPass = 8;
+    public static readonly string[] TimedPasses = { "terrain", "features", "roads", "copy", "water", "borders", "overlay", "tonemap", "fxaa", "ui" };
+    public const int UiPass = 9;
+
+    /// <summary>Anti-alias the tonemapped frame (fxaa.fs) before the UI goes on (<c>--off fxaa</c> skips it).</summary>
+    public bool Fxaa = true;
     public int VisibleChunks { get; private set; }
 
     private void Pass(int pass)
@@ -102,6 +107,7 @@ public sealed unsafe class Renderer : IDisposable
         _lit = new ShaderProgram("lit.vs", "lit.fs");
         _sceneCopy = new ShaderProgram("fullscreen.vs", "scenecopy.fs");
         _tonemap = new ShaderProgram("fullscreen.vs", "tonemap.fs");
+        _fxaa = new ShaderProgram("fullscreen.vs", "fxaa.fs");
         _overlay = new ShaderProgram("overlay.vs", "overlay.fs");
         _sceneShaders = new[] { _terrain, _road, _water, _shore, _estuary, _river, _lit, _overlay };
 
@@ -205,6 +211,15 @@ public sealed unsafe class Renderer : IDisposable
         }
         SetFilter(_screenColor, GlLinear, GlLinear);
         SetFilter(_depthCopy, GlNearest, GlNearest);
+
+        _ldrFbo = Rlgl.LoadFramebuffer();
+        _ldrColor = Rlgl.LoadTexture(null, width, height, PixelFormat.UncompressedR8G8B8A8, 1);
+        Rlgl.FramebufferAttach(_ldrFbo, _ldrColor, FramebufferAttachType.ColorChannel0, FramebufferAttachTextureType.Texture2D, 0);
+        if (!Rlgl.FramebufferComplete(_ldrFbo))
+        {
+            throw new InvalidOperationException("Tonemap framebuffer is incomplete.");
+        }
+        SetFilter(_ldrColor, GlLinear, GlLinear);
     }
 
     private static void SetFilter(uint id, int min, int mag)
@@ -217,21 +232,21 @@ public sealed unsafe class Renderer : IDisposable
 
     private void ReleaseTargets()
     {
-        foreach (uint fbo in new[] { _sceneFbo, _copyFbo })
+        foreach (uint fbo in new[] { _sceneFbo, _copyFbo, _ldrFbo })
         {
             if (fbo != 0)
             {
                 Rlgl.UnloadFramebuffer(fbo);
             }
         }
-        foreach (uint tex in new[] { _sceneColor, _sceneDepth, _screenColor, _depthCopy })
+        foreach (uint tex in new[] { _sceneColor, _sceneDepth, _screenColor, _depthCopy, _ldrColor })
         {
             if (tex != 0)
             {
                 Rlgl.UnloadTexture(tex);
             }
         }
-        _sceneFbo = _copyFbo = _sceneColor = _sceneDepth = _screenColor = _depthCopy = 0;
+        _sceneFbo = _copyFbo = _sceneColor = _sceneDepth = _screenColor = _depthCopy = _ldrFbo = _ldrColor = 0;
     }
 
     private void UploadCellData(HexCellShaderData data)
@@ -460,12 +475,30 @@ public sealed unsafe class Renderer : IDisposable
 
         // --- 5. Tonemap to the window -----------------------------------------------
         Pass(7);
-        Rlgl.DisableFramebuffer();
+        if (Fxaa)
+        {
+            Rlgl.EnableFramebuffer(_ldrFbo);
+        }
+        else
+        {
+            Rlgl.DisableFramebuffer();
+        }
         Rlgl.Viewport(0, 0, width, height);
         Rlgl.DisableColorBlend();
         _tonemap.Use();
         _tonemap.Texture("u_hdr", _sceneColor);
         DrawFullscreen();
+
+        // --- 6. FXAA to the window ----------------------------------------------------
+        Pass(8);
+        if (Fxaa)
+        {
+            Rlgl.DisableFramebuffer();
+            _fxaa.Use();
+            _fxaa.Texture("u_ldr", _ldrColor);
+            _fxaa.Set("u_texel", new Vector2(1f / width, 1f / height));
+            DrawFullscreen();
+        }
 
         // Hand raylib back the state its 2D batch expects.
         Rlgl.ActiveTextureSlot(0);
