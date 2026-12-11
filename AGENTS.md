@@ -17,7 +17,7 @@ such as triangulation or terracing.
 dotnet build
 dotnet run                                 # fly-around camera over the startup map
 dotnet run -- --edit                       # editor panel, painting, units, fog of war
-dotnet run -- --seed 1234 --size 80x60     # specific generated map (size: multiples of 5)
+dotnet run -- --seed 1234 --size 80x60     # specific generated map (size: multiples of 5, at least 15x15)
 dotnet run -- --wrap                       # wrapping map
 dotnet run -- --check [--seed N] [--wrap]  # headless mesh-integrity check, exit 1 if broken
 dotnet run -- --shot shots/a.png --frames 60 --zoom 0.5   # render N frames, save PNG, quit

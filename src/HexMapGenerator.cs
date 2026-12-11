@@ -293,6 +293,9 @@ public sealed class HexMapGenerator
         new(0, 0), new(1, 0), new(1, 1), new(1, 3),
     };
 
+    /// <summary>Smallest side the generator handles: at 10 cells no mountain sector fits and it fails.</summary>
+    public const int MinSize = 15;
+
     public void GenerateMap(int x, int z)
     {
         GenerateMap(x, z, Grid?.Wrapping ?? false);
@@ -315,8 +318,16 @@ public sealed class HexMapGenerator
         }
         _rng.Seed = (ulong)Seed;
 
+        if (x < MinSize || z < MinSize)
+        {
+            Console.Error.WriteLine($"Maps smaller than {MinSize}x{MinSize} can't be generated.");
+            return;
+        }
+        if (!Grid.CreateMap(x, z, wrapping))
+        {
+            return; // CreateMap said why; the old map stays
+        }
         _cellCount = x * z;
-        Grid.CreateMap(x, z, wrapping);
         _searchFrontier ??= new HexCellPriorityQueue();
 
         for (int i = 0; i < _cellCount; i++)

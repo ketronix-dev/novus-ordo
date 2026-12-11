@@ -6,7 +6,16 @@ public static class Program
 {
     public static int Main(string[] args)
     {
-        var options = Options.Parse(args);
+        Options options;
+        try
+        {
+            options = Options.Parse(args);
+        }
+        catch (Exception e) when (e is ArgumentException or FormatException or OverflowException)
+        {
+            Console.Error.WriteLine(e.Message);
+            return 2;
+        }
         if (options.Check)
         {
             return MeshCheck.Run(options.SizeX, options.SizeZ, options.Seed, options.Wrap);
@@ -284,15 +293,26 @@ public sealed class Options
             {
                 case "--check": o.Check = true; break;
                 case "--shot": o.ShotPath = Next(); break;
-                case "--frames": o.ShotFrames = int.Parse(Next()); break;
+                case "--frames":
+                    o.ShotFrames = int.Parse(Next());
+                    if (o.ShotFrames < 1)
+                    {
+                        throw new ArgumentException("--frames must be at least 1");
+                    }
+                    break;
                 case "--seed": o.Seed = int.Parse(Next()); break;
                 case "--wrap": o.Wrap = true; break;
                 case "--edit": o.Edit = true; break;
                 case "--zoom": o.Zoom = float.Parse(Next(), System.Globalization.CultureInfo.InvariantCulture); break;
                 case "--size":
                     string[] parts = Next().Split('x');
-                    o.SizeX = int.Parse(parts[0]);
-                    o.SizeZ = int.Parse(parts[1]);
+                    if (parts.Length != 2 || !int.TryParse(parts[0], out o.SizeX) || !int.TryParse(parts[1], out o.SizeZ) ||
+                        o.SizeX < HexMapGenerator.MinSize || o.SizeZ < HexMapGenerator.MinSize ||
+                        o.SizeX % HexMetrics.ChunkSizeX != 0 || o.SizeZ % HexMetrics.ChunkSizeZ != 0)
+                    {
+                        throw new ArgumentException(
+                            $"--size is WIDTHxHEIGHT, both multiples of 5 and at least {HexMapGenerator.MinSize}, e.g. 80x60");
+                    }
                     break;
                 default: throw new ArgumentException($"Unknown option {a}");
             }
