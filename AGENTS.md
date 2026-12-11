@@ -275,7 +275,10 @@ log` on `src/HexMapGenerator.cs` shows the pattern.
    depth (`WaterMaterial.shelf`) from `HexGrid.OffshoreData`, a blurred
    world-space distance-from-land field rebuilt when land and water change
    (`Offshore()` in `water.glsl`). The sea absorbs per channel (after
-   Clearwater, MIT); lakes keep their own formula. `WaveNormal` reads
+   Clearwater, MIT); lakes keep their own formula. The sea's surface is
+   twelve analytic wind waves (`WindWaveSlope`) whose crests scatter
+   turquoise (`SeaScatter`); lakes keep the noise surface
+   (`LakeSurfaceNormal`). `WaveNormal` reads
    the noise's finite differences baked per wave layer
    (`HexMetrics.BuildWaveSlopeData`); change its scales or steps in both.
 4. Overlays, without depth test: path highlights and the hover outline.

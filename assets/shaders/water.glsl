@@ -92,6 +92,10 @@ WaterMaterial MixMaterial(WaterMaterial a, WaterMaterial b, float t) {
 		mix(a.shelf, b.shelf, t));
 }
 
+// How far above its mean the long waves lift the surface here, about -0.3..0.6;
+// set by OceanSurfaceNormal on the sea (0 on lakes) for SeaScatter's crests.
+float g_seaCrest = 0.0;
+
 // 0 for the sea, 1 for a lake: water standing a level (3 units) or more above
 // the sea's surface.
 float LakeFactor() {
@@ -218,7 +222,8 @@ vec3 SeaBody(vec3 bed, vec3 shallow, vec3 deep, float absorbed) {
 // on different curves step against each other along the edge they share.
 float SeaFresnel(vec3 normal, vec3 view) {
 	// Scaled below physical: at full strength the sky glare washed the sea out.
-	const float REFLECTION = 0.55;
+	// The sea, darker since its shelf depth, takes nearly the physical amount.
+	float REFLECTION = mix(0.9, 0.55, LakeFactor());
 	return REFLECTION * (0.02 + 0.98 * pow(1.0 - clamp(dot(normal, view), 0.0, 1.0), 5.0));
 }
 
@@ -308,7 +313,13 @@ vec3 FoamLit(vec3 foam, vec3 worldNormal) {
 vec3 SeaScatter(vec3 shallow, vec3 normal, vec3 view, float absorbed) {
 	const vec3 SUN = vec3(0.3, 0.8, 0.4);
 	float toward = max(0.0, dot(view, -(normal + SUN * 0.4)));
-	return shallow * 0.22 * pow(toward, 3.0) * (1.0 - absorbed * 0.6);
+	vec3 lake = shallow * 0.22 * pow(toward, 3.0) * (1.0 - absorbed * 0.6);
+	// Sea crests: sunlight through the thin water at the top of a wave comes
+	// out turquoise, most of all looking towards the sun (after Sea of
+	// Thieves' wave scattering). Zero on lakes, whose g_seaCrest stays 0.
+	const vec3 CREST = vec3(0.020, 0.150, 0.130);
+	float against = pow(max(0.0, dot(view, -u_lightDir)), 4.0);
+	return lake + CREST * WaterIncident() * max(g_seaCrest, 0.0) * (0.25 + 1.5 * against);
 }
 
 // Multi-octave height field. Three layers drifting on different headings, so the
@@ -543,6 +554,7 @@ vec2 WindWaveSlope(vec2 p, float t, float footprint) {
 	const float G = 7.0;        // world units / s^2: a 10-unit wave takes ~3 s
 	const float STEEP = 0.16;   // slope amplitude of each wave
 	vec2 slope = vec2(0.0);
+	g_seaCrest = 0.0;
 	float lambda = 26.0;
 	for (int i = 0; i < 12; i++) {
 		float h = fract(sin(float(i) * 12.9898 + 4.1) * 43758.5453);
@@ -552,7 +564,9 @@ vec2 WindWaveSlope(vec2 p, float t, float footprint) {
 		float k = 6.2831853 / lambda;
 		float phase = k * dot(d, p) - sqrt(G * k) * t + h * 6.2831853;
 		float fade = 1.0 - smoothstep(0.4, 0.9, k * footprint / 3.1415927);
-		slope += d * (STEEP * cos(phase) * exp(sin(phase) - 1.0) * fade);
+		float profile = exp(sin(phase) - 1.0);
+		slope += d * (STEEP * cos(phase) * profile * fade);
+		g_seaCrest += (profile - 0.466) * fade * smoothstep(2.5, 5.0, lambda) * (1.0 - smoothstep(9.0, 16.0, lambda));
 		lambda *= 0.8;
 	}
 	return slope;
@@ -586,6 +600,7 @@ vec3 OceanSurfaceNormal(vec2 worldXZ, sampler2D noiseTex, float t, float strengt
 		+ texture(u_waveSlopeA, worldXZ * (2.5 * TILING_SCALE) + vec2(t * 0.025, t * 0.015)).rg * (0.25 / 0.7)
 		+ texture(u_waveSlopeB, ripple_uv).ba * 1.2;
 	vec3 sea = normalize(vec3(slope.x * strength, 1.0, slope.y * strength));
+	g_seaCrest *= 1.0 - lakeness;
 	return normalize(mix(sea, lake, lakeness));
 }
 
@@ -602,7 +617,8 @@ vec4 WaterOutput(vec3 radiance, vec3 n, float specular, float roughness, float a
 	// reaches 1 looking toward the sun whatever `specular` is, so the sun glitter
 	// burned white blotches into the sea.
 	// Compressed softly so the sparkle keeps its shape instead of clipping flat.
-	const float GLINT_MAX = 0.5;
+	// The sea, darker and under wind, takes a brighter glitter path.
+	float glintMax = mix(1.6, 0.5, LakeFactor());
 	vec3 glint = Shade(vec3(0.0), n, v_worldPos, specular, roughness, 1.0);
-	return vec4(ResourceView(radiance + glint / (1.0 + glint) * GLINT_MAX, v_resource), alpha);
+	return vec4(ResourceView(radiance + glint / (1.0 + glint) * glintMax, v_resource), alpha);
 }
