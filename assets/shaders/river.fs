@@ -80,7 +80,7 @@ void main() {
 
 	float depth_fade_here = mix(DEPTH_FADE, sea.depthFade, sea_blend);
 	float min_absorption_here = mix(MIN_ABSORPTION, sea.minAbsorption, sea_blend);
-	float absorbed = 1.0 - exp(-thickness / max(0.01, depth_fade_here));
+	float absorbed = 1.0 - exp(-(thickness + sea.shelf * Offshore() * sea_blend) / max(0.01, depth_fade_here));
 	absorbed = mix(min_absorption_here, 1.0, absorbed);
 
 	vec3 bed = textureLod(u_sceneColor, refract_uv, 0.0).rgb;

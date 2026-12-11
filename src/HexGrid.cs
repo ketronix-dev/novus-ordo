@@ -504,6 +504,139 @@ public sealed class HexGrid
         SeaSurfaceY = (level + HexMetrics.WaterElevationOffset) * HexMetrics.ElevationStep;
     }
 
+    /// <summary>
+    /// World-space distance from land, in world units, over the whole map (R16F
+    /// texels about 2.5 units apart, blurred): water.glsl's Offshore() reads it
+    /// to deepen the open sea, whose cells are all one step deep like the
+    /// coast's. Outside a non-wrapping map counts as open sea; on a wrapping map
+    /// the field repeats in X at exactly the map width. Rebuilt with the meshes,
+    /// GL-free; <see cref="OffshoreVersion"/> tells the renderer to re-upload.
+    /// </summary>
+    public Half[] OffshoreData { get; private set; } = Array.Empty<Half>();
+    public int OffshoreWidth { get; private set; }
+    public int OffshoreHeight { get; private set; }
+    /// <summary>World X and Z of the field's first texel corner, and the field's world width and height.</summary>
+    public Vector4 OffshoreRect { get; private set; }
+    public int OffshoreVersion { get; private set; }
+
+    private bool[] _offshoreLand = Array.Empty<bool>();
+    private bool _offshoreWrapping;
+
+    private void BuildOffshoreField()
+    {
+        // ~160 ms: skip it unless land and water moved (most edits paint terrain or features).
+        var land = new bool[_cells.Length];
+        for (int i = 0; i < land.Length; i++)
+        {
+            land[i] = !_cells[i].IsUnderwater;
+        }
+        if (land.AsSpan().SequenceEqual(_offshoreLand) && Wrapping == _offshoreWrapping)
+        {
+            return;
+        }
+        _offshoreLand = land;
+        _offshoreWrapping = Wrapping;
+        const float texel = 2.5f;
+        float originX = Wrapping ? 0f : -HexMetrics.InnerDiameter;
+        float width = Wrapping ? _cellCountX * HexMetrics.InnerDiameter : (_cellCountX + 2f) * HexMetrics.InnerDiameter;
+        float originZ = -2f * HexMetrics.OuterRadius;
+        float height = (_cellCountZ * 1.5f + 4f) * HexMetrics.OuterRadius;
+        int w = Math.Max(1, (int)MathF.Round(width / texel)), h = Math.Max(1, (int)MathF.Round(height / texel));
+        float sx = width / w, sz = height / h;
+        float wrapWidth = _cellCountX * HexMetrics.InnerDiameter;
+
+        // Chamfer distance in texels (1 straight, 1.414 diagonal) from every land texel.
+        var d = new float[w * h];
+        System.Threading.Tasks.Parallel.For(0, h, z =>
+        {
+            for (int x = 0; x < w; x++)
+            {
+                var p = new Vector3(originX + (x + 0.5f) * sx, 0f, originZ + (z + 0.5f) * sz);
+                if (Wrapping)
+                {
+                    p.X = Mathf.PosMod(p.X, wrapWidth);
+                }
+                HexCell cell = GetCell(p);
+                d[z * w + x] = cell != null && !cell.IsUnderwater ? 0f : 1e6f;
+            }
+        });
+        int X(int x) => Wrapping ? Mathf.PosMod(x, w) : x;
+        float At(int x, int z) => z < 0 || z >= h || (!Wrapping && (x < 0 || x >= w)) ? 1e6f : d[z * w + X(x)];
+        const float diag = 1.41421356f;
+        // A wrapping field needs a second round for distances that cross the seam.
+        for (int round = 0; round < (Wrapping ? 2 : 1); round++)
+        {
+            for (int z = 0; z < h; z++)
+            {
+                for (int x = 0; x < w; x++)
+                {
+                    float v = d[z * w + x];
+                    v = MathF.Min(v, At(x - 1, z) + 1f);
+                    v = MathF.Min(v, At(x - 1, z - 1) + diag);
+                    v = MathF.Min(v, At(x, z - 1) + 1f);
+                    v = MathF.Min(v, At(x + 1, z - 1) + diag);
+                    d[z * w + x] = v;
+                }
+            }
+            for (int z = h - 1; z >= 0; z--)
+            {
+                for (int x = w - 1; x >= 0; x--)
+                {
+                    float v = d[z * w + x];
+                    v = MathF.Min(v, At(x + 1, z) + 1f);
+                    v = MathF.Min(v, At(x + 1, z + 1) + diag);
+                    v = MathF.Min(v, At(x, z + 1) + 1f);
+                    v = MathF.Min(v, At(x - 1, z + 1) + diag);
+                    d[z * w + x] = v;
+                }
+            }
+        }
+
+        // Box blur, radius 3 texels, twice each way: the chamfer's octagons and the
+        // hex outlines of the coast melt into a smooth shelf.
+        var tmp = new float[w * h];
+        for (int pass = 0; pass < 2; pass++)
+        {
+            for (int z = 0; z < h; z++)
+            {
+                for (int x = 0; x < w; x++)
+                {
+                    float sum = 0f;
+                    for (int k = -3; k <= 3; k++)
+                    {
+                        int xx = Wrapping ? Mathf.PosMod(x + k, w) : Math.Clamp(x + k, 0, w - 1);
+                        sum += MathF.Min(d[z * w + xx], 400f);
+                    }
+                    tmp[z * w + x] = sum / 7f;
+                }
+            }
+            for (int z = 0; z < h; z++)
+            {
+                for (int x = 0; x < w; x++)
+                {
+                    float sum = 0f;
+                    for (int k = -3; k <= 3; k++)
+                    {
+                        sum += tmp[Math.Clamp(z + k, 0, h - 1) * w + x];
+                    }
+                    d[z * w + x] = sum / 7f;
+                }
+            }
+        }
+
+        var data = new Half[w * h];
+        float texelWorld = (sx + sz) * 0.5f;
+        for (int i = 0; i < data.Length; i++)
+        {
+            data[i] = (Half)(d[i] * texelWorld);
+        }
+        OffshoreData = data;
+        OffshoreWidth = w;
+        OffshoreHeight = h;
+        OffshoreRect = new Vector4(originX, originZ, width, height);
+        OffshoreVersion++;
+    }
+
     public void Update(float delta)
     {
         _cellShaderData.Update(delta);
@@ -523,6 +656,7 @@ public sealed class HexGrid
             System.Threading.Tasks.Parallel.ForEach(_chunks, chunk => chunk.Update());
             StitchTerrainSeams();
             FindSeaLevel();
+            BuildOffshoreField();
         }
         foreach (HexGridChunk chunk in _chunks)
         {

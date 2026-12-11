@@ -29,7 +29,7 @@ void main() {
 	// Beer-Lambert: how much of the floor survives the trip up, measured down
 	// the water column rather than along the view ray.
 	float thickness = WaterThickness(u_sceneDepth, refract_uv, u_invProj, u_invView, v_worldPos.y);
-	float absorbed = 1.0 - exp(-thickness / max(0.01, m.depthFade));
+	float absorbed = 1.0 - exp(-(thickness + m.shelf * Offshore()) / max(0.01, m.depthFade));
 	absorbed = mix(m.minAbsorption, 1.0, absorbed);
 
 	vec3 seabed = textureLod(u_sceneColor, refract_uv, 0.0).rgb;

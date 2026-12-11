@@ -66,6 +66,9 @@ public sealed unsafe class Renderer : IDisposable
     public int WaterQuality = 2;
 
     private float _seaSurfaceY;
+    private uint _offshore;
+    private int _offshoreVersion = -1;
+    private Vector4 _offshoreRect;
     public static readonly string[] TimedPasses = { "terrain", "features", "roads", "copy", "water", "borders", "overlay", "tonemap", "ui" };
     public const int UiPass = 8;
     public int VisibleChunks { get; private set; }
@@ -284,6 +287,7 @@ public sealed unsafe class Renderer : IDisposable
     public void Render(HexGrid grid, HexMapCamera camera, float time)
     {
         _seaSurfaceY = grid.SeaSurfaceY;
+        UploadOffshore(grid);
         int width = Raylib.GetRenderWidth(), height = Raylib.GetRenderHeight();
         if (width <= 0 || height <= 0)
         {
@@ -473,6 +477,29 @@ public sealed unsafe class Renderer : IDisposable
         Timer?.End();
     }
 
+    /// <summary>Re-upload the grid's distance-from-land field after it was rebuilt.</summary>
+    private void UploadOffshore(HexGrid grid)
+    {
+        if (grid.OffshoreVersion == _offshoreVersion || grid.OffshoreData.Length == 0)
+        {
+            return;
+        }
+        _offshoreVersion = grid.OffshoreVersion;
+        if (_offshore != 0)
+        {
+            Rlgl.UnloadTexture(_offshore);
+        }
+        fixed (Half* p = grid.OffshoreData)
+        {
+            _offshore = Rlgl.LoadTexture(p, grid.OffshoreWidth, grid.OffshoreHeight, PixelFormat.UncompressedR16, 1);
+        }
+        Rlgl.TextureParameters(_offshore, GlMinFilter, GlLinear);
+        Rlgl.TextureParameters(_offshore, GlMagFilter, GlLinear);
+        Rlgl.TextureParameters(_offshore, GlTextureWrapS, grid.Wrapping ? GlRepeat : GlClampToEdge);
+        Rlgl.TextureParameters(_offshore, GlTextureWrapT, GlClampToEdge);
+        _offshoreRect = grid.OffshoreRect;
+    }
+
     private void DrawWater(ShaderProgram program, List<HexGridChunk> chunks, Func<HexGridChunk, HexMesh> mesh)
     {
         program.Use();
@@ -486,6 +513,8 @@ public sealed unsafe class Renderer : IDisposable
         program.Set("u_normalOffset", 0f);
         program.Set("u_waterQuality", WaterQuality);
         program.Set("u_seaSurfaceY", _seaSurfaceY);
+        program.Texture("u_offshore", _offshore);
+        program.Set("u_offshoreRect", _offshoreRect);
         foreach (HexGridChunk chunk in chunks)
         {
             program.Set("u_offset", new Vector3(chunk.OffsetX, 0f, 0f));
@@ -559,7 +588,7 @@ public sealed unsafe class Renderer : IDisposable
     public void Dispose()
     {
         ReleaseTargets();
-        foreach (uint tex in new[] { _terrain0, _terrain1, _noise, _waveSlopeA, _waveSlopeB, _gridCoordinates, _cellData, _resourceData })
+        foreach (uint tex in new[] { _terrain0, _terrain1, _noise, _waveSlopeA, _waveSlopeB, _gridCoordinates, _cellData, _resourceData, _offshore })
         {
             if (tex != 0)
             {

@@ -59,13 +59,17 @@ struct WaterMaterial {
 	float causticStrength;
 	// Floor on absorption (0.10 = transparent shallow water revealing seabed).
 	float minAbsorption;
+	// Extra water, in world units, the open sea is given far from land
+	// (Offshore()): every generated sea cell is one step deep, the coast's
+	// too, so without it the open ocean shows its floor like a beach does.
+	float shelf;
 };
 
 const WaterMaterial SEA = WaterMaterial(
 	vec3(0.0134, 0.2330, 0.3185), // sRGB (0.12, 0.52, 0.60)
 	vec3(0.0039, 0.0397, 0.1473), // sRGB (0.05, 0.22, 0.42)
 	vec3(0.9114, 0.9551, 1.0),    // sRGB (0.96, 0.98, 1.0)
-	3.0, 0.45, 0.014, 0.26, 0.2, 0.10);
+	3.0, 0.45, 0.014, 0.26, 0.2, 0.10, 9.0);
 
 // A lake: freshwater standing above the sea, calmer and clearer, a step
 // greener. Same depth fade, foam and contact distance as the sea, since a
@@ -74,7 +78,7 @@ const WaterMaterial LAKE = WaterMaterial(
 	vec3(0.0220, 0.2738, 0.2957), // sRGB (0.16, 0.56, 0.58)
 	vec3(0.0039, 0.0637, 0.1329), // sRGB (0.05, 0.28, 0.40)
 	vec3(0.9114, 0.9551, 1.0),
-	3.0, 0.25, 0.010, 0.26, 0.25, 0.08);
+	3.0, 0.25, 0.010, 0.26, 0.25, 0.08, 0.0);
 
 // Water surface height of the sea (HexGrid.SeaSurfaceY).
 uniform float u_seaSurfaceY;
@@ -84,7 +88,25 @@ WaterMaterial MixMaterial(WaterMaterial a, WaterMaterial b, float t) {
 		mix(a.shallow, b.shallow, t), mix(a.deep, b.deep, t), mix(a.foam, b.foam, t),
 		mix(a.depthFade, b.depthFade, t), mix(a.waveStrength, b.waveStrength, t),
 		mix(a.refraction, b.refraction, t), mix(a.foamDistance, b.foamDistance, t),
-		mix(a.causticStrength, b.causticStrength, t), mix(a.minAbsorption, b.minAbsorption, t));
+		mix(a.causticStrength, b.causticStrength, t), mix(a.minAbsorption, b.minAbsorption, t),
+		mix(a.shelf, b.shelf, t));
+}
+
+// 0 for the sea, 1 for a lake: water standing a level (3 units) or more above
+// the sea's surface.
+float LakeFactor() {
+	return smoothstep(1.0, 2.0, v_worldPos.y - u_seaSurfaceY);
+}
+
+// Distance from land (HexGrid.OffshoreData, world units), and the rect it covers.
+uniform sampler2D u_offshore;
+uniform vec4 u_offshoreRect;
+
+// 0 along the coast, 1 on the open sea from about three cells out; 0 on lakes.
+// Read by world position, so every water mesh agrees on a shared edge.
+float Offshore() {
+	float d = texture(u_offshore, (v_worldPos.xz - u_offshoreRect.xy) / u_offshoreRect.zw).r;
+	return smoothstep(4.0, 55.0, d) * (1.0 - LakeFactor());
 }
 
 // The material of the standing water at this fragment: lake where the surface
@@ -92,7 +114,7 @@ WaterMaterial MixMaterial(WaterMaterial a, WaterMaterial b, float t) {
 // flat and every mesh of one body sits at its level, so sea, shore, estuary
 // and a river's mouth all pick the same material at a shared edge.
 WaterMaterial StandingWater() {
-	return MixMaterial(SEA, LAKE, smoothstep(1.0, 2.0, v_worldPos.y - u_seaSurfaceY));
+	return MixMaterial(SEA, LAKE, LakeFactor());
 }
 
 // --- Stylisation ------------------------------------------------------------
@@ -171,9 +193,24 @@ vec3 WaterTransmittance(vec3 tint, float absorbed) {
 // Beer-Lambert in spirit: what reaches the eye from the bed is the bed's own
 // light tinted by the water it climbed through, and what replaces it as the
 // column thickens is the water's own scattered colour.
+//
+// The sea (not lakes) absorbs per channel instead, after Clearwater (Lumaris,
+// MIT): red goes first, then blue, then green, so the bed fades through
+// turquoise in the shallows while the open sea, given its shelf depth, closes
+// over into the deep colour. Its coefficients are per metre; a world unit is
+// taken as 1.5 m and the light crosses the column twice.
 vec3 SeaBody(vec3 bed, vec3 shallow, vec3 deep, float absorbed) {
 	vec3 tint = mix(shallow, deep, absorbed);
-	return mix(bed * WaterTransmittance(tint, absorbed), tint * WaterIncident(), absorbed);
+	vec3 lake = mix(bed * WaterTransmittance(tint, absorbed), tint * WaterIncident(), absorbed);
+	float lakeness = LakeFactor();
+	if (lakeness >= 1.0) {
+		return lake; // exactly as before for lakes; mix() at 1 may round
+	}
+	const vec3 SIG_T = vec3(0.40, 0.074, 0.088) + vec3(0.028, 0.052, 0.068);
+	float column = -log(max(1.0 - absorbed, 1e-3)) * 3.0; // the column `absorbed` stands for
+	vec3 through = exp(-SIG_T * column * 3.0);
+	vec3 sea = bed * through + tint * WaterIncident() * (1.0 - through);
+	return mix(sea, lake, lakeness);
 }
 
 // Schlick: near-transparent looking straight down, near-mirror at a grazing
@@ -472,8 +509,9 @@ float Caustics(vec2 worldXZ, float depthBelow, sampler2D noiseTex, float t) {
 	vec2 uv2 = worldXZ * (4.1 * TILING_SCALE) + vec2(-t * 0.028, t * 0.045);
 	float web = min(texture(noiseTex, uv1).r, texture(noiseTex, uv2).g);
 	web = smoothstep(0.34, 0.60, web);
-	// Brightest just under the surface, fading as the floor drops away.
-	return clamp(web * exp(-depthBelow * 0.8), 0.0, 1.0);
+	// Brightest just under the surface, fading as the floor drops away, and
+	// gone out on the open sea, whose floor the shelf depth hides.
+	return clamp(web * exp(-depthBelow * 0.8), 0.0, 1.0) * (1.0 - Offshore());
 }
 
 // River surface flow helper.
