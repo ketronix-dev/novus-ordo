@@ -366,17 +366,21 @@ public sealed unsafe class Renderer : IDisposable
             chunk.Roads.Draw();
         }
 
-        // --- 2. Snapshot for the water -------------------------------------------
+        // --- 2. Snapshot for the water (only the water reads it) ------------------
         Pass(3);
-        Rlgl.DisableColorBlend();
-        Rlgl.DisableDepthTest();
-        Rlgl.EnableFramebuffer(_copyFbo);
-        Rlgl.ActiveDrawBuffers(2);
-        Rlgl.Viewport(0, 0, width, height);
-        _sceneCopy.Use();
-        _sceneCopy.Texture("u_color", _sceneColor);
-        _sceneCopy.Texture("u_depth", _sceneDepth);
-        DrawFullscreen();
+        bool water = visible.Exists(c => c.Water.VertexCount + c.WaterShore.VertexCount + c.Estuaries.VertexCount + c.Rivers.VertexCount > 0);
+        if (water)
+        {
+            Rlgl.DisableColorBlend();
+            Rlgl.DisableDepthTest();
+            Rlgl.EnableFramebuffer(_copyFbo);
+            Rlgl.ActiveDrawBuffers(2);
+            Rlgl.Viewport(0, 0, width, height);
+            _sceneCopy.Use();
+            _sceneCopy.Texture("u_color", _sceneColor);
+            _sceneCopy.Texture("u_depth", _sceneDepth);
+            DrawFullscreen();
+        }
 
         // --- 3. Water ---------------------------------------------------------------
         Pass(4);
@@ -386,10 +390,13 @@ public sealed unsafe class Renderer : IDisposable
         Rlgl.DisableDepthMask();
         Rlgl.EnableColorBlend();
         Rlgl.SetBlendMode(BlendMode.Alpha);
-        DrawWater(_water, visible, c => c.Water);
-        DrawWater(_shore, visible, c => c.WaterShore);
-        DrawWater(_estuary, visible, c => c.Estuaries);
-        DrawWater(_river, visible, c => c.Rivers);
+        if (water)
+        {
+            DrawWater(_water, visible, c => c.Water);
+            DrawWater(_shore, visible, c => c.WaterShore);
+            DrawWater(_estuary, visible, c => c.Estuaries);
+            DrawWater(_river, visible, c => c.Rivers);
+        }
 
         // Territory borders: depth-tested so hills in front hide them, and after
         // the water so its surface doesn't wash out a border on the shore.
