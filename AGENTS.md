@@ -25,7 +25,7 @@ dotnet run -- --shot shots/b.png --focus 27,16 --zoom 0.85 # centred on a cell (
 dotnet run -- --uncapped                   # no 60 FPS cap
 dotnet run -- --water low                  # low: sky reflection, no caustics; medium: shorter reflection march (default high)
 dotnet run -- --benchmark [--seed N --size WxH]   # fixed views, uncapped, 1280x720: print frame and GPU-pass times
-dotnet run -- --off fxaa                   # turn effects off (comma list), to see or time what each costs
+dotnet run -- --off fxaa,shadows           # turn effects off (comma list), to see or time what each costs
 ```
 
 `--benchmark` renders four views (the start view, zoomed all the way out,
@@ -202,6 +202,8 @@ log` on `src/HexMapGenerator.cs` shows the pattern.
 - `Render/`:
   - `Renderer` runs the frame pipeline.
   - `ShaderProgram` loads GLSL and handles uniforms.
+  - `ShadowBake` bakes the sun shadow and occlusion height maps (see the
+    end of "Frame pipeline").
   - `OverlayBatch` holds overlay triangles: the per-frame ones, and each
     chunk's decals. Its GPU copy is re-uploaded only after the triangles
     change.
@@ -291,7 +293,16 @@ log` on `src/HexMapGenerator.cs` shows the pattern.
 6. FXAA (`fxaa.fs`) to the window. The 2D UI is then drawn by raylib, so
    it is never blurred. `--off fxaa` tonemaps straight to the window.
 
-Lighting is one sun plus flat ambient. There are no shadows.
+Lighting is one sun plus flat ambient, with sun shadows and ambient
+occlusion from `Render/ShadowBake`: two height maps of the whole map drawn
+from the terrain and feature meshes whenever `HexGrid.MeshVersion` changes
+(~16 ms; the first bake, ~680 ms, also uploads every chunk). The sun map
+projects each point along the (static) sun onto the ground and keeps the
+highest; the top map keeps the highest surface straight up, and its mips'
+averages give the occlusion. `common.glsl`'s `SunShadow` and
+`BakedOcclusion` read them by world position inside `Shade()`, and the
+water's `WaterIncident()` takes the shadow too, so every water mesh agrees.
+Units cast no shadow.
 
 ## Terrain mesh must stay watertight: verify, don't eyeball
 

@@ -76,6 +76,10 @@ public sealed unsafe class Renderer : IDisposable
 
     /// <summary>Anti-alias the tonemapped frame (fxaa.fs) before the UI goes on (<c>--off fxaa</c> skips it).</summary>
     public bool Fxaa = true;
+
+    /// <summary>Sun shadows and baked ambient occlusion (<c>--off shadows</c> turns both off).</summary>
+    public bool Shadows = true;
+    private readonly ShadowBake _bakeMaps = new();
     public int VisibleChunks { get; private set; }
 
     private void Pass(int pass)
@@ -309,6 +313,10 @@ public sealed unsafe class Renderer : IDisposable
             return;
         }
         Rlgl.DrawRenderBatchActive();
+        if (Shadows)
+        {
+            _bakeMaps.Update(grid, LightDirection);
+        }
         EnsureTargets(width, height);
         UploadCellData(grid.CellShaderData);
 
@@ -368,6 +376,7 @@ public sealed unsafe class Renderer : IDisposable
         _terrain.Set("u_terrainTints", _terrainTints);
         _terrain.Set("u_showGrid", HexGridChunk.ShowGrid ? 1 : 0);
         _terrain.Set("u_normalOffset", 0f);
+        _bakeMaps.Bind(_terrain, Shadows);
         foreach (HexGridChunk chunk in visible)
         {
             _terrain.Set("u_offset", new Vector3(chunk.OffsetX, 0f, 0f));
@@ -380,6 +389,7 @@ public sealed unsafe class Renderer : IDisposable
         _lit.Texture("u_gridCoordinates", _gridCoordinates);
         _lit.Set("u_model", Matrix4x4.Identity);
         _lit.Set("u_fog", 1);
+        _bakeMaps.Bind(_lit, Shadows);
         foreach (HexGridChunk chunk in visible)
         {
             _lit.Set("u_offset", new Vector3(chunk.OffsetX, 0f, 0f));
@@ -405,6 +415,7 @@ public sealed unsafe class Renderer : IDisposable
         _road.Use();
         _road.Texture("u_cellData", _cellData);
         _road.Texture("u_noise", _noise);
+        _bakeMaps.Bind(_road, Shadows);
         // Nudged up along the normal so the decal never z-fights the ground.
         _road.Set("u_normalOffset", 0.06f);
         foreach (HexGridChunk chunk in visible)
@@ -536,6 +547,7 @@ public sealed unsafe class Renderer : IDisposable
     private void DrawWater(ShaderProgram program, List<HexGridChunk> chunks, Func<HexGridChunk, HexMesh> mesh)
     {
         program.Use();
+        _bakeMaps.Bind(program, Shadows);
         program.Texture("u_cellData", _cellData);
         program.Texture("u_resourceData", _resourceData);
         program.Texture("u_noise", _noise);
@@ -621,6 +633,7 @@ public sealed unsafe class Renderer : IDisposable
     public void Dispose()
     {
         ReleaseTargets();
+        _bakeMaps.Dispose();
         foreach (uint tex in new[] { _terrain0, _terrain1, _noise, _waveSlopeA, _waveSlopeB, _gridCoordinates, _cellData, _resourceData, _offshore })
         {
             if (tex != 0)

@@ -171,7 +171,7 @@ float WaterThickness(
 // water body scatters, so the body no longer darkens and brightens with every
 // wavelet like a lit sheet of plastic.
 vec3 WaterIncident() {
-	return u_lightColor * max(u_lightDir.y, 0.0) + u_ambient;
+	return u_lightColor * max(u_lightDir.y, 0.0) * SunShadow(v_worldPos, vec3(0.0, 1.0, 0.0)) + u_ambient;
 }
 
 // Colour of the bed seen through the water. Thin water barely tints it --

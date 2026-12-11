@@ -111,6 +111,43 @@ vec4 hex_get_cell_data_coord(vec2 cell_data_coordinates) {
 // Lambert lobe, so a surface facing the sun shows albedo * light colour.
 // `specular` is the 0..1 dielectric specular amount (F0 = 0.16 * s^2); `ao`
 // darkens both direct and ambient light.
+// Sun shadow and ambient occlusion, from two height maps baked from the meshes
+// whenever the map changes (Render/ShadowBake). Heights are stored 0..1 over
+// u_bakeY; outside the map they read as the lowest, so nothing is shadowed.
+uniform sampler2D u_sunMap;  // highest surface on each ray towards the sun
+uniform sampler2D u_topMap;  // highest surface straight up; its mips average wider areas
+uniform vec4 u_bakeRect;     // x0, z0, 1/width, 1/height, world units
+uniform vec2 u_bakeSlope;    // the sun's ground shift per unit of height (L.xz / L.y)
+uniform vec2 u_bakeY;        // lowest height, 1/height range
+uniform int u_bakeOn;        // 0: no shadows or occlusion (--off shadows)
+
+// 1 in sunlight, 0 in shadow. Anything on this point's ray towards the sun that
+// stands above it casts the shadow; the edge softens with the caster's height
+// above the point, a penumbra. Pushed off the surface along its normal first,
+// so a slope never shadows itself between texels.
+float SunShadow(vec3 P, vec3 N) {
+	if (u_bakeOn == 0) {
+		return 1.0;
+	}
+	P += N * 0.35;
+	vec2 uv = (P.xz - P.y * u_bakeSlope - u_bakeRect.xy) * u_bakeRect.zw;
+	float caster = texture(u_sunMap, uv).r / u_bakeY.y + u_bakeY.x;
+	return 1.0 - smoothstep(0.15, 1.2, caster - P.y);
+}
+
+// 1 open, lower where the surroundings stand above the point: valley floors,
+// the feet of slopes and cliffs, the ground among trees and buildings.
+float BakedOcclusion(vec3 P) {
+	if (u_bakeOn == 0) {
+		return 1.0;
+	}
+	vec2 uv = (P.xz - u_bakeRect.xy) * u_bakeRect.zw;
+	float near = textureLod(u_topMap, uv, 2.0).r / u_bakeY.y + u_bakeY.x; // ~4 units round
+	float wide = textureLod(u_topMap, uv, 4.0).r / u_bakeY.y + u_bakeY.x; // ~16 units
+	float occlusion = 0.55 * clamp((near - P.y) / 2.5, 0.0, 1.0) + 0.45 * clamp((wide - P.y) / 7.0, 0.0, 1.0);
+	return 1.0 - 0.65 * occlusion;
+}
+
 vec3 Shade(vec3 albedo, vec3 N, vec3 P, float specular, float roughness, float ao) {
 	vec3 V = normalize(u_cameraPos - P);
 	vec3 L = u_lightDir;
@@ -135,5 +172,9 @@ vec3 Shade(vec3 albedo, vec3 N, vec3 P, float specular, float roughness, float a
 	float F = f0 + (1.0 - f0) * pow(1.0 - LdotH, 5.0);
 	float spec = D * vis * F * NdotL * PI;
 
-	return ((diffuse + vec3(spec)) * u_lightColor + albedo * u_ambient) * ao;
+	float sun = SunShadow(P, N);
+	float open = BakedOcclusion(P);
+	// Occlusion darkens the sky light fully and the sun a little (light bouncing
+	// off the slopes around would have lit the hollow).
+	return ((diffuse * mix(1.0, open, 0.35) + vec3(spec)) * u_lightColor * sun + albedo * u_ambient * open) * ao;
 }

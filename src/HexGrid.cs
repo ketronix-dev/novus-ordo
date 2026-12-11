@@ -637,6 +637,9 @@ public sealed class HexGrid
         OffshoreVersion++;
     }
 
+    /// <summary>Counts retriangulations, so the renderer knows when to re-bake what it derives from the meshes.</summary>
+    public int MeshVersion { get; private set; }
+
     public void Update(float delta)
     {
         _cellShaderData.Update(delta);
@@ -654,6 +657,7 @@ public sealed class HexGrid
             HexMetrics.InitializeNoise();
             HexMetrics.EnsureMountainField();
             System.Threading.Tasks.Parallel.ForEach(_chunks, chunk => chunk.Update());
+            MeshVersion++;
             StitchTerrainSeams();
             FindSeaLevel();
             BuildOffshoreField();

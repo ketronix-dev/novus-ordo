@@ -72,7 +72,7 @@ public static class Game
             camera.EdgeScrollEnabled = false; // wherever the real pointer sits, the shot stays put
         }
 
-        var renderer = new Renderer { WaterQuality = options.WaterQuality, Fxaa = !options.Off.Contains("fxaa") };
+        var renderer = new Renderer { WaterQuality = options.WaterQuality, Fxaa = !options.Off.Contains("fxaa"), Shadows = !options.Off.Contains("shadows") };
         var newMapMenu = new NewMapMenu(editor);
         var saveLoadMenu = new SaveLoadMenu(editor);
         var tooltip = new HexCellTooltip();
@@ -356,9 +356,9 @@ public sealed class Options
                     break;
                 case "--off":
                     o.Off = Next().Split(',');
-                    if (System.Linq.Enumerable.FirstOrDefault(System.Linq.Enumerable.Except(o.Off, new[] { "fxaa" })) is string unknown)
+                    if (System.Linq.Enumerable.FirstOrDefault(System.Linq.Enumerable.Except(o.Off, new[] { "fxaa", "shadows" })) is string unknown)
                     {
-                        throw new ArgumentException($"--off takes a comma list of: fxaa (not {unknown})");
+                        throw new ArgumentException($"--off takes a comma list of: fxaa, shadows (not {unknown})");
                     }
                     break;
                 case "--benchmark": o.Benchmark = true; break;
