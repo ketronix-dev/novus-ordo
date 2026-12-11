@@ -167,9 +167,11 @@ public static class Game
             grid.Update(dt);
 
             hovered = null;
-            if (!overUi)
+            // The benchmark picks at the window's centre, so the user's pointer can't change its numbers.
+            Vector2 pointer = bench != null ? new Vector2(Raylib.GetScreenWidth(), Raylib.GetScreenHeight()) / 2 : Raylib.GetMousePosition();
+            if (!overUi || bench != null)
             {
-                (Vector3 origin, Vector3 direction) = camera.ScreenRay(Raylib.GetMousePosition());
+                (Vector3 origin, Vector3 direction) = camera.ScreenRay(pointer);
                 if (grid.Raycast(origin, direction, out Vector3 hit))
                 {
                     hovered = grid.GetCell(hit);
