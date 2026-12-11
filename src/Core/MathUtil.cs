@@ -143,6 +143,9 @@ public struct ColorF
 
     public readonly ColorF SrgbToLinear() => new(ToLinear(R), ToLinear(G), ToLinear(B), A);
 
+    /// <summary>Linear to sRGB by a plain 2.2 gamma: close enough for UI swatches and 8-bit textures.</summary>
+    public readonly ColorF ToSrgb() => new(MathF.Pow(R, 1f / 2.2f), MathF.Pow(G, 1f / 2.2f), MathF.Pow(B, 1f / 2.2f), A);
+
     public readonly Vector4 ToVector4() => new(R, G, B, A);
     public readonly Vector3 ToVector3() => new(R, G, B);
 

@@ -147,10 +147,10 @@ public sealed class HexCellShaderData
         {
             if (cell.Owner > 0)
             {
-                ColorF c = HexTerritory.Colors[cell.Owner - 1];
-                ResourceData[i] = (byte)(MathF.Pow(c.R, 1f / 2.2f) * 255f);
-                ResourceData[i + 1] = (byte)(MathF.Pow(c.G, 1f / 2.2f) * 255f);
-                ResourceData[i + 2] = (byte)(MathF.Pow(c.B, 1f / 2.2f) * 255f);
+                ColorF c = HexTerritory.Colors[cell.Owner - 1].ToSrgb();
+                ResourceData[i] = (byte)(c.R * 255f);
+                ResourceData[i + 1] = (byte)(c.G * 255f);
+                ResourceData[i + 2] = (byte)(c.B * 255f);
                 ResourceData[i + 3] = 200;
             }
             ResourceDirty = true;
@@ -162,11 +162,11 @@ public sealed class HexCellShaderData
             int amount = cell.GetResource(t);
             if (amount > 0)
             {
-                ColorF c = HexResources.Types[t].Color;
                 // Stored sRGB: 8-bit linear would band the dark colours.
-                ResourceData[i] = (byte)(MathF.Pow(c.R, 1f / 2.2f) * 255f);
-                ResourceData[i + 1] = (byte)(MathF.Pow(c.G, 1f / 2.2f) * 255f);
-                ResourceData[i + 2] = (byte)(MathF.Pow(c.B, 1f / 2.2f) * 255f);
+                ColorF c = HexResources.Types[t].Color.ToSrgb();
+                ResourceData[i] = (byte)(c.R * 255f);
+                ResourceData[i + 1] = (byte)(c.G * 255f);
+                ResourceData[i + 2] = (byte)(c.B * 255f);
                 ResourceData[i + 3] = (byte)((0.3f + 0.7f * Mathf.Min(1f, amount / (float)HexResources.MaxAmount(t))) * 255f);
                 _shownType[cell.Index] = t;
                 break;
@@ -197,18 +197,6 @@ public sealed class HexCellShaderData
             _cellData[i + 2] = 255;
             _transitioningCells.Add(cell);
         }
-        _active = true;
-    }
-
-    /// <summary>
-    /// Publish an arbitrary 0-1 value for the terrain shader's data-visualization
-    /// mode (used to inspect map generation). Capped at 254 because 255 in this
-    /// channel marks a cell as mid visibility-transition.
-    /// </summary>
-    public void SetMapData(HexCell cell, float data)
-    {
-        _cellData[cell.Index * 4 + 2] =
-            data < 0f ? (byte)0 : (data < 1f ? (byte)(data * 254f) : (byte)254);
         _active = true;
     }
 

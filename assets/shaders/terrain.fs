@@ -29,7 +29,6 @@ uniform vec3 u_terrainTints[5];
 uniform sampler2D u_gridTex;
 uniform int u_showGrid;
 // Debug view: render the generator's per-cell scalar instead of terrain.
-uniform int u_showMapData;
 
 // Mountain shading. MountainRise lifts summits far above the elevation grid's
 // own range, so altitude identifies a peak -- the splat weights cannot, since
@@ -99,9 +98,6 @@ void main() {
 	}
 
 	float explored = v_cell0.y * v_weights.r + v_cell1.y * v_weights.g + v_cell2.y * v_weights.b;
-	if (u_showMapData != 0) {
-		c = vec3(v_cell0.z * v_weights.r + v_cell1.z * v_weights.g + v_cell2.z * v_weights.b);
-	}
 
 	// Unexplored: no albedo, no light, emit the background colour so the cell
 	// is indistinguishable from empty space.

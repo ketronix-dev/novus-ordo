@@ -299,7 +299,6 @@ public sealed unsafe class Renderer : IDisposable
         _terrain.Texture("u_gridTex", _gridTexture.Id);
         _terrain.Set("u_terrainTints", _terrainTints);
         _terrain.Set("u_showGrid", HexGridChunk.ShowGrid ? 1 : 0);
-        _terrain.Set("u_showMapData", HexGridChunk.ShowMapData ? 1 : 0);
         _terrain.Set("u_normalOffset", 0f);
         foreach (HexGridChunk chunk in visible)
         {

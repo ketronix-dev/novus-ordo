@@ -259,7 +259,7 @@ public sealed class Hud
             return C(hex);
         }
         ColorF c = t.Color;
-        Color s = new ColorF(MathF.Pow(c.R, 1 / 2.2f), MathF.Pow(c.G, 1 / 2.2f), MathF.Pow(c.B, 1 / 2.2f)).ToRaylib();
+        Color s = c.ToSrgb().ToRaylib();
         return Mix(s, Color.White, 0.3f);
     }
 
@@ -274,7 +274,7 @@ public sealed class Hud
             return C("#6b6458");
         }
         ColorF c = HexTerritory.Colors[owner - 1];
-        return new ColorF(MathF.Pow(c.R, 1 / 2.2f), MathF.Pow(c.G, 1 / 2.2f), MathF.Pow(c.B, 1 / 2.2f)).ToRaylib();
+        return c.ToSrgb().ToRaylib();
     }
 
     /// <summary>The mockup's terrain name and colour for a cell.</summary>

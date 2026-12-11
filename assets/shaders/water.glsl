@@ -314,47 +314,6 @@ vec3 FacetNormal(
 	return normalize(mix(vec3(0.0, 1.0, 0.0), n, detail));
 }
 
-// Crest mask for sparkle and whitecaps. Deliberately noise-only: driving this
-// with a world-space sine, as an earlier version did, lays visible diagonal
-// stripes across the whole sea.
-//
-// The sampling frequencies matter far more than they look. The shared noise
-// texture is two octaves of Perlin at frequency 0.01 (HexMetrics.cs), so its
-// maxima sit on Perlin's own axis-aligned lattice roughly every 100 texels --
-// and a crest mask has to threshold high up the range, which keeps *only* those
-// maxima. Sampled as coarsely as this once was (3.1 and 5.7, putting a lattice
-// cell over 7 world units across, wider than half a hex) the survivors were big,
-// soft, axis-aligned blobs: the square white patches that drifted across the
-// open sea in a grid. Sampling several times finer, and summing three lattices
-// that share no period, leaves speckle whose shape comes from the interference
-// rather than from any one lattice.
-//
-// The scales stay integer multiples of TILING_SCALE, and the frame is never
-// rotated: both are required for the sampling to repeat exactly once per chunk,
-// which is what lets a wrapping map teleport a chunk column without its water
-// visibly shifting.
-//
-// `viewDepth` is distance from the camera. The finest octave is well under a
-// world unit, so past some range it
-// falls below a pixel and would crawl; it fades out instead -- which is also
-// what real whitecaps do to the eye.
-float Waves(vec2 worldXZ, sampler2D noiseTex, float t, float viewDepth) {
-	vec2 uv1 = worldXZ * (13.0 * TILING_SCALE) + vec2(t * 0.05, t * 0.07);
-	vec2 uv2 = worldXZ * (23.0 * TILING_SCALE) + vec2(-t * 0.06, t * 0.03);
-	vec2 uv3 = worldXZ * (41.0 * TILING_SCALE) + vec2(t * 0.09, -t * 0.04);
-	float crest = texture(noiseTex, uv1).b * 0.42
-		+ texture(noiseTex, uv2).a * 0.33
-		+ texture(noiseTex, uv3).r * 0.25;
-
-	// Averaging three independent noises pulls the distribution in towards 0.5.
-	// Left alone, a threshold that used to sit near the top of one noise's range
-	// would now sit far out in a much narrower tail and pass almost nothing, so
-	// the sea would lose its sparkle entirely rather than gain finer sparkle.
-	crest = 0.5 + (crest - 0.5) * 1.3;
-
-	return smoothstep(0.62, 0.80, crest) * (1.0 - smoothstep(90.0, 220.0, viewDepth));
-}
-
 // Coastal foam, driven by the shore gradient carried in the mesh UVs.
 // `shore` is 1 at the beach and 0 out to sea.
 float Foam(float shore, vec2 worldXZ, sampler2D noiseTex, float t) {

@@ -141,7 +141,6 @@ public static class HexResources
         _ => (30, 120),
     };
 
-    /// <summary>Wood's amount follows the trees standing on the cell, not a noise field.</summary>
     /// <summary>Share of forest that is game country: patches, not every wood.</summary>
     public const float GameCoverage = 0.3f;
 

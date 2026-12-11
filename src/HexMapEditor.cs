@@ -55,8 +55,6 @@ public sealed class HexMapEditor
         _mapGenerator = new HexMapGenerator { Grid = HexGrid };
     }
 
-    public bool GenerateMapOnStart = true;
-
     /// <summary>
     /// Seed for the startup map. Fixed so every launch opens the same world,
     /// which keeps iteration predictable.
@@ -326,11 +324,6 @@ public sealed class HexMapEditor
     }
 
     public bool EditMode => _editMode;
-
-    public void ShowMapData(bool visible)
-    {
-        HexGridChunk.SetShowMapData(visible);
-    }
 
     public void ShowGrid(bool visible)
     {

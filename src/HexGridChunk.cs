@@ -25,15 +25,9 @@ public sealed class HexGridChunk
     /// <summary>Editor mode: shaders treat every cell as visible and explored.</summary>
     public static bool EditMode { get; private set; }
 
-    /// <summary>Terrain shader's raw-data debug view.</summary>
-    public static bool ShowMapData { get; private set; }
-
     public static bool ShowGrid { get; private set; }
 
     public static void SetEditMode(bool editMode) => EditMode = editMode;
-
-    /// <summary>Toggle the terrain shader's raw-data debug view.</summary>
-    public static void SetShowMapData(bool show) => ShowMapData = show;
 
     public static void SetShowGrid(bool show) => ShowGrid = show;
 

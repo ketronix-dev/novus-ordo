@@ -248,16 +248,6 @@ public static class HexMetrics
         return Math.Min(1f, (MathF.Sqrt(x * x + e * e) - e) * scale);
     }
 
-    // Terrain type palette; cells store an index into this instead of a color.
-    public static ColorF[] Colors =
-    {
-        new ColorF(0.9f, 0.85f, 0.4f),  // 0 sand / desert (default)
-        new ColorF(0.3f, 0.7f, 0.35f),  // 1 grass
-        new ColorF(0.4f, 0.55f, 0.85f), // 2 water/blue
-        new ColorF(0.55f, 0.4f, 0.25f), // 3 mud/brown
-        new ColorF(0.85f, 0.85f, 0.9f), // 4 snow/white
-    };
-
     // Hash grid for reproducible, non-coherent feature placement/rotation.
     public const int HashGridSize = 256;
     public const float HashGridScale = 0.25f;

@@ -142,8 +142,6 @@ public static class Ui
         }
     }
 
-    public static Font Font(int size) => Font("NotoSans-Regular.ttf", size);
-
     /// <summary>A font from assets/fonts at one pixel size; each (file, size) pair is its own atlas.</summary>
     public static Font Font(string file, int size)
     {

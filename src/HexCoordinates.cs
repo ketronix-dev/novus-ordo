@@ -110,11 +110,6 @@ public struct HexCoordinates
         return "(" + X + ", " + Y + ", " + Z + ")";
     }
 
-    public string ToStringOnSeparateLines()
-    {
-        return X + "\n" + Y + "\n" + Z;
-    }
-
     public void Save(System.IO.BinaryWriter writer)
     {
         writer.Write(X);

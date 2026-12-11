@@ -36,11 +36,8 @@ public sealed class HexMesh
 
     /// <summary>
     /// Give this layer the ground's vertical relief. Set on the layers that are
-    /// the ground or lie on it -- terrain and roads. Deliberately not set on the
-    /// river layer: that mesh is a water surface, and it meets the flat lake and
-    /// sea surfaces at every river mouth, so lifting it would open a step at the
-    /// estuary. Its bed moves underneath it either way, and the surface sits far
-    /// enough above the bed to absorb that.
+    /// the ground or lie on it: terrain, rivers and roads. A river surface has to
+    /// follow its bed, or the relief lifts the bed through the water.
     /// </summary>
     public bool ApplyGroundRelief = false;
 

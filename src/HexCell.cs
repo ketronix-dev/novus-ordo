@@ -61,12 +61,6 @@ public class HexCell
     /// <summary>Height that matters for line of sight: land height, or the water surface.</summary>
     public int ViewElevation => _elevation >= _waterLevel ? _elevation : _waterLevel;
 
-    /// <summary>Publish a debug value for the terrain shader's data-visualization mode.</summary>
-    public void SetMapData(float data)
-    {
-        ShaderData?.SetMapData(this, data);
-    }
-
     /// <summary>Drop all vision of this cell; callers then re-apply unit vision.</summary>
     public void ResetVisibility()
     {
@@ -391,9 +385,6 @@ public class HexCell
         neighbor.RefreshSelfOnly();
         RefreshSelfOnly();
     }
-
-    /// <summary>ColorF derived from the terrain type index (palette lives in HexMetrics).</summary>
-    public ColorF ColorF => HexMetrics.Colors[_terrainTypeIndex];
 
     public int TerrainTypeIndex
     {

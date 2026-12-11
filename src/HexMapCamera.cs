@@ -74,9 +74,6 @@ public sealed class HexMapCamera
     public Matrix4x4 View { get; private set; }
     public Matrix4x4 Projection { get; private set; }
 
-    /// <summary>Facing about +Y, degrees.</summary>
-    public float RotationAngle => _rotationAngle;
-
     private float _zoom = 1f;
     private float _rotationAngle;
 

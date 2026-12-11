@@ -96,6 +96,5 @@ public sealed class ViewModeBar
     private static bool Listed(int type) => !HexResources.Types[type].Produced;
 
     // Resource colours are linear; the 2D UI draws sRGB (gamma 2.2 is close enough for a swatch).
-    private static Color SwatchColor(ColorF c) =>
-        new ColorF(MathF.Pow(c.R, 1 / 2.2f), MathF.Pow(c.G, 1 / 2.2f), MathF.Pow(c.B, 1 / 2.2f)).ToRaylib();
+    private static Color SwatchColor(ColorF c) => c.ToSrgb().ToRaylib();
 }

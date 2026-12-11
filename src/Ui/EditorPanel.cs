@@ -34,7 +34,7 @@ public sealed class EditorPanel
     private bool _applyElevation = true, _applyWater = true;
     private bool _applyUrban, _applyFarm, _applyPlant, _applySpecial, _applyOwner;
     private int _riverMode, _roadMode, _wallMode;
-    private bool _showGrid, _showLabels, _showMapData;
+    private bool _showGrid, _showLabels;
     private readonly bool[] _open = { true, true, false, false, false };
     private float _scroll;
 
@@ -182,18 +182,13 @@ public sealed class EditorPanel
                 _editor.ShowUI(_showLabels);
             }
             y += Row;
-            if (inside(y) && Ui.Checkbox(new Rectangle(x, y, w, Row - 2), "Show map data", ref _showMapData))
-            {
-                _editor.ShowMapData(_showMapData);
-            }
-            y += Row;
         }
         Ui.EndScissor();
     }
 
     private float MeasureBody()
     {
-        int[] rows = { 2, 1, 5, 3, 3 };
+        int[] rows = { 2, 1, 5, 3, 2 };
         float h = 0f;
         for (int i = 0; i < rows.Length; i++)
         {

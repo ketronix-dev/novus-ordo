@@ -90,10 +90,11 @@ public sealed class ResourceZoneLabels
     private static Rectangle Pad(Rectangle r) => new(r.X - 6, r.Y - 3, r.Width + 12, r.Height + 6);
 
     // Linear resource colour to sRGB, lifted toward white so dark kinds stay legible over the dark map.
-    private static Color Lighten(ColorF c) => new ColorF(
-        Mathf.Lerp(MathF.Pow(c.R, 1 / 2.2f), 1f, 0.35f),
-        Mathf.Lerp(MathF.Pow(c.G, 1 / 2.2f), 1f, 0.35f),
-        Mathf.Lerp(MathF.Pow(c.B, 1 / 2.2f), 1f, 0.35f)).ToRaylib();
+    private static Color Lighten(ColorF c)
+    {
+        ColorF s = c.ToSrgb();
+        return new ColorF(Mathf.Lerp(s.R, 1f, 0.35f), Mathf.Lerp(s.G, 1f, 0.35f), Mathf.Lerp(s.B, 1f, 0.35f)).ToRaylib();
+    }
 
     private void Build(HexGrid grid)
     {
