@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Raylib_cs;
 
 namespace NovusOrdo;
@@ -17,6 +18,7 @@ public sealed unsafe class OverlayBatch
     private readonly List<float> _under = new();
     private readonly List<float> _textured = new();
     private readonly Slot _flatSlot = new(), _texturedSlot = new();
+    private readonly List<float> _both = new();
 
     public void AddTriangle(Vector3 a, Vector3 b, Vector3 c, ColorF color)
     {
@@ -80,10 +82,10 @@ public sealed unsafe class OverlayBatch
         if (_flatSlot.Dirty)
         {
             // Rims first, so no rim ever lands on another line's fill.
-            var both = new List<float>(_under.Count + _flat.Count);
-            both.AddRange(_under);
-            both.AddRange(_flat);
-            _flatSlot.Upload(both);
+            _both.Clear();
+            _both.AddRange(_under);
+            _both.AddRange(_flat);
+            _flatSlot.Upload(_both);
         }
         _flatSlot.Draw();
     }
@@ -122,23 +124,32 @@ public sealed unsafe class OverlayBatch
     {
         public bool Dirty = true;
         private uint _vao, _vbo;
-        private int _vertices;
+        private int _vertices, _capacity; // capacity in floats
 
+        // The per-frame overlays (hover outline, path) change every frame: keep the buffer and
+        // overwrite it, growing it only when the triangles outgrow it.
         public void Upload(List<float> data)
         {
-            Release();
             Dirty = false;
             _vertices = data.Count / FloatsPerVertex;
             if (_vertices == 0)
             {
                 return;
             }
-            float[] array = data.ToArray();
-            _vao = Rlgl.LoadVertexArray();
-            Rlgl.EnableVertexArray(_vao);
-            fixed (float* p = array)
+            Span<float> floats = CollectionsMarshal.AsSpan(data);
+            fixed (float* p = floats)
             {
-                _vbo = Rlgl.LoadVertexBuffer(p, array.Length * sizeof(float), false);
+                if (data.Count <= _capacity)
+                {
+                    Rlgl.UpdateVertexBuffer(_vbo, p, data.Count * sizeof(float), 0);
+                    return;
+                }
+                Release();
+                _vertices = data.Count / FloatsPerVertex;
+                _capacity = data.Count;
+                _vao = Rlgl.LoadVertexArray();
+                Rlgl.EnableVertexArray(_vao);
+                _vbo = Rlgl.LoadVertexBuffer(p, data.Count * sizeof(float), true);
             }
             const int stride = FloatsPerVertex * sizeof(float), glFloat = 0x1406;
             Rlgl.SetVertexAttribute(0, 3, glFloat, false, stride, 0);
@@ -174,7 +185,7 @@ public sealed unsafe class OverlayBatch
                 Rlgl.UnloadVertexBuffer(_vbo);
                 _vbo = 0;
             }
-            _vertices = 0;
+            _vertices = _capacity = 0;
         }
     }
 }
