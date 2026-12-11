@@ -80,6 +80,9 @@ public sealed unsafe class Renderer : IDisposable
     /// <summary>Sun shadows and baked ambient occlusion (<c>--off shadows</c> turns both off).</summary>
     public bool Shadows = true;
     private readonly ShadowBake _bakeMaps = new();
+
+    /// <summary>Far ground fades towards the sky colour (tonemap.fs Haze; <c>--off haze</c>).</summary>
+    public bool Haze = true;
     public int VisibleChunks { get; private set; }
 
     private void Pass(int pass)
@@ -498,6 +501,10 @@ public sealed unsafe class Renderer : IDisposable
         Rlgl.DisableColorBlend();
         _tonemap.Use();
         _tonemap.Texture("u_hdr", _sceneColor);
+        _tonemap.Texture("u_depth", _sceneDepth);
+        _tonemap.Set("u_invProjHaze", invProj);
+        _tonemap.Set("u_hazeColor", Background);
+        _tonemap.Set("u_hazeOn", Haze ? 1 : 0);
         DrawFullscreen();
 
         // --- 6. FXAA to the window ----------------------------------------------------

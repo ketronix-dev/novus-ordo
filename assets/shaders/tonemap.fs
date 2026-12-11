@@ -2,6 +2,28 @@
 // 0.8 and white point 3, then linear to sRGB for display.
 in vec2 v_uv;
 uniform sampler2D u_hdr;
+uniform sampler2D u_depth;   // the scene's depth buffer
+uniform mat4 u_invProjHaze;
+uniform vec3 u_hazeColor;    // the background (sky) colour, linear
+uniform int u_hazeOn;
+
+// Atmospheric perspective: far ground fades towards the sky's colour, so the
+// zoomed-out map gains depth. Nothing within 200 units of the eye (every view
+// zoomed in), about half at 450, the top of the zoomed-out view. The colour is the background itself, so
+// empty space and unexplored cells, which already show it, don't change.
+vec3 Haze(vec3 color) {
+	if (u_hazeOn == 0) {
+		return color;
+	}
+	float depth = texture(u_depth, v_uv).r;
+	if (depth >= 1.0) {
+		return color;
+	}
+	vec4 view = u_invProjHaze * vec4(v_uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
+	float distance = length(view.xyz / view.w);
+	float haze = 1.0 - exp(-max(distance - 200.0, 0.0) * 0.0025);
+	return mix(color, u_hazeColor, haze);
+}
 const float EXPOSURE = 0.8;
 const float WHITE = 3.0;
 out vec4 fragColor;
@@ -25,6 +47,6 @@ vec3 LinearToSrgb(vec3 c) {
 }
 
 void main() {
-	vec3 hdr = max(texture(u_hdr, v_uv).rgb, vec3(0.0)) * EXPOSURE;
+	vec3 hdr = Haze(max(texture(u_hdr, v_uv).rgb, vec3(0.0))) * EXPOSURE;
 	fragColor = vec4(LinearToSrgb(Filmic(hdr, WHITE)), 1.0);
 }
