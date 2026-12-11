@@ -119,7 +119,7 @@ public sealed class Benchmark
         {
             return true;
         }
-        Console.WriteLine($"memory: working set {Environment.WorkingSet >> 20} MiB, managed heap {GC.GetTotalMemory(false) >> 20} MiB, " +
+        Console.WriteLine($"memory: working set {Environment.WorkingSet >> 20} MiB, live managed heap {GC.GetTotalMemory(true) >> 20} MiB, " +
             $"terrain collision triangles {CollisionBytes() >> 20} MiB");
         return false;
     }

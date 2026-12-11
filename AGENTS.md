@@ -30,7 +30,8 @@ open sea, mountains), 60 warm-up and 300 measured frames each, and prints
 FPS, frame time (mean, P95, P99), the CPU's share, draws, triangles and
 visible chunks, then GPU milliseconds per render pass from timer queries
 (`Render/GpuTimer`), and at the end the working set, managed heap and the
-terrain's CPU collision triangles. Run it before and after a performance change.
+terrain's CPU collision triangles. Meshes upload on first draw and drop
+their CPU vertex arrays then, so chunks never seen still hold theirs. Run it before and after a performance change.
 
 To verify a visual change, use `--shot` and look at the PNG. `shots/` is
 git-ignored. `--shot` opens a real window, so it needs a display. Frames are
@@ -241,7 +242,8 @@ log` on `src/HexMapGenerator.cs` shows the pattern.
    - road decals, alpha-blended without depth writes.
 2. Scene copy: colour goes to a texture (water refraction and reflections),
    and depth goes to an R32F texture. It has no mipmaps: the water reads it
-   sharp.
+   sharp. With no water, shore, estuary or river mesh in view, the copy and
+   the water draws are skipped.
 3. Transparent pass:
    - water, shore and estuary;
    - then rivers;
