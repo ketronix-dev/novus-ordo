@@ -26,6 +26,7 @@ dotnet run -- --uncapped                   # no 60 FPS cap
 dotnet run -- --water low                  # low: sky reflection, no caustics; medium: shorter reflection march (default high)
 dotnet run -- --benchmark [--seed N --size WxH]   # fixed views, uncapped, 1280x720: print frame and GPU-pass times
 dotnet run -- --off fxaa,shadows,haze      # turn effects off (comma list), to see or time what each costs
+dotnet run -- --graphics low               # preset: low = --water low --off fxaa,shadows,haze; medium = --water medium --off haze; high (default) = all
 ```
 
 `--benchmark` renders four views (the start view, zoomed all the way out,
