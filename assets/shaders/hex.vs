@@ -20,6 +20,7 @@ out vec4 v_cell0;
 out vec4 v_cell1;
 out vec4 v_cell2;
 out float v_viewDepth;
+out vec4 v_resource; // resource view: the three cells' values, blended by weight
 
 void main() {
 	vec3 world = a_position + u_offset;
@@ -31,6 +32,11 @@ void main() {
 	v_cell0 = hex_get_cell_data(a_cellIndices.x);
 	v_cell1 = hex_get_cell_data(a_cellIndices.y);
 	v_cell2 = hex_get_cell_data(a_cellIndices.z);
+	// Blended here: a triangle's three vertices share their cell indices, so this
+	// interpolates exactly like blending per fragment by v_weights.
+	v_resource = hex_get_resource(a_cellIndices.x) * a_cellWeights.x
+		+ hex_get_resource(a_cellIndices.y) * a_cellWeights.y
+		+ hex_get_resource(a_cellIndices.z) * a_cellWeights.z;
 	world += a_normal * u_normalOffset;
 	v_viewDepth = -(u_view * vec4(world, 1.0)).z;
 	gl_Position = u_viewProj * vec4(world, 1.0);

@@ -46,12 +46,19 @@ public sealed unsafe class Renderer : IDisposable
 
     private uint _cellData;
     private int _cellDataWidth, _cellDataHeight;
+    private uint _resourceData; // resource view, same size and layout as _cellData
 
     private int _width, _height;
     private uint _sceneFbo, _sceneColor, _sceneDepth;
     private uint _copyFbo, _screenColor, _depthCopy;
 
     public OverlayBatch Overlay { get; } = new();
+
+    /// <summary>Territory border half-width on screen, in pixels (the rim adds to it).</summary>
+    public float BorderHalfWidthPixels = 2.5f;
+
+    /// <summary>...and never thinner than this in world units, up close.</summary>
+    public float BorderHalfWidthMin = 0.45f;
 
     public Renderer()
     {
@@ -186,19 +193,14 @@ public sealed unsafe class Renderer : IDisposable
             if (_cellData != 0)
             {
                 Rlgl.UnloadTexture(_cellData);
+                Rlgl.UnloadTexture(_resourceData);
             }
             _cellDataWidth = data.Width;
             _cellDataHeight = data.Height;
-            fixed (byte* p = data.Data)
-            {
-                _cellData = Rlgl.LoadTexture(p, data.Width, data.Height, PixelFormat.UncompressedR8G8B8A8, 1);
-            }
-            Rlgl.TextureParameters(_cellData, GlMinFilter, GlNearest);
-            Rlgl.TextureParameters(_cellData, GlMagFilter, GlNearest);
-            // Repeat in U so lookups by world position wrap with the map.
-            Rlgl.TextureParameters(_cellData, GlTextureWrapS, GlRepeat);
-            Rlgl.TextureParameters(_cellData, GlTextureWrapT, GlClampToEdge);
+            _cellData = LoadCellTexture(data.Data, data.Width, data.Height);
+            _resourceData = LoadCellTexture(data.ResourceData, data.Width, data.Height);
             data.Dirty = false;
+            data.ResourceDirty = false;
         }
         else if (data.Dirty)
         {
@@ -208,6 +210,29 @@ public sealed unsafe class Renderer : IDisposable
             }
             data.Dirty = false;
         }
+        if (data.ResourceDirty)
+        {
+            fixed (byte* p = data.ResourceData)
+            {
+                Rlgl.UpdateTexture(_resourceData, 0, 0, data.Width, data.Height, PixelFormat.UncompressedR8G8B8A8, p);
+            }
+            data.ResourceDirty = false;
+        }
+    }
+
+    private static uint LoadCellTexture(byte[] pixels, int width, int height)
+    {
+        uint tex;
+        fixed (byte* p = pixels)
+        {
+            tex = Rlgl.LoadTexture(p, width, height, PixelFormat.UncompressedR8G8B8A8, 1);
+        }
+        Rlgl.TextureParameters(tex, GlMinFilter, GlNearest);
+        Rlgl.TextureParameters(tex, GlMagFilter, GlNearest);
+        // Repeat in U so lookups by world position wrap with the map.
+        Rlgl.TextureParameters(tex, GlTextureWrapS, GlRepeat);
+        Rlgl.TextureParameters(tex, GlTextureWrapT, GlClampToEdge);
+        return tex;
     }
 
     /// <summary>Render the map into the window. Call between BeginDrawing and the 2D UI.</summary>
@@ -243,6 +268,7 @@ public sealed unsafe class Renderer : IDisposable
             s.Set("u_cellDataTexel", cellTexel);
             s.Set("u_editMode", HexGridChunk.EditMode ? 1 : 0);
             s.Set("u_screenSize", new Vector2(width, height));
+            s.Set("u_resourceMode", grid.CellShaderData.ResourceView || grid.CellShaderData.PoliticalView ? 1 : 0);
         }
 
         var visible = new List<HexGridChunk>();
@@ -267,6 +293,7 @@ public sealed unsafe class Renderer : IDisposable
 
         _terrain.Use();
         _terrain.Texture("u_cellData", _cellData);
+        _terrain.Texture("u_resourceData", _resourceData);
         _terrain.Texture("u_terrain0", _terrain0);
         _terrain.Texture("u_terrain1", _terrain1);
         _terrain.Texture("u_gridTex", _gridTexture.Id);
@@ -342,6 +369,20 @@ public sealed unsafe class Renderer : IDisposable
         DrawWater(_estuary, visible, c => c.Estuaries);
         DrawWater(_river, visible, c => c.Rivers);
 
+        // Territory borders: depth-tested so hills in front hide them, and after
+        // the water so its surface doesn't wash out a border on the shore.
+        _overlay.Use();
+        _overlay.Set("u_textured", 0);
+        _overlay.Set("u_widePixels", BorderHalfWidthPixels);
+        _overlay.Set("u_wideMinWorld", BorderHalfWidthMin);
+        foreach (HexGridChunk chunk in visible)
+        {
+            _overlay.Set("u_offset", new Vector3(chunk.OffsetX, 0f, 0f));
+            chunk.Decals.DrawFlat();
+        }
+
+        _overlay.Set("u_widePixels", 0f);
+
         // --- 4. Overlays ------------------------------------------------------------
         Rlgl.DisableDepthTest();
         BuildHighlights(grid);
@@ -375,6 +416,7 @@ public sealed unsafe class Renderer : IDisposable
     {
         program.Use();
         program.Texture("u_cellData", _cellData);
+        program.Texture("u_resourceData", _resourceData);
         program.Texture("u_noise", _noise);
         program.Texture("u_sceneColor", _screenColor);
         program.Texture("u_sceneDepth", _depthCopy);
@@ -452,7 +494,7 @@ public sealed unsafe class Renderer : IDisposable
     public void Dispose()
     {
         ReleaseTargets();
-        foreach (uint tex in new[] { _terrain0, _terrain1, _noise, _gridCoordinates, _cellData })
+        foreach (uint tex in new[] { _terrain0, _terrain1, _noise, _gridCoordinates, _cellData, _resourceData })
         {
             if (tex != 0)
             {

@@ -41,6 +41,8 @@ public sealed class HexMapCamera
     public int EdgeScrollMargin = 12;
 
     public bool EdgeScrollEnabled = true;
+    private Vector2? _startPointer;
+    private bool _pointerMoved;
 
     /// <summary>How quickly panning reaches full speed. Higher is snappier.</summary>
     public float MoveSmoothing = 6f;
@@ -140,6 +142,14 @@ public sealed class HexMapCamera
         UpdateMatrices();
     }
 
+    /// <summary>Look at a world position (y ignored).</summary>
+    public void CenterOn(Vector3 position)
+    {
+        Position = new Vector3(position.X, 0f, position.Z);
+        Grid?.CenterMap(Position.X);
+        UpdateMatrices();
+    }
+
     /// <summary>Rebuild the view and projection from the rig's current state.</summary>
     private void UpdateMatrices()
     {
@@ -208,6 +218,9 @@ public sealed class HexMapCamera
         UpdateMatrices();
     }
 
+    /// <summary>Button that grabs and drags the map. Middle while the left one paints.</summary>
+    public MouseButton DragButton = MouseButton.Middle;
+
     private void HandleMouse(bool pointerOverUi)
     {
         Vector2 mouse = Raylib.GetMousePosition();
@@ -217,7 +230,7 @@ public sealed class HexMapCamera
             RequestZoom(mouse, ZoomStep * wheel);
         }
 
-        if (Raylib.IsMouseButtonPressed(MouseButton.Middle) && !pointerOverUi)
+        if (Raylib.IsMouseButtonPressed(DragButton) && !pointerOverUi)
         {
             if (TryGroundPoint(mouse, out Vector3 anchor))
             {
@@ -227,7 +240,7 @@ public sealed class HexMapCamera
                 _zoomAnchorValid = false; // the drag decides where we look now
             }
         }
-        else if (!Raylib.IsMouseButtonDown(MouseButton.Middle))
+        else if (!Raylib.IsMouseButtonDown(DragButton))
         {
             _dragging = false;
         }
@@ -305,6 +318,18 @@ public sealed class HexMapCamera
         }
 
         Vector2 mouse = Raylib.GetMousePosition();
+        // A window that opens under a resting pointer near its edge would pan
+        // off the map centre before the user did anything: wait until the
+        // pointer has actually moved.
+        _startPointer ??= mouse;
+        if (!_pointerMoved)
+        {
+            if (Vector2.DistanceSquared(mouse, _startPointer.Value) < 4f)
+            {
+                return Vector2.Zero;
+            }
+            _pointerMoved = true;
+        }
         var size = new Vector2(Raylib.GetScreenWidth(), Raylib.GetScreenHeight());
 
         var edge = Vector2.Zero;

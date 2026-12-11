@@ -37,14 +37,19 @@ public sealed class HexUnit
         {
             if (_location != null)
             {
-                Grid?.DecreaseVisibility(_location, VisionRange);
                 _location.Unit = null;
+            }
+            if (_travelVisCell != null)
+            {
+                Grid?.DecreaseVisibility(_travelVisCell, VisionRange);
+                _travelVisCell = null;
             }
             _location = value;
             if (value != null)
             {
                 value.Unit = this;
                 Grid?.IncreaseVisibility(value, VisionRange);
+                _travelVisCell = value;
                 // Ride the chunk column so the unit teleports with a wrapping map.
                 ColumnIndex = value.ColumnIndex;
                 Position = value.Position;
@@ -84,9 +89,12 @@ public sealed class HexUnit
     private float _rotT;
     private float _rotSpeed;
 
-    // The cell whose vision this unit currently owns while traveling. Vision
-    // walks with the unit rather than teleporting to the destination.
+    // The cell whose vision this unit owns: its location, or while traveling
+    // the cell it is passing, so vision walks with it to the destination.
     private HexCell _travelVisCell;
+
+    /// <summary>The cell this unit currently sees from.</summary>
+    public HexCell VisionCell => _travelVisCell;
 
     /// <summary>Chunk column the unit currently belongs to while traveling.</summary>
     private int _travelColumn = -1;
@@ -108,8 +116,13 @@ public sealed class HexUnit
         }
         _location = destination;
         _location.Unit = this;
+        if (_pathToTravel != null)
+        {
+            ListPool<HexCell>.Add(_pathToTravel); // an order given mid-travel replaces the old path
+        }
         _pathToTravel = path;
-        _travelVisCell = path[0]; // vision currently owned by the start cell
+        // A new order mid-travel starts from the old destination: move the vision there with the unit.
+        ToggleTravelVision(path[0]);
 
         if (path.Count < 2)
         {
@@ -259,27 +272,25 @@ public sealed class HexUnit
             // Crossing the wrap seam: the next cell's column has teleported, so
             // shift this span's control points to follow it instead of racing
             // back across the whole map.
+            _a = _c;
+            _b = _pathToTravel[_seg - 1].Position;
             int nextColumn = next.ColumnIndex;
             if (_travelColumn >= 0 && nextColumn != _travelColumn)
             {
+                // Shift the points already behind the unit; _c is then built from the shifted _b.
                 if (nextColumn < _travelColumn - 1)
                 {
                     _a.X -= HexMetrics.InnerDiameter * HexMetrics.WrapSize;
                     _b.X -= HexMetrics.InnerDiameter * HexMetrics.WrapSize;
-                    _c.X -= HexMetrics.InnerDiameter * HexMetrics.WrapSize;
                 }
                 else if (nextColumn > _travelColumn + 1)
                 {
                     _a.X += HexMetrics.InnerDiameter * HexMetrics.WrapSize;
                     _b.X += HexMetrics.InnerDiameter * HexMetrics.WrapSize;
-                    _c.X += HexMetrics.InnerDiameter * HexMetrics.WrapSize;
                 }
                 ColumnIndex = nextColumn;
                 _travelColumn = nextColumn;
             }
-
-            _a = _c;
-            _b = _pathToTravel[_seg - 1].Position;
             _c = (_b + next.Position) * 0.5f;
             _seg++;
             return true;
@@ -315,10 +326,12 @@ public sealed class HexUnit
 
     public void Die()
     {
-        if (_location != null)
+        Location = null; // drops the vision it holds, wherever it is on its way
+        _phase = Phase.Idle;
+        if (_pathToTravel != null)
         {
-            Grid?.DecreaseVisibility(_location, VisionRange);
-            _location.Unit = null;
+            ListPool<HexCell>.Add(_pathToTravel);
+            _pathToTravel = null;
         }
     }
 

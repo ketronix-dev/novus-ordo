@@ -30,6 +30,13 @@ public sealed class HexFeatureManager
     private static readonly Material FarmMaterial = new(new ColorF(0.55f, 0.75f, 0.35f), 0.9f);
     private static readonly Material PlantMaterial = new(new ColorF(0.15f, 0.45f, 0.2f), 0.9f);
     private static readonly Material WallMaterial = new(new ColorF(0.55f, 0.45f, 0.4f), 0.95f);
+    private static readonly Material PlasterMaterial = new(new ColorF(0.86f, 0.80f, 0.66f), 0.85f);
+    private static readonly Material RoofMaterial = new(new ColorF(0.58f, 0.20f, 0.13f), 0.75f);
+    private static readonly Material TimberMaterial = new(new ColorF(0.32f, 0.21f, 0.13f), 0.9f);
+    // Herds and cotton fields shown on the land itself, like trees show wood.
+    private static readonly Material HorsesMaterial = new(new ColorF(0.42f, 0.26f, 0.14f), 0.9f);
+    private static readonly Material CottonMaterial = new(new ColorF(0.93f, 0.93f, 0.90f), 0.9f);
+    private const float ResourceCubeSize = 0.9f;
 
     // Prefab box sizes indexed [type][densityLevel][variant]. Types: urban, farm,
     // plant. Buildings grow taller with level; farms are flat plots; plants are
@@ -108,6 +115,11 @@ public sealed class HexFeatureManager
             mesh = plantMesh;
             material = PlantMaterial;
         }
+        else if (ResourceCube(cell, hash.C) is Material cube)
+        {
+            mesh = Box(ResourceCubeSize, ResourceCubeSize, ResourceCubeSize);
+            material = cube;
+        }
         else
         {
             return;
@@ -118,6 +130,61 @@ public sealed class HexFeatureManager
         p.Y += size.Y * 0.5f; // origin at bottom
         (Vector3 right, Vector3 back) = YawAxes(360f * hash.E);
         AddBox(p, size, right, back, material);
+    }
+
+    /// <summary>
+    /// The basic house: plastered walls, a gabled tile roof with its ridge along
+    /// local X, a door and a chimney. <paramref name="at"/> maps local
+    /// (x, y up, z) to world, y from the ground.
+    /// </summary>
+    private void AddHouse(Func<float, float, float, Vector3> at)
+    {
+        const float w = 5f, d = 3.6f, h = 2.8f, ridge = 2.2f, eave = 0.35f;
+        Vector3 right = Vector3.Normalize(at(1f, 0f, 0f) - at(0f, 0f, 0f));
+        Vector3 back = Vector3.Normalize(at(0f, 0f, 1f) - at(0f, 0f, 0f));
+        AddBox(at(0f, h * 0.5f, 0f), Box(w, h, d), right, back, PlasterMaterial);
+
+        // Gables: triangles closing the walls' ends up to the ridge.
+        float hx = w * 0.5f, hz = d * 0.5f, top = h + ridge;
+        AddFacing(at(-hx, h, -hz), at(-hx, h, hz), at(-hx, top, 0f), at(-hx, top, 0f), -right, PlasterMaterial);
+        AddFacing(at(hx, h, hz), at(hx, h, -hz), at(hx, top, 0f), at(hx, top, 0f), right, PlasterMaterial);
+
+        // Roof slopes, overhanging the walls a little on every side; the
+        // eaves hang lower by the overhang times the slope.
+        float ex = hx + eave, ez = hz + eave, drop = h - eave * ridge / hz;
+        AddFacing(at(-ex, drop, -ez), at(ex, drop, -ez), at(-ex, top, 0f), at(ex, top, 0f), -back + Vector3.UnitY, RoofMaterial);
+        AddFacing(at(ex, drop, ez), at(-ex, drop, ez), at(ex, top, 0f), at(-ex, top, 0f), back + Vector3.UnitY, RoofMaterial);
+
+        AddBox(at(0.6f, 0.75f, -hz - 0.02f), Box(0.9f, 1.5f, 0.1f), right, back, TimberMaterial); // door
+        AddBox(at(-1.4f, top - 0.2f, 0.5f), Box(0.55f, 1.6f, 0.55f), right, back, TimberMaterial); // chimney
+    }
+
+    /// <summary>A quad (v3 == v4 for a triangle) turned to face <paramref name="outward"/>.</summary>
+    private void AddFacing(Vector3 v1, Vector3 v2, Vector3 v3, Vector3 v4, Vector3 outward, Material material)
+    {
+        // The mesh builder's quads face along (v3 - v1) x (v2 - v1).
+        if (Vector3.Dot(Vector3.Cross(v3 - v1, v2 - v1), outward) < 0f)
+        {
+            (v1, v2, v3, v4) = (v2, v1, v4, v3);
+        }
+        Quad(v1, v2, v3, v4, material);
+    }
+
+    /// <summary>
+    /// A cube for a horse herd or cotton on a spot nothing else took, more
+    /// likely the richer the hex, so the count of cubes hints at the amount.
+    /// </summary>
+    private static Material? ResourceCube(HexCell cell, float hash)
+    {
+        foreach ((int type, Material material) in new[] { (HexResources.Horses, HorsesMaterial), (HexResources.Cotton, CottonMaterial) })
+        {
+            int amount = cell.GetResource(type);
+            if (amount > 0 && hash < 0.3f + 0.6f * Mathf.Min(1f, amount / (float)HexResources.MaxAmount(type)))
+            {
+                return material;
+            }
+        }
+        return null;
     }
 
     /// <summary>Choose a prefab size for a feature type by density level + hashes.</summary>
@@ -374,6 +441,9 @@ public sealed class HexFeatureManager
                 {
                     AddBox(At(c.X, 3f, c.Y), Box(2f, 6f, 2f), right, back, UrbanMaterial);
                 }
+                break;
+            case HexCell.CapitalSpecialIndex - 1:
+                AddHouse(At);
                 break;
             case 1: // ziggurat: three stacked shrinking cubes
                 AddBox(At(0f, 1.25f, 0f), Box(8f, 2.5f, 8f), right, back, UrbanMaterial);

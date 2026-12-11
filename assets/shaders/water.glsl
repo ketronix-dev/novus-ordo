@@ -7,6 +7,27 @@
 // entire sea rather than hugging the coast.
 
 
+// --- Inputs every water surface shares --------------------------------------
+
+in vec3 v_worldPos;
+in vec3 v_normal;
+in vec3 v_weights;
+in vec2 v_uv;
+in vec2 v_uv2;
+in vec4 v_cell0;
+in vec4 v_cell1;
+in vec4 v_cell2;
+in float v_viewDepth;
+in vec4 v_resource;
+
+uniform sampler2D u_noise;
+// The opaque scene behind the water (linear HDR, mipmapped) and its raw depth.
+uniform sampler2D u_sceneColor;
+uniform sampler2D u_sceneDepth;
+uniform vec2 u_screenSize;
+
+out vec4 fragColor;
+
 // --- Stylisation ------------------------------------------------------------
 //
 // Low-poly water gets its look from the *surface*, not from the palette: the
@@ -52,6 +73,21 @@ float WaterThickness(
 	return max(0.0, surfaceY - SceneWorldPosAt(depthTex, uv, invProjection, invView).y);
 }
 
+// Sunlight plus sky light reaching the water column. Taken on a level surface
+// on purpose: the ripples tilt the reflection and the glint, not the light the
+// water body scatters, so the body no longer darkens and brightens with every
+// wavelet like a lit sheet of plastic.
+vec3 WaterIncident() {
+	return u_lightColor * max(u_lightDir.y, 0.0) + u_ambient;
+}
+
+// Colour of the bed seen through the water. Thin water barely tints it --
+// shallows show clean sand -- and it sinks towards the water's own tint as the
+// column thickens, the way red then green drop out of real water with depth.
+vec3 WaterTransmittance(vec3 tint, float absorbed) {
+	return pow(max(tint, vec3(1e-3)), vec3(absorbed * 1.8));
+}
+
 // The one way standing water turns a bed colour and an absorption into a
 // surface colour.
 //
@@ -70,38 +106,87 @@ float WaterThickness(
 // column thickens is the water's own scattered colour.
 vec3 SeaBody(vec3 bed, vec3 shallow, vec3 deep, float absorbed) {
 	vec3 tint = mix(shallow, deep, absorbed);
-	return mix(bed * tint, tint, absorbed);
+	return mix(bed * WaterTransmittance(tint, absorbed), tint * WaterIncident(), absorbed);
 }
 
 // Schlick: near-transparent looking straight down, near-mirror at a grazing
 // angle. Shared for the same reason as SeaBody -- two meshes reflecting the sky
 // on different curves step against each other along the edge they share.
 float SeaFresnel(vec3 normal, vec3 view) {
-	return 0.02 + 0.98 * pow(1.0 - clamp(dot(normal, view), 0.0, 1.0), 5.0);
+	// Scaled below physical: at full strength the sky glare washed the sea out.
+	const float REFLECTION = 0.55;
+	return REFLECTION * (0.02 + 0.98 * pow(1.0 - clamp(dot(normal, view), 0.0, 1.0), 5.0));
 }
 
-// The sky a water surface hands back, as a function of where the reflected ray
-// actually points.
+// Sky seen in a reflected direction: the real background colour overhead,
+// paling toward the horizon where the eye looks the long way through the air.
+vec3 SkyRadiance(vec3 dir) {
+	float up = clamp(dir.y, 0.0, 1.0);
+	vec3 horizon = mix(u_background, vec3(1.0), 0.15);
+	return mix(horizon, u_background, pow(up, 0.5));
+}
+
+// What a water surface reflects: the opaque scene where a reflected ray finds
+// it on screen, the sky everywhere else.
 //
-// A single flat constant is most of what makes stylised water read as coloured
-// plastic: it gives the surface one reflection colour no matter which way the
-// swell tilts it, so the waves show up only in the specular and the body stays
-// dead even. A real surface returns the pale glare along the horizon, where the
-// eye is looking the long way through the atmosphere, and the deeper blue
-// straight up -- and because a wave face swings the reflected ray between those
-// two, that difference is what makes a swell read as a swell in the colour.
-//
-// The horizon tint is derived from the one sky colour instead of taking a second
-// uniform, so the four meshes sharing this water have nothing extra to keep in
-// step. `worldNormal` and `worldView` must both be world space: NORMAL and VIEW
-// inside a fragment are view space, and reflecting those gives a ray whose y is
-// "up on the screen" rather than up in the world, which swings the whole sea's
-// reflection around as the camera orbits.
-vec3 SeaSky(vec3 sky, vec3 worldNormal, vec3 worldView) {
-	vec3 reflected = reflect(-worldView, worldNormal);
-	float up = clamp(reflected.y, 0.0, 1.0);
-	vec3 horizon = mix(sky, vec3(1.0), 0.45);
-	return mix(horizon, sky, pow(up, 0.5));
+// Screen-space marching against the depth copy taken before any water was
+// drawn, so shores, mountains and the map frame mirror in the water but water
+// never reflects water. The ray starts at the surface and takes geometrically
+// growing steps: fine near the waterline, where a mismatch is most visible,
+// coarse far away. A hit is refined by bisection, then faded out near the
+// screen edges and toward the end of the march, where the screen has no data
+// and an abrupt cut-off would show as a hard line in the water.
+vec3 SeaReflection(vec3 worldNormal, vec3 worldView) {
+	vec3 dir = reflect(-worldView, worldNormal);
+	vec3 sky = SkyRadiance(dir);
+	if (dir.y <= 0.0) {
+		return sky;
+	}
+	const int STEPS = 20;
+	float stepLen = 0.6;
+	float t = 0.3;
+	float prevT = 0.0;
+	for (int i = 0; i < STEPS; i++) {
+		vec3 p = v_worldPos + dir * t;
+		vec4 clip = u_viewProj * vec4(p, 1.0);
+		if (clip.w <= 0.0) {
+			break;
+		}
+		vec2 uv = clip.xy / clip.w * 0.5 + 0.5;
+		if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) {
+			break;
+		}
+		float behind = clip.w - SceneDepthAt(u_sceneDepth, uv, u_invProj);
+		if (behind > 0.0 && behind < stepLen * 2.0 + 0.5) {
+			// Bisect between the last step in front and this one behind.
+			float lo = prevT, hi = t;
+			for (int j = 0; j < 5; j++) {
+				float mid = 0.5 * (lo + hi);
+				vec4 c = u_viewProj * vec4(v_worldPos + dir * mid, 1.0);
+				vec2 u = c.xy / c.w * 0.5 + 0.5;
+				if (c.w - SceneDepthAt(u_sceneDepth, u, u_invProj) > 0.0) {
+					hi = mid;
+				} else {
+					lo = mid;
+				}
+			}
+			vec4 c = u_viewProj * vec4(v_worldPos + dir * hi, 1.0);
+			vec2 hitUV = c.xy / c.w * 0.5 + 0.5;
+			vec2 edge = min(hitUV, 1.0 - hitUV);
+			float fade = smoothstep(0.0, 0.08, min(edge.x, edge.y))
+				* (1.0 - smoothstep(0.6, 1.0, float(i) / float(STEPS)));
+			return mix(sky, textureLod(u_sceneColor, hitUV, 0.0).rgb, fade);
+		}
+		prevT = t;
+		t += stepLen;
+		stepLen *= 1.22;
+	}
+	return sky;
+}
+
+// Foam is a rough white surface, lit like the ground rather than glowing.
+vec3 FoamLit(vec3 foam, vec3 worldNormal) {
+	return foam * (u_lightColor * max(dot(worldNormal, u_lightDir), 0.0) + u_ambient);
 }
 
 // Optical translucency looking into the back of a wave: the light that entered
@@ -386,31 +471,20 @@ vec3 OceanSurfaceNormal(vec2 worldXZ, sampler2D noiseTex, float t, float strengt
 		ripples.y, ripples.z + swell_slope.y * strength));
 }
 
-// --- Inputs every water surface shares --------------------------------------
-
-in vec3 v_worldPos;
-in vec3 v_normal;
-in vec3 v_weights;
-in vec2 v_uv;
-in vec2 v_uv2;
-in vec4 v_cell0;
-in vec4 v_cell1;
-in vec4 v_cell2;
-in float v_viewDepth;
-
-uniform sampler2D u_noise;
-// The opaque scene behind the water (linear HDR, mipmapped) and its raw depth.
-uniform sampler2D u_sceneColor;
-uniform sampler2D u_sceneDepth;
-uniform vec2 u_screenSize;
-
-out vec4 fragColor;
 
 vec2 ScreenUV() {
 	return gl_FragCoord.xy / u_screenSize;
 }
 
-// Light the final water colour with the shared shading model.
-vec4 WaterOutput(vec3 albedo, vec3 n, float specular, float roughness, float alpha) {
-	return vec4(Shade(albedo, n, v_worldPos, specular, roughness, 1.0), alpha);
+// Finish a water surface. `radiance` is already the light leaving it (lit
+// body, reflection, foam); all that is added is the sun's glint off the
+// rippled normal -- Shade with no albedo is exactly its specular lobe.
+vec4 WaterOutput(vec3 radiance, vec3 n, float specular, float roughness, float alpha) {
+	// Capped: a near-mirror GGX peak runs to hundreds, and Shade's Schlick term
+	// reaches 1 looking toward the sun whatever `specular` is, so the sun glitter
+	// burned white blotches into the sea.
+	// Compressed softly so the sparkle keeps its shape instead of clipping flat.
+	const float GLINT_MAX = 0.5;
+	vec3 glint = Shade(vec3(0.0), n, v_worldPos, specular, roughness, 1.0);
+	return vec4(ResourceView(radiance + glint / (1.0 + glint) * GLINT_MAX, v_resource), alpha);
 }

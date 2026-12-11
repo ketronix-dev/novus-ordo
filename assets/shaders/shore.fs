@@ -4,12 +4,11 @@
 const vec3 SHALLOW = vec3(0.0134, 0.2330, 0.3185); // sRGB (0.12, 0.52, 0.60)
 const vec3 DEEP = vec3(0.0039, 0.0397, 0.1473);    // sRGB (0.05, 0.22, 0.42)
 const vec3 FOAM = vec3(0.9114, 0.9551, 1.0);       // sRGB (0.96, 0.98, 1.0)
-const vec3 SKY = vec3(0.2140, 0.3931, 0.5705);     // sRGB (0.50, 0.66, 0.78)
-const float DEPTH_FADE = 4.5;
+const float DEPTH_FADE = 3.0;
 const float WAVE_STRENGTH = 0.45;
 const float REFRACTION_STRENGTH = 0.014;
 const float FOAM_DISTANCE = 0.26;
-const float CAUSTIC_STRENGTH = 0.6;
+const float CAUSTIC_STRENGTH = 0.2;
 const float MIN_ABSORPTION = 0.10;
 
 void main() {
@@ -45,21 +44,21 @@ void main() {
 	body += SeaScatter(SHALLOW, n, world_view, absorbed);
 
 	float fresnel = SeaFresnel(n, world_view);
-	vec3 surface = mix(body, SeaSky(SKY, n, world_view), fresnel * 0.65);
+	vec3 surface = mix(body, SeaReflection(n, world_view), fresnel);
 
 	float surf = Foam(shore, v_worldPos.xz, u_noise, u_time);
 	// Contact foam fades out across the surf so the two don't double up.
 	float contact = DepthIntersectionFoam(depth_below, v_worldPos.xz, u_noise, u_time, FOAM_DISTANCE)
 		* (1.0 - smoothstep(0.30, 0.75, shore));
 	float foam = clamp(max(surf, contact), 0.0, 1.0);
-	surface = mix(surface, FOAM, foam);
+	surface = mix(surface, FoamLit(FOAM, n), foam);
 
 	// The water fades out over the last fraction of a unit so the waterline
 	// meets the sand softly instead of on a hard polygon edge.
 	float waterline = smoothstep(0.02, 0.40, thickness);
 	fragColor = WaterOutput(
-		clamp(surface, 0.0, 1.0) * visibility, n,
+		max(surface, 0.0) * visibility, n,
 		mix(mix(0.4, 1.0, fresnel), 0.1, foam) * explored,
 		mix(mix(0.03, 0.12, absorbed), 0.65, foam),
-		explored * waterline);
+		explored * max(waterline, foam));
 }

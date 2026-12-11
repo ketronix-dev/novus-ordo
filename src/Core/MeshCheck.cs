@@ -116,12 +116,12 @@ public static class MeshCheck
         foreach (HexGridChunk chunk in grid.Chunks)
         {
             float[] d = chunk.Terrain.VertexData;
+            int[] tri = chunk.Terrain.Indices;
             const int f = HexMesh.FloatsPerVertex;
-            for (int t = 0; t + 3 * f <= d.Length; t += 3 * f)
+            Vector3 At(int i) => new(d[tri[i] * f], d[tri[i] * f + 1], d[tri[i] * f + 2]);
+            for (int t = 0; t + 3 <= tri.Length; t += 3)
             {
-                var a = new Vector3(d[t], d[t + 1], d[t + 2]);
-                var b = new Vector3(d[t + f], d[t + f + 1], d[t + f + 2]);
-                var c = new Vector3(d[t + 2 * f], d[t + 2 * f + 1], d[t + 2 * f + 2]);
+                Vector3 a = At(t), b = At(t + 1), c = At(t + 2);
                 Vector3 n = Vector3.Cross(b - a, c - a);
                 if (n.LengthSquared() < 1e-10f)
                 {

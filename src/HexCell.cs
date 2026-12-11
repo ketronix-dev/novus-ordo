@@ -117,6 +117,9 @@ public class HexCell
     private int _urbanLevel, _farmLevel, _plantLevel;
     private int _specialIndex;
     private bool _walled;
+    private int _owner;
+    // Amount per HexResources.Types index; null while the cell holds none.
+    private ushort[] _resources;
 
     /// <summary>Path/selection highlight, drawn flat over the cell; null when off.</summary>
     public ColorF? Highlight { get; private set; }
@@ -133,7 +136,13 @@ public class HexCell
 
     public void EnableHighlight(ColorF color) => Highlight = color;
 
-    /// <summary>Which large special feature (castle/ziggurat/megaflora) this cell has, if any.</summary>
+    /// <summary>Special feature that marks a faction's capital: its house.</summary>
+    public const int CapitalSpecialIndex = 4;
+
+    /// <summary>
+    /// Which large special feature this cell has, if any: 1 castle, 2
+    /// ziggurat, 3 megaflora, <see cref="CapitalSpecialIndex"/> capital house.
+    /// </summary>
     public int SpecialIndex
     {
         get => _specialIndex;
@@ -149,6 +158,60 @@ public class HexCell
     }
 
     public bool IsSpecial => _specialIndex > 0;
+
+    /// <summary>Faction owning the cell, 0 for no one; see <see cref="HexTerritory"/>.</summary>
+    public int Owner
+    {
+        get => _owner;
+        set
+        {
+            if (_owner == value)
+            {
+                return;
+            }
+            _owner = value;
+            // The border lines change two cells out: a neighbouring river
+            // cell's banks follow this owner, and so do the lines it shares
+            // with its own neighbours. The terrain does not change.
+            Chunk?.RefreshDecals();
+            foreach (HexCell neighbor in _neighbors)
+            {
+                if (neighbor == null)
+                {
+                    continue;
+                }
+                neighbor.Chunk?.RefreshDecals();
+                foreach (HexCell next in neighbor._neighbors)
+                {
+                    next?.Chunk?.RefreshDecals();
+                }
+            }
+        }
+    }
+
+    /// <summary>How much of resource <paramref name="type"/> (a <see cref="HexResources.Types"/> index) this hex holds.</summary>
+    public int GetResource(int type) => _resources?[type] ?? 0;
+
+    /// <summary>Set this hex's own amount of one resource; the rest of its deposit is not touched.</summary>
+    public void SetResource(int type, int amount)
+    {
+        if (amount == GetResource(type))
+        {
+            return;
+        }
+        _resources ??= new ushort[HexResources.Types.Length];
+        _resources[type] = (ushort)Math.Clamp(amount, 0, ushort.MaxValue);
+        ShaderData?.RefreshResource(this);
+    }
+
+    public void ClearResources()
+    {
+        if (_resources != null)
+        {
+            Array.Clear(_resources);
+            ShaderData?.RefreshResource(this);
+        }
+    }
 
     public bool Walled
     {
@@ -572,6 +635,21 @@ public class HexCell
         writer.Write((byte)roadFlags);
 
         writer.Write(IsExplored);
+        writer.Write((byte)_owner);
+        int count = 0;
+        for (int t = 0; t < HexResources.Types.Length; t++)
+        {
+            count += GetResource(t) > 0 ? 1 : 0;
+        }
+        writer.Write((byte)count);
+        for (int t = 0; t < HexResources.Types.Length; t++)
+        {
+            if (GetResource(t) > 0)
+            {
+                writer.Write((byte)t);
+                writer.Write((ushort)GetResource(t));
+            }
+        }
     }
 
     public void Load(System.IO.BinaryReader reader, int header)
@@ -610,6 +688,28 @@ public class HexCell
         // Exploration was added in map format 3; older maps start unexplored.
         IsExplored = header >= 3 && reader.ReadBoolean();
         ShaderData?.RefreshVisibility(this);
+        // Territory was added in map format 6.
+        _owner = header >= 6 ? reader.ReadByte() : 0;
+        if (_owner > HexTerritory.MaxFactions)
+        {
+            _owner = 0;
+        }
+        // Format 7 stored one resource per cell, 8 any number of them.
+        ClearResources();
+        int stored = header >= 8 ? reader.ReadByte() : header == 7 ? 1 : 0;
+        for (int i = 0; i < stored; i++)
+        {
+            int type = reader.ReadByte();
+            int amount = reader.ReadUInt16();
+            if (header == 7)
+            {
+                type--; // 0 meant none
+            }
+            if (type >= 0 && type < HexResources.Types.Length)
+            {
+                SetResource(type, amount);
+            }
+        }
     }
 
     public void SetLabel(string text) => Label = string.IsNullOrEmpty(text) ? null : text;

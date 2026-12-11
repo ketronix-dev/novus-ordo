@@ -20,16 +20,14 @@
 const vec3 SHALLOW = vec3(0.1329, 0.7484, 0.5705);  // sRGB (0.40, 0.88, 0.78)
 const vec3 DEEP = vec3(0.0039, 0.1065, 0.1789);     // sRGB (0.05, 0.36, 0.46)
 const vec3 FOAM = vec3(0.8900, 0.9551, 1.0);        // sRGB (0.95, 0.98, 1.0)
-const vec3 SKY = vec3(0.2140, 0.3931, 0.5705);      // sRGB (0.50, 0.66, 0.78)
 // The sea's own shading constants; sea_blend crossfades every one of them, or
 // a visible step remains exactly on the shared mesh edge. Must match water.fs,
 // shore.fs and estuary.fs.
 const vec3 SEA_SHALLOW = vec3(0.0134, 0.2330, 0.3185);
 const vec3 SEA_DEEP = vec3(0.0039, 0.0397, 0.1473);
-const vec3 SEA_SKY = vec3(0.2140, 0.3931, 0.5705);
 const float SEA_MIN_ABSORPTION = 0.10;
-const float SEA_DEPTH_FADE = 4.5;
-const float SEA_CAUSTIC_STRENGTH = 0.6;
+const float SEA_DEPTH_FADE = 3.0;
+const float SEA_CAUSTIC_STRENGTH = 0.2;
 const float SEA_WAVE_STRENGTH = 0.45;
 
 // A river is a fraction of the sea's depth, so this is correspondingly small.
@@ -40,7 +38,7 @@ const float MIN_ABSORPTION = 0.42;
 const float REFRACTION_STRENGTH = 0.009;
 // Small: a river is chopped up, not swelling.
 const float WAVE_STRENGTH = 0.22;
-const float CAUSTIC_STRENGTH = 0.45;
+const float CAUSTIC_STRENGTH = 0.2;
 // Width of the foam dragging along each bank, as a share of the channel.
 const float BANK_FOAM_WIDTH = 0.20;
 const float WHITEWATER = 0.45;
@@ -102,18 +100,21 @@ void main() {
 	// Two water models, crossfaded: the river keeps the bed multiplied through
 	// its tint, the sea keeps its colour dominant over a faint bed.
 	vec3 tint = mix(shallow_here, deep_here, absorbed);
-	vec3 body_river = mix(bed * tint, tint, max(absorbed, 0.78));
+	vec3 body_river = mix(bed * WaterTransmittance(tint, absorbed), tint * WaterIncident(), max(absorbed, 0.78));
 	vec3 body_sea = SeaBody(bed, shallow_here, deep_here, absorbed);
 	vec3 body = mix(body_river, body_sea, sea_blend);
+	// The estuary and the sea add this too; without it the mouth stays a step darker.
+	body += SeaScatter(SEA_SHALLOW, n, world_view, absorbed) * sea_blend;
 
 	// A waterfall sees the sky or the sea in the screen copy, not a riverbed;
 	// keep the water colour dominant so it cannot turn into a dark wedge.
 	float waterfall_mask = smoothstep(0.25, 0.75, waterfall);
-	body = mix(body, mix(shallow_here, deep_here, 0.25), waterfall_mask);
+	body = mix(body, mix(shallow_here, deep_here, 0.25) * WaterIncident(), waterfall_mask);
 
-	float fresnel = SeaFresnel(n, world_view);
-	vec3 sky_here = SeaSky(mix(SKY, SEA_SKY, sea_blend), n, world_view);
-	vec3 surface = mix(body, sky_here, fresnel * mix(0.5, 0.65, sea_blend));
+	// Weak in the channel: a river is narrower than the SSR hit window, so its
+	// reflection picks up the bank or the backdrop and the water reads as a hole.
+	float fresnel = SeaFresnel(n, world_view) * mix(0.25, 1.0, sea_blend);
+	vec3 surface = mix(body, SeaReflection(n, world_view), fresnel);
 
 	// Flow streaks, scrolling downstream in UV space so they track the bends.
 	float flow = clamp(River(v_uv, u_noise, u_time), 0.0, 1.0);
@@ -126,14 +127,17 @@ void main() {
 	float side_cut = 1.0 - smoothstep(0.0, 0.46, to_bank);
 	float lateral = 1.0 - side_cut * smoothstep(0.0, 0.4, mouth_fade);
 	float ragged = mouth_fade + (flow - 0.5) * 0.24;
-	float dissolve = (1.0 - smoothstep(-0.08, 0.92, ragged)) * lateral;
+	float dissolve = (1.0 - smoothstep(-0.08, 0.45, ragged)) * lateral;
 	float bank = 1.0 - smoothstep(BANK_FOAM_WIDTH * 0.55, BANK_FOAM_WIDTH, to_bank);
 	float rapids = smoothstep(1.0 - WHITEWATER * 0.5, 1.0, flow);
-	float foam = clamp(max(bank * (0.35 + flow * 0.65), rapids), 0.0, 1.0) * dissolve;
-	surface = mix(surface, FOAM, foam);
+	// Bank foam and whitewater are river things: gone before the mouth, or their
+	// white lines run on into the sea and mark the seam.
+	float foam = clamp(max(bank * (0.35 + flow * 0.65), rapids), 0.0, 1.0) * dissolve
+		* (1.0 - smoothstep(0.4, 0.9, sea_blend));
+	surface = mix(surface, FoamLit(FOAM, n), foam);
 
 	fragColor = WaterOutput(
-		clamp(surface, 0.0, 1.0) * visibility, n,
+		max(surface, 0.0) * visibility, n,
 		mix(mix(mix(0.4, 0.9, fresnel), mix(0.4, 1.0, fresnel), sea_blend), 0.1, foam) * explored,
 		mix(mix(mix(0.14, 0.26, absorbed), mix(0.03, 0.12, absorbed), sea_blend), 0.65, foam),
 		explored * dissolve);

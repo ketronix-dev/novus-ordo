@@ -20,11 +20,22 @@ public static class Game
 {
     public static int Run(Options options)
     {
-        Raylib.SetConfigFlags(ConfigFlags.ResizableWindow | ConfigFlags.VSyncHint);
+        // No vsync: it would pin the frame rate to the monitor (60 Hz); cap in software instead.
+        Raylib.SetConfigFlags(ConfigFlags.ResizableWindow);
         Raylib.SetTraceLogLevel(TraceLogLevel.Warning);
         Raylib.InitWindow(1280, 720, "Novus Ordo");
+        Raylib.SetTargetFPS(60);
         Raylib.SetExitKey(KeyboardKey.Null); // Escape closes dialogs instead
         Raylib.SetWindowMinSize(640, 400);
+        if (options.ShotPath == null)
+        {
+            // Borderless full screen, pixel for pixel. Under xwayland-satellite a desktop maximize
+            // never resizes the X window (nor says so): a 1280x720 window was stretched, pixelated,
+            // and a monitor-sized one is cut off under Glide's bar. F11 gives the (monitor-sized) window.
+            int monitor = Raylib.GetCurrentMonitor();
+            Raylib.SetWindowSize(Raylib.GetMonitorWidth(monitor), Raylib.GetMonitorHeight(monitor));
+            Raylib.ToggleBorderlessWindowed();
+        }
 
         var grid = new HexGrid();
         var gameUI = new HexGameUI { Grid = grid };
@@ -47,14 +58,72 @@ public static class Game
         {
             camera.SetZoom(zoom);
         }
+        if (options.ShotPath != null)
+        {
+            camera.EdgeScrollEnabled = false; // wherever the real pointer sits, the shot stays put
+        }
 
         var renderer = new Renderer();
         var newMapMenu = new NewMapMenu(editor);
         var saveLoadMenu = new SaveLoadMenu(editor);
-        var panel = new EditorPanel(editor, newMapMenu, saveLoadMenu);
         var tooltip = new HexCellTooltip();
         var fps = new FpsCounter();
+        // Fly mode (the default for now): camera only. Edit mode stays on
+        // underneath because that is what reveals the whole map -- the fog of
+        // war only applies in game mode -- but nothing reads input to edit it.
+        bool fly = !options.Edit;
+        EditorPanel panel = fly ? null : new EditorPanel(editor, newMapMenu, saveLoadMenu);
+        var viewModes = new ViewModeBar(grid.CellShaderData);
+        var economy = new Economy();
+        Hud hud = null;
+        var zoneLabels = new ResourceZoneLabels();
+        if (fly)
+        {
+            editor.SetEditMode(true);
+            camera.DragButton = MouseButton.Left;
+            economy.Reset(grid);
+            hud = new Hud(grid, economy);
+            Ui.DesignScale = true;
+            HexCell capital = FindCapital(grid, Economy.Player);
+            if (capital != null)
+            {
+                // Start with a hex next to the capital selected, a wooded one if there is one (as the mockup does).
+                for (int d = 0; d < 6; d++)
+                {
+                    HexCell n = capital.GetNeighbor((HexDirection)d);
+                    if (n != null && n.Owner == Economy.Player && !n.IsUnderwater && (hud.Selected == null || n.GetResource(Economy.Wood) > 0))
+                    {
+                        hud.Selected = n;
+                    }
+                }
+                camera.CenterOn(capital.Position);
+                // Zoom so a hex is as wide as in the mockup, whose map fits the window: 78 of 900 px (unless --zoom says otherwise).
+                if (options.Zoom == null)
+                {
+                    float best = 0f, bestError = float.MaxValue;
+                    float target = 78f / HexMetrics.InnerDiameter * Raylib.GetScreenHeight() / 900f;
+                    for (int i = 0; i <= 40; i++)
+                    {
+                        camera.SetZoom(i / 40f);
+                        camera.CenterOn(capital.Position);
+                        if (camera.WorldToScreen(capital.Position, out _, out float ppu) && MathF.Abs(ppu - target) < bestError)
+                        {
+                            best = i / 40f;
+                            bestError = MathF.Abs(ppu - target);
+                        }
+                    }
+                    camera.SetZoom(best);
+                    camera.CenterOn(capital.Position);
+                }
+                // Then move it left of centre, clear of the build window that starts open on the right.
+                if (camera.WorldToScreen(capital.Position, out _, out float pixelsPerUnit))
+                {
+                    camera.CenterOn(capital.Position + new Vector3(Raylib.GetScreenWidth() * 0.2f / pixelsPerUnit, 0f, 0f));
+                }
+            }
+        }
 
+        var selectedOutline = new HexCellOutline { LineColor = new ColorF(0.92f, 0.76f, 0.39f), FillAlpha = 0f };
         HexCell hovered = null;
         editor.CellUnderCursor = () => hovered;
         gameUI.CellUnderCursor = () => hovered;
@@ -63,6 +132,10 @@ public static class Game
         while (!Raylib.WindowShouldClose())
         {
             float dt = Raylib.GetFrameTime();
+            if (Raylib.IsKeyPressed(KeyboardKey.F11))
+            {
+                Raylib.ToggleBorderlessWindowed();
+            }
             Ui.BeginFrame();
             bool overUi = Ui.PointerOverUi;
             bool keyboard = Ui.KeyboardCaptured || Ui.ModalOpen;
@@ -74,24 +147,47 @@ public static class Game
             hovered = null;
             if (!overUi)
             {
-                (Vector3 origin, Vector3 direction) = camera.ScreenRay(Ui.Mouse);
+                (Vector3 origin, Vector3 direction) = camera.ScreenRay(Raylib.GetMousePosition());
                 if (grid.Raycast(origin, direction, out Vector3 hit))
                 {
                     hovered = grid.GetCell(hit);
                 }
             }
-            editor.Update(overUi, keyboard);
-            gameUI.Update(overUi);
+            if (!fly)
+            {
+                editor.Update(overUi, keyboard);
+                gameUI.Update(overUi);
+            }
+            hud?.Update(dt, hovered, overUi || keyboard);
             tooltip.BuildOutline(hovered, renderer.Overlay);
+            if (hud?.Selected != null && hud.Selected != hovered)
+            {
+                selectedOutline.Build(hud.Selected, renderer.Overlay);
+            }
 
             Raylib.BeginDrawing();
             renderer.Render(grid, camera, (float)(Raylib.GetTime() % 3600.0));
             DrawLabels(grid, camera);
-            tooltip.Draw(hovered);
-            panel.Draw();
+            zoneLabels.Draw(grid, camera);
+            hud?.DrawWorld(camera);
+            Ui.Begin();
+            if (hud != null)
+            {
+                hud.Draw(hovered, camera);
+            }
+            else
+            {
+                tooltip.Draw(hovered);
+                viewModes.Draw();
+            }
+            panel?.Draw();
             newMapMenu.Draw();
             saveLoadMenu.Draw();
-            fps.Draw(dt);
+            if (hud == null)
+            {
+                fps.Draw(dt); // the mockup has no frame counter
+            }
+            Ui.End();
             Ui.EndFrame();
 
             frame++;
@@ -113,9 +209,24 @@ public static class Game
             chunk.Release();
         }
         renderer.Dispose();
+        hud?.Unload();
         Ui.UnloadFonts();
         Raylib.CloseWindow();
         return 0;
+    }
+
+
+    private static HexCell FindCapital(HexGrid grid, int owner)
+    {
+        for (int i = 0; i < grid.CellCountXValue * grid.CellCountZValue; i++)
+        {
+            HexCell cell = grid.GetCellByIndex(i);
+            if (cell.SpecialIndex == HexCell.CapitalSpecialIndex && cell.Owner == owner)
+            {
+                return cell;
+            }
+        }
+        return null;
     }
 
     /// <summary>
@@ -154,9 +265,11 @@ public sealed class Options
     /// <summary>Save a screenshot to this path after <see cref="ShotFrames"/> frames, then exit.</summary>
     public string ShotPath;
     public int ShotFrames = 90;
-    public int SizeX = 40, SizeZ = 30;
+    public int SizeX = 105, SizeZ = 75;
     public int? Seed;
     public bool Wrap;
+    /// <summary>Editor panel, painting, units and fog of war; off = fly-around camera only.</summary>
+    public bool Edit;
     /// <summary>Start zoomed (0 = farthest, 1 = closest) instead of the default.</summary>
     public float? Zoom;
 
@@ -174,6 +287,7 @@ public sealed class Options
                 case "--frames": o.ShotFrames = int.Parse(Next()); break;
                 case "--seed": o.Seed = int.Parse(Next()); break;
                 case "--wrap": o.Wrap = true; break;
+                case "--edit": o.Edit = true; break;
                 case "--zoom": o.Zoom = float.Parse(Next(), System.Globalization.CultureInfo.InvariantCulture); break;
                 case "--size":
                     string[] parts = Next().Split('x');

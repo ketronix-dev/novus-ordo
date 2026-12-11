@@ -15,7 +15,7 @@ public sealed class EditorPanel
     private const float Pad = 10f;
     private const float Row = 24f;
 
-    private static readonly string[] TerrainNames = { "Sand", "Grass", "Mud", "Stone", "Snow", "None" };
+    private static readonly string[] TerrainNames = { "Sand", "Grass", "Swamp", "Stone", "Snow", "None" };
     private static readonly Color[] TerrainColors =
     {
         new(217, 199, 128, 255), new(82, 153, 77, 255), new(128, 97, 66, 255),
@@ -30,9 +30,9 @@ public sealed class EditorPanel
     // Mirrors of the editor's defaults, so the panel shows what painting does.
     private bool _editMode = true;
     private int _terrain = -1;
-    private int _elevation, _water, _brush, _urban, _farm, _plant, _special;
+    private int _elevation, _water, _brush, _urban, _farm, _plant, _special, _owner;
     private bool _applyElevation = true, _applyWater = true;
-    private bool _applyUrban, _applyFarm, _applyPlant, _applySpecial;
+    private bool _applyUrban, _applyFarm, _applyPlant, _applySpecial, _applyOwner;
     private int _riverMode, _roadMode, _wallMode;
     private bool _showGrid, _showLabels, _showMapData;
     private readonly bool[] _open = { true, true, false, false, false };
@@ -56,11 +56,11 @@ public sealed class EditorPanel
         }
         if (!Visible)
         {
-            Ui.Text("Tab: editor panel", new Vector2(10, Raylib.GetScreenHeight() - 24), 13, Ui.DimText);
+            Ui.Text("Tab: editor panel", new Vector2(10, Ui.Height - 24), 13, Ui.DimText);
             return;
         }
 
-        float height = Raylib.GetScreenHeight() - Margin * 2f;
+        float height = Ui.Height - Margin * 2f;
         var panel = new Rectangle(Margin, Margin, Width, height);
         Ui.Panel(panel);
         float x = panel.X + Pad;
@@ -123,7 +123,7 @@ public sealed class EditorPanel
         float contentHeight = MeasureBody();
         _scroll = Math.Clamp(_scroll, 0f, MathF.Max(0f, contentHeight - area.Height));
 
-        Raylib.BeginScissorMode((int)area.X - 2, (int)area.Y, (int)area.Width + 4, (int)area.Height);
+        Ui.BeginScissor(new Rectangle(area.X - 2, area.Y, area.Width + 4, area.Height));
         float x = area.X, w = area.Width;
         float y = area.Y - _scroll;
         bool inside(float top) => top + Row > area.Y && top < area.Y + area.Height;
@@ -154,8 +154,11 @@ public sealed class EditorPanel
             if (inside(y)) SliderRow(x, y, w, "Plant", ref _applyPlant, ref _plant, 0, 3, true,
                 _editor.SetApplyPlantLevel, v => _editor.SetPlantLevel(v));
             y += Row;
-            if (inside(y)) SliderRow(x, y, w, "Special", ref _applySpecial, ref _special, 0, 3, true,
+            if (inside(y)) SliderRow(x, y, w, "Special", ref _applySpecial, ref _special, 0, HexCell.CapitalSpecialIndex, true,
                 _editor.SetApplySpecialIndex, v => _editor.SetSpecialIndex(v));
+            y += Row;
+            if (inside(y)) SliderRow(x, y, w, "Owner", ref _applyOwner, ref _owner, 0, HexTerritory.MaxFactions, true,
+                _editor.SetApplyOwner, v => _editor.SetOwner(v));
             y += Row;
         }
         if (Section(ref y, x, w, 3, "Rivers / Roads / Walls"))
@@ -185,12 +188,12 @@ public sealed class EditorPanel
             }
             y += Row;
         }
-        Raylib.EndScissorMode();
+        Ui.EndScissor();
     }
 
     private float MeasureBody()
     {
-        int[] rows = { 2, 1, 4, 3, 3 };
+        int[] rows = { 2, 1, 5, 3, 3 };
         float h = 0f;
         for (int i = 0; i < rows.Length; i++)
         {

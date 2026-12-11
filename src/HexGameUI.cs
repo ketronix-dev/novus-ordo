@@ -18,8 +18,6 @@ public sealed class HexGameUI
     /// <summary>The cell under the mouse this frame, or null (also null over UI).</summary>
     public Func<HexCell> CellUnderCursor { get; set; }
 
-    public HexUnit SelectedUnit => _selectedUnit;
-
     public void SetEditMode(bool toggle)
     {
         _active = !toggle;
@@ -38,6 +36,10 @@ public sealed class HexGameUI
         if (!_active || Grid == null || pointerOverUi)
         {
             return;
+        }
+        if (_selectedUnit?.Location == null)
+        {
+            _selectedUnit = null; // removed, or gone with the map
         }
 
         if (Raylib.IsMouseButtonPressed(MouseButton.Left))

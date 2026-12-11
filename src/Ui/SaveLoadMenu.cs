@@ -46,7 +46,7 @@ public sealed class SaveLoadMenu
         Ui.Modal(() =>
         {
             const float w = 320f, h = 380f;
-            var r = new Rectangle((Raylib.GetScreenWidth() - w) * 0.5f, (Raylib.GetScreenHeight() - h) * 0.5f, w, h);
+            var r = new Rectangle((Ui.Width - w) * 0.5f, (Ui.Height - h) * 0.5f, w, h);
             Ui.Panel(r);
             float x = r.X + 16, y = r.Y + 14, bw = w - 32;
             Ui.CenteredText(_saveMode ? "Save Map" : "Load Map", new Rectangle(r.X, y, w, 22), 16, Ui.HeaderText);
@@ -59,7 +59,7 @@ public sealed class SaveLoadMenu
                 _scroll -= Raylib.GetMouseWheelMove() * 24f;
             }
             _scroll = Math.Clamp(_scroll, 0f, MathF.Max(0f, _maps.Length * 24f - list.Height));
-            Raylib.BeginScissorMode((int)list.X, (int)list.Y, (int)list.Width, (int)list.Height);
+            Ui.BeginScissor(list);
             for (int i = 0; i < _maps.Length; i++)
             {
                 var item = new Rectangle(list.X + 3, list.Y + 3 + i * 24 - _scroll, list.Width - 6, 22);
@@ -72,7 +72,7 @@ public sealed class SaveLoadMenu
                     _name = _maps[i];
                 }
             }
-            Raylib.EndScissorMode();
+            Ui.EndScissor();
             if (_maps.Length == 0)
             {
                 Ui.CenteredText("no saved maps", list, 13, Ui.DimText);

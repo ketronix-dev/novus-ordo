@@ -31,6 +31,8 @@ public sealed class HexMapEditor
     private bool _applyFarmLevel;
     private bool _applyPlantLevel;
     private bool _applySpecialIndex;
+    private bool _applyOwner;
+    private int _activeOwner;
     private int _brushSize;
 
     private OptionalToggle _riverMode = OptionalToggle.Ignore;
@@ -225,6 +227,10 @@ public sealed class HexMapEditor
         {
             cell.SpecialIndex = _activeSpecialIndex;
         }
+        if (_applyOwner)
+        {
+            cell.Owner = _activeOwner;
+        }
         if (_riverMode == OptionalToggle.No)
         {
             cell.RemoveRiver();
@@ -297,6 +303,8 @@ public sealed class HexMapEditor
     public void SetPlantLevel(float level) => _activePlantLevel = (int)level;
     public void SetApplySpecialIndex(bool apply) => _applySpecialIndex = apply;
     public void SetSpecialIndex(float index) => _activeSpecialIndex = (int)index;
+    public void SetApplyOwner(bool apply) => _applyOwner = apply;
+    public void SetOwner(float owner) => _activeOwner = (int)owner;
 
     public void SetApplyElevation(bool apply)
     {
@@ -406,10 +414,11 @@ public sealed class HexMapEditor
     /// <summary>
     /// Map format version: 1 added the map size, 2 added units, 3 added the
     /// per-cell exploration state, 4 offsets elevation so generated maps can
-    /// store negative (sunken) values, 5 records east-west wrapping. Older files
-    /// still load.
+    /// store negative (sunken) values, 5 records east-west wrapping, 6 adds the
+    /// cell's owning faction, 7 its natural resource and amount, 8 any number
+    /// of resources per cell. Older files still load.
     /// </summary>
-    private const int MapFileVersion = 5;
+    private const int MapFileVersion = 8;
 
     /// <summary>Save the current map to user://maps/&lt;name&gt;.map.</summary>
     private static string MapPath(string mapName) => System.IO.Path.Combine(MapDir, mapName + ".map");
@@ -436,10 +445,13 @@ public sealed class HexMapEditor
         byte[] data = memory.ToArray();
 
         string path = MapPath(mapName);
+        string temp = path + ".tmp"; // not *.map, so a failed save never lists
         try
         {
             System.IO.Directory.CreateDirectory(MapDir);
-            System.IO.File.WriteAllBytes(path, data);
+            // Write aside, then swap in: a crash or full disk mid-write leaves the old save whole.
+            System.IO.File.WriteAllBytes(temp, data);
+            System.IO.File.Move(temp, path, overwrite: true);
         }
         catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException)
         {
@@ -462,21 +474,34 @@ public sealed class HexMapEditor
             return;
         }
 
-        byte[] data = System.IO.File.ReadAllBytes(path);
-        using var memory = new System.IO.MemoryStream(data);
-        using var reader = new System.IO.BinaryReader(memory);
-        int header = reader.ReadInt32();
-        if (header <= MapFileVersion)
+        try
         {
-            HexGrid.Load(reader, header);
-            HexMapCamera.ValidatePosition();
-            HexGrid.ShowUI(false);
-            Console.WriteLine($"Loaded map '{mapName}'.");
+            byte[] data = System.IO.File.ReadAllBytes(path);
+            using var memory = new System.IO.MemoryStream(data);
+            using var reader = new System.IO.BinaryReader(memory);
+            int header = reader.ReadInt32();
+            if (header < 0 || header > MapFileVersion)
+            {
+                Console.Error.WriteLine($"Unknown map format {header}");
+                return;
+            }
+            if (!HexGrid.Load(reader, header))
+            {
+                Console.Error.WriteLine($"Could not load {path}: unsupported map size.");
+                return;
+            }
         }
-        else
+        catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException or
+            IndexOutOfRangeException or ArgumentOutOfRangeException)
         {
-            Console.Error.WriteLine($"Unknown map format {header}");
+            // EndOfStreamException is an IOException. Cells may be half-read by now: start a blank map.
+            Console.Error.WriteLine($"Could not load {path}: {e.Message}");
+            HexGrid.CreateMap(HexGrid.CellCountXValue, HexGrid.CellCountZValue, HexGrid.Wrapping);
+            return;
         }
+        HexMapCamera.ValidatePosition();
+        HexGrid.ShowUI(false);
+        Console.WriteLine($"Loaded map '{mapName}'.");
     }
 
     public void DeleteMap(string mapName)
@@ -486,9 +511,13 @@ public sealed class HexMapEditor
             return;
         }
         string path = MapPath(mapName);
-        if (System.IO.File.Exists(path))
+        try
         {
-            System.IO.File.Delete(path);
+            System.IO.File.Delete(path); // no error when it is already gone
+        }
+        catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine($"Could not delete {path}: {e.Message}");
         }
     }
 
@@ -499,9 +528,16 @@ public sealed class HexMapEditor
             return Array.Empty<string>();
         }
         var names = new List<string>();
-        foreach (string f in System.IO.Directory.GetFiles(MapDir, "*.map"))
+        try
         {
-            names.Add(System.IO.Path.GetFileNameWithoutExtension(f));
+            foreach (string f in System.IO.Directory.GetFiles(MapDir, "*.map"))
+            {
+                names.Add(System.IO.Path.GetFileNameWithoutExtension(f));
+            }
+        }
+        catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine($"Could not list {MapDir}: {e.Message}");
         }
         names.Sort(StringComparer.Ordinal);
         return names.ToArray();

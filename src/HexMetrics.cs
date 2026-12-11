@@ -98,6 +98,13 @@ public static class HexMetrics
     /// </summary>
     private const float MountainFalloff = 3.0f;
 
+    /// <summary>
+    /// Rounds the summit: the distance fed to the profile is softened within
+    /// about this share of MountainRadius of the apex (a smooth |x|), so the
+    /// cone's corner becomes a cap. The foot is untouched.
+    /// </summary>
+    private const float MountainApexRounding = 0.12f;
+
     /// <summary>Radius over which a river flattens the range into a pass.</summary>
     private const float MountainRiverCarve = 10f;
 
@@ -192,7 +199,7 @@ public static class HexMetrics
                 {
                     // Max, not sum: overlapping cones then meet along a crease
                     // rather than piling up, and that crease is the ridgeline.
-                    float cone = peak * Mathf.Pow(1f - distance / MountainRadius, MountainFalloff);
+                    float cone = peak * Mathf.Pow(1f - SoftDistance(distance / MountainRadius), MountainFalloff);
                     if (cone > rise)
                     {
                         rise = cone;
@@ -228,6 +235,17 @@ public static class HexMetrics
         float detail = 1f - MountainRidgeAmount + MountainRidgeAmount * ridge;
 
         return rise * detail * carve;
+    }
+
+    /// <summary>
+    /// x in 0..1 with its corner at 0 rounded off: sqrt(x^2 + e^2) - e, rescaled
+    /// so 1 still maps to 1.
+    /// </summary>
+    private static float SoftDistance(float x)
+    {
+        const float e = MountainApexRounding;
+        float scale = 1f / (MathF.Sqrt(1f + e * e) - e);
+        return Math.Min(1f, (MathF.Sqrt(x * x + e * e) - e) * scale);
     }
 
     // Terrain type palette; cells store an index into this instead of a color.
@@ -726,7 +744,7 @@ public static class HexMetrics
     {
         new ColorF(0.85f, 0.78f, 0.5f).SrgbToLinear(),  // 0 sand
         new ColorF(0.32f, 0.6f, 0.3f).SrgbToLinear(),   // 1 grass
-        new ColorF(0.5f, 0.38f, 0.26f).SrgbToLinear(),  // 2 mud
+        new ColorF(0.36f, 0.40f, 0.22f).SrgbToLinear(), // 2 swamp (mud)
         new ColorF(0.55f, 0.55f, 0.58f).SrgbToLinear(), // 3 stone
         new ColorF(0.9f, 0.92f, 0.96f).SrgbToLinear(),  // 4 snow
     };

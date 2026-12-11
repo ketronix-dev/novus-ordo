@@ -20,7 +20,7 @@ public static class Ui
     public static readonly Color HeaderText = new(191, 217, 255, 255);
     public static readonly Color Accent = new(110, 160, 240, 255);
 
-    private static readonly Dictionary<int, Font> Fonts = new();
+    private static readonly Dictionary<(string file, int size), Font> Fonts = new();
     private static readonly List<Rectangle> Blocking = new();
     private static readonly List<Rectangle> BlockingLastFrame = new();
     private static int _activeId;
@@ -38,11 +38,68 @@ public static class Ui
     /// <summary>While set, only widgets drawn inside the modal react.</summary>
     public static bool ModalOpen { get; set; }
 
-    public static Vector2 Mouse => Raylib.GetMousePosition();
+    /// <summary>
+    /// UI zoom: everything between <see cref="Begin"/> and <see cref="End"/> is
+    /// laid out in UI units and drawn this many pixels per unit, so text and
+    /// widgets grow together. Larger on tall windows. Quantized, since every
+    /// font pixel size is its own atlas.
+    /// </summary>
+    public static float Scale { get; private set; } = 1f;
+
+    private const float BaseScale = 1.4f;
+
+    /// <summary>
+    /// One UI unit per CSS pixel, as a browser at 100% shows the UI mockup (the game
+    /// HUD is laid out in its CSS pixels), instead of the editor's rule. Below the
+    /// mockup's 760 px minimum height it shrinks rather than overflow.
+    /// </summary>
+    public static bool DesignScale { get; set; }
+
+    // Scale while drawing UI, 1 outside it (labels drawn straight over the map).
+    private static float _drawScale = 1f;
+
+    /// <summary>The pointer in UI units. World picking wants Raylib.GetMousePosition (pixels).</summary>
+    public static Vector2 Mouse => Raylib.GetMousePosition() / Scale;
+
+    /// <summary>Window size in UI units.</summary>
+    public static float Width => Raylib.GetScreenWidth() / Scale;
+    public static float Height => Raylib.GetScreenHeight() / Scale;
+
+    /// <summary>Start drawing UI: zooms raylib's 2D drawing by <see cref="Scale"/>.</summary>
+    public static void Begin()
+    {
+        Raylib.BeginMode2D(new Camera2D { Zoom = Scale });
+        _drawScale = Scale;
+    }
+
+    public static void End()
+    {
+        Raylib.EndMode2D();
+        _drawScale = 1f;
+    }
+
+    // The open scissor in UI units: widgets clipped away by it don't react either.
+    private static Rectangle? _clip;
+
+    /// <summary>Scissor in UI units (raylib's takes window pixels). Close it with <see cref="EndScissor"/>.</summary>
+    public static void BeginScissor(Rectangle r)
+    {
+        _clip = r;
+        Raylib.BeginScissorMode((int)(r.X * _drawScale), (int)(r.Y * _drawScale), (int)(r.Width * _drawScale), (int)(r.Height * _drawScale));
+    }
+
+    public static void EndScissor()
+    {
+        _clip = null;
+        Raylib.EndScissorMode();
+    }
 
     /// <summary>Call once per frame before any world input is processed.</summary>
     public static void BeginFrame()
     {
+        Scale = DesignScale
+            ? Raylib.GetWindowScaleDPI().Y * MathF.Max(0.75f, MathF.Min(1f, Raylib.GetScreenHeight() / 760f))
+            : MathF.Round(BaseScale * MathF.Max(1f, Raylib.GetScreenHeight() / 1080f) * 10f) / 10f;
         Vector2 m = Mouse;
         bool over = ModalOpen;
         foreach (Rectangle r in BlockingLastFrame)
@@ -85,9 +142,12 @@ public static class Ui
         }
     }
 
-    public static Font Font(int size)
+    public static Font Font(int size) => Font("NotoSans-Regular.ttf", size);
+
+    /// <summary>A font from assets/fonts at one pixel size; each (file, size) pair is its own atlas.</summary>
+    public static Font Font(string file, int size)
     {
-        if (!Fonts.TryGetValue(size, out Font font))
+        if (!Fonts.TryGetValue((file, size), out Font font))
         {
             // Latin-1, Cyrillic (map names), and the few marks the UI uses.
             var codepoints = new List<int>();
@@ -100,9 +160,9 @@ public static class Ui
                 codepoints.Add(c);
             }
             codepoints.AddRange(new[] { 0x2014, 0x2026, 0x2212 });
-            font = Raylib.LoadFontEx(Assets.Path("fonts/NotoSans-Regular.ttf"), size, codepoints.ToArray(), codepoints.Count);
+            font = Raylib.LoadFontEx(Assets.Path("fonts/" + file), size, codepoints.ToArray(), codepoints.Count);
             Raylib.SetTextureFilter(font.Texture, TextureFilter.Bilinear);
-            Fonts[size] = font;
+            Fonts[(file, size)] = font;
         }
         return font;
     }
@@ -116,10 +176,15 @@ public static class Ui
         Fonts.Clear();
     }
 
-    public static Vector2 Measure(string text, int size) => Raylib.MeasureTextEx(Font(size), text, size, 0f);
+    // The atlas is rasterized at the pixel size the text ends up on screen.
+    private static Font ScaledFont(float size, string file = "NotoSans-Regular.ttf") => Font(file, (int)MathF.Round(size * _drawScale));
 
-    public static void Text(string text, Vector2 position, int size, Color color) =>
-        Raylib.DrawTextEx(Font(size), text, new Vector2(MathF.Round(position.X), MathF.Round(position.Y)), size, 0f, color);
+    public static Vector2 Measure(string text, float size, string file = "NotoSans-Regular.ttf", float spacing = 0f) =>
+        Raylib.MeasureTextEx(ScaledFont(size, file), text, size, spacing);
+
+    public static void Text(string text, Vector2 position, float size, Color color, string file = "NotoSans-Regular.ttf", float spacing = 0f) =>
+        Raylib.DrawTextEx(ScaledFont(size, file), text,
+            new Vector2(MathF.Round(position.X * _drawScale) / _drawScale, MathF.Round(position.Y * _drawScale) / _drawScale), size, spacing, color);
 
     /// <summary>Text with a dark outline, for drawing straight over the map.</summary>
     public static void OutlinedText(string text, Vector2 position, int size, Color color, Color outline)
@@ -150,6 +215,15 @@ public static class Ui
         Blocking.Add(r);
     }
 
+    /// <summary>Claim an area from world input without drawing anything (custom-drawn UI).</summary>
+    public static void Block(Rectangle r) => Blocking.Add(r);
+
+    /// <summary>The pointer is over this rectangle (and no modal hides it).</summary>
+    public static bool IsHovered(Rectangle r) => Hovered(r);
+
+    /// <summary>A custom-drawn control was clicked this frame.</summary>
+    public static bool Hit(Rectangle r, string id) => Clicked(r, Id(r, id));
+
     public static void Separator(float x, float y, float width) =>
         Raylib.DrawRectangle((int)x, (int)y, (int)width, 1, new Color(255, 255, 255, 30));
 
@@ -159,7 +233,7 @@ public static class Ui
     public static void Modal(Action draw)
     {
         // Dim everything behind the dialog and swallow clicks on it.
-        Raylib.DrawRectangle(0, 0, Raylib.GetScreenWidth(), Raylib.GetScreenHeight(), new Color(0, 0, 0, 140));
+        Raylib.DrawRectangle(0, 0, (int)Width + 1, (int)Height + 1, new Color(0, 0, 0, 140));
         _modalDepth++;
         try
         {
@@ -171,7 +245,24 @@ public static class Ui
         }
     }
 
-    private static bool Hovered(Rectangle r) => Interactive && Raylib.CheckCollisionPointRec(Mouse, r);
+    private static bool Hovered(Rectangle r)
+    {
+        Vector2 m = Mouse;
+        if (!Interactive || !Raylib.CheckCollisionPointRec(m, r) || (_clip is Rectangle clip && !Raylib.CheckCollisionPointRec(m, clip)))
+        {
+            return false;
+        }
+        // UI that claimed this spot later in the frame (last frame's order) is drawn over this widget:
+        // it takes the pointer, so one click never fires a hidden widget too.
+        for (int i = Blocking.Count; i < BlockingLastFrame.Count; i++)
+        {
+            if (Raylib.CheckCollisionPointRec(m, BlockingLastFrame[i]))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
 
     private static bool Clicked(Rectangle r, int id)
     {
@@ -286,14 +377,14 @@ public static class Ui
                 submitted = true;
             }
         }
-        Raylib.BeginScissorMode((int)r.X + 4, (int)r.Y, (int)r.Width - 8, (int)r.Height);
+        BeginScissor(new Rectangle(r.X + 4, r.Y, r.Width - 8, r.Height));
         Text(text, new Vector2(r.X + 7, r.Y + (r.Height - 15) * 0.5f), 14, TextColor);
         if (focused && (int)(Raylib.GetTime() * 2) % 2 == 0)
         {
             float cx = r.X + 8 + Measure(text, 14).X;
             Raylib.DrawRectangle((int)cx, (int)r.Y + 5, 1, (int)r.Height - 10, TextColor);
         }
-        Raylib.EndScissorMode();
+        EndScissor();
         return submitted;
     }
 

@@ -44,16 +44,57 @@ vec4 hex_filter_cell_data(vec4 data) {
 	return data;
 }
 
-// One cell's data from a cell index. .w comes back as the 0-255 terrain type.
-vec4 hex_get_cell_data(float idx) {
+// Texel of a cell index in the per-cell textures.
+vec2 hex_cell_uv(float idx) {
 	vec2 uv;
 	uv.x = (idx + 0.5) * u_cellDataTexel.x;
 	float row = floor(uv.x);
 	uv.x -= row;
 	uv.y = (row + 0.5) * u_cellDataTexel.y;
-	vec4 data = textureLod(u_cellData, uv, 0.0);
+	return uv;
+}
+
+// One cell's data from a cell index. .w comes back as the 0-255 terrain type.
+vec4 hex_get_cell_data(float idx) {
+	vec4 data = textureLod(u_cellData, hex_cell_uv(idx), 0.0);
 	data.w *= 255.0;
 	return hex_filter_cell_data(data);
+}
+
+// Resource view: the chosen resources' zones tinted over a muted map. Per
+// cell (HexCellShaderData.ResourceData, same layout as u_cellData): rgb the
+// sRGB colour of the resource the cell shows, alpha how strongly (0 none,
+// else 0.3 up to 1 at the most there is).
+uniform sampler2D u_resourceData;
+uniform int u_resourceMode;
+
+// One cell's view colour (linear) premultiplied by its strength, strength in .a.
+// Dark kinds (coal) are lifted to a minimum brightness, or their zone would
+// vanish into the darkened map.
+vec4 hex_get_resource(float idx) {
+	if (u_resourceMode == 0) {
+		return vec4(0.0);
+	}
+	vec4 r = textureLod(u_resourceData, hex_cell_uv(idx), 0.0);
+	vec3 c = pow(r.rgb, vec3(2.2));
+	c *= max(1.0, 0.3 / max(dot(c, vec3(0.2126, 0.7152, 0.0722)), 1e-3));
+	return vec4(c * r.a, r.a);
+}
+
+// Applied to a finished (lit) colour, with the cells' view values already
+// blended by the cell weights. The map goes grey and dark so the zones read at
+// a glance; the tint keeps some of the relief's light and shade.
+vec3 ResourceView(vec3 color, vec4 resource) {
+	if (u_resourceMode == 0) {
+		return color;
+	}
+	float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
+	vec3 muted = vec3(luma * 0.2);
+	float s = resource.a;
+	vec3 tint = resource.rgb / max(s, 1e-4) * (0.8 + 1.2 * luma);
+	// Amount shows as both brightness and coverage. Squared: the filmic
+	// tonemap flattens bright tints, so a linear ramp barely shows.
+	return mix(muted, tint * (0.15 + 0.85 * s * s), min(1.0, s * 3.0));
 }
 
 // Cell data from XZ offset coordinates (features carry no cell indices).

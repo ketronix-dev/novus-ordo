@@ -19,6 +19,7 @@ in vec3 v_weights;
 in vec4 v_cell0;
 in vec4 v_cell1;
 in vec4 v_cell2;
+in vec4 v_resource;
 
 // Terrain patterns: shade (0..1) per type, types 0-3 in u_terrain0's
 // channels and type 4 in u_terrain1.r, tinted by u_terrainTints.
@@ -106,5 +107,5 @@ void main() {
 	// is indistinguishable from empty space.
 	vec3 albedo = c * grid * explored;
 	vec3 color = Shade(albedo, N, v_worldPos, 0.5 * explored, 0.9, explored);
-	fragColor = vec4(color + u_background * (1.0 - explored), 1.0);
+	fragColor = vec4(ResourceView(color, v_resource * explored) + u_background * (1.0 - explored), 1.0);
 }

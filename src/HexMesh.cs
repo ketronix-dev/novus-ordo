@@ -44,6 +44,14 @@ public sealed class HexMesh
     /// </summary>
     public bool ApplyGroundRelief = false;
 
+    /// <summary>
+    /// Times to halve the edges the surface bends across, bowing each new
+    /// vertex onto a curve, so creases at slope tops and feet, hex corners and
+    /// summits read as rounded. Needs SmoothNormals; only meaningful with cell
+    /// data and no uvs (the terrain layer).
+    /// </summary>
+    public int CurveSubdivisions = 0;
+
     private List<Vector3> _vertices;
     private List<Vector3> _cellIndices;
     private List<ColorF> _cellWeights;
@@ -61,15 +69,87 @@ public sealed class HexMesh
     /// <summary>Interleaved vertex data from the last Apply, three vertices per triangle.</summary>
     public float[] VertexData { get; private set; } = Array.Empty<float>();
 
+    /// <summary>Unique vertices in <see cref="VertexData"/>; 0 means the mesh is empty.</summary>
     public int VertexCount { get; private set; }
+
+    /// <summary>Triangle list into <see cref="VertexData"/>, CCW front (GL convention).</summary>
+    public int[] Indices { get; private set; } = Array.Empty<int>();
 
     /// <summary>World-space positions, three per triangle, kept only when UseCollider is set.</summary>
     public Vector3[] CollisionTriangles { get; private set; } = Array.Empty<Vector3>();
 
+    private const float BucketSize = 2f;
+    private int _bucketsX, _bucketsZ;
+    private int[] _bucketStart = Array.Empty<int>(), _bucketTriangles = Array.Empty<int>();
+
+    /// <summary>
+    /// Collision triangles (as offsets into <see cref="CollisionTriangles"/>)
+    /// whose XZ box overlaps the 2-unit grid square holding (x, z); empty
+    /// outside the bounds. Lets a height probe test a handful of triangles
+    /// instead of a whole chunk.
+    /// </summary>
+    public ReadOnlySpan<int> CollisionTrianglesNear(float x, float z)
+    {
+        int bx = (int)MathF.Floor((x - BoundsMin.X) / BucketSize);
+        int bz = (int)MathF.Floor((z - BoundsMin.Z) / BucketSize);
+        if (bx < 0 || bz < 0 || bx >= _bucketsX || bz >= _bucketsZ)
+        {
+            return ReadOnlySpan<int>.Empty;
+        }
+        int b = bz * _bucketsX + bx;
+        return _bucketTriangles.AsSpan(_bucketStart[b], _bucketStart[b + 1] - _bucketStart[b]);
+    }
+
+    private void BuildBuckets(Vector3[] tris)
+    {
+        _bucketsX = (int)((BoundsMax.X - BoundsMin.X) / BucketSize) + 1;
+        _bucketsZ = (int)((BoundsMax.Z - BoundsMin.Z) / BucketSize) + 1;
+        _bucketStart = new int[_bucketsX * _bucketsZ + 1];
+        (int x0, int x1, int z0, int z1) Range(int t)
+        {
+            Vector3 a = tris[t], b = tris[t + 1], c = tris[t + 2];
+            return (
+                (int)((MathF.Min(a.X, MathF.Min(b.X, c.X)) - BoundsMin.X) / BucketSize),
+                (int)((MathF.Max(a.X, MathF.Max(b.X, c.X)) - BoundsMin.X) / BucketSize),
+                (int)((MathF.Min(a.Z, MathF.Min(b.Z, c.Z)) - BoundsMin.Z) / BucketSize),
+                (int)((MathF.Max(a.Z, MathF.Max(b.Z, c.Z)) - BoundsMin.Z) / BucketSize));
+        }
+        // Counting pass, prefix sum, then fill: one flat array, no per-bucket lists.
+        for (int t = 0; t < tris.Length; t += 3)
+        {
+            var (x0, x1, z0, z1) = Range(t);
+            for (int z = z0; z <= z1; z++)
+            {
+                for (int x = x0; x <= x1; x++)
+                {
+                    _bucketStart[z * _bucketsX + x + 1]++;
+                }
+            }
+        }
+        for (int b = 1; b < _bucketStart.Length; b++)
+        {
+            _bucketStart[b] += _bucketStart[b - 1];
+        }
+        _bucketTriangles = new int[_bucketStart[^1]];
+        int[] fill = _bucketStart[..^1];
+        for (int t = 0; t < tris.Length; t += 3)
+        {
+            var (x0, x1, z0, z1) = Range(t);
+            for (int z = z0; z <= z1; z++)
+            {
+                for (int x = x0; x <= x1; x++)
+                {
+                    _bucketTriangles[fill[z * _bucketsX + x]++] = t;
+                }
+            }
+        }
+    }
+
     public Vector3 BoundsMin { get; private set; }
     public Vector3 BoundsMax { get; private set; }
 
-    private uint _vao, _vbo;
+    private uint _vao, _vbo, _ebo;
+    private int _drawCount;
     private bool _uploaded = true;
 
     public void Clear()
@@ -93,9 +173,24 @@ public sealed class HexMesh
 
     public void Apply()
     {
-        Vector3[] normals = ComputeNormals(_vertices, _triangles, SmoothNormals);
+        Vector3[] normals = ComputeNormals(
+            _vertices, _triangles, SmoothNormals, out int[] point, out Dictionary<long, int> edgeUses,
+            out Dictionary<(int, int, int), Vector3> seamSums);
+        var seamIds = new Dictionary<(int, int, int), List<int>>();
+        if (CurveSubdivisions > 0 && SmoothNormals)
+        {
+            normals = SubdivideCurves(normals, point, edgeUses);
+        }
         int count = _triangles.Count;
-        var data = new float[count * FloatsPerVertex];
+        // Weld identical vertex records. The builder emits three fresh
+        // vertices per triangle, but neighbouring triangles mostly repeat the
+        // same position, normal, cell data and uvs bit for bit (every placement
+        // is a pure function of position), so sharing them lets the GPU run
+        // the vertex shader once per vertex instead of once per corner.
+        var unique = new Dictionary<(Vector4, Vector4, Vector4, Vector4), int>(count / 2);
+        var data = new List<float>(count * FloatsPerVertex / 2);
+        var indices = new int[count];
+        Span<float> r = stackalloc float[FloatsPerVertex];
         var min = new Vector3(float.MaxValue);
         var max = new Vector3(float.MinValue);
         for (int t = 0; t < count; t += 3)
@@ -106,33 +201,56 @@ public sealed class HexMesh
             for (int k = 0; k < 3; k++)
             {
                 int i = _triangles[t + (k == 0 ? 0 : 3 - k)];
-                int o = (t + k) * FloatsPerVertex;
                 Vector3 v = _vertices[i];
                 Vector3 n = normals[i];
-                data[o] = v.X; data[o + 1] = v.Y; data[o + 2] = v.Z;
-                data[o + 3] = n.X; data[o + 4] = n.Y; data[o + 5] = n.Z;
+                r.Clear();
+                r[0] = v.X; r[1] = v.Y; r[2] = v.Z;
+                r[3] = n.X; r[4] = n.Y; r[5] = n.Z;
                 if (UseCellData)
                 {
                     Vector3 ci = _cellIndices[i];
                     ColorF w = _cellWeights[i];
-                    data[o + 6] = ci.X; data[o + 7] = ci.Y; data[o + 8] = ci.Z;
-                    data[o + 9] = w.R; data[o + 10] = w.G; data[o + 11] = w.B;
+                    r[6] = ci.X; r[7] = ci.Y; r[8] = ci.Z;
+                    r[9] = w.R; r[10] = w.G; r[11] = w.B;
                 }
                 if (UseUv)
                 {
-                    data[o + 12] = _uvs[i].X; data[o + 13] = _uvs[i].Y;
+                    r[12] = _uvs[i].X; r[13] = _uvs[i].Y;
                 }
                 if (UseUv2)
                 {
-                    data[o + 14] = _uv2s[i].X; data[o + 15] = _uv2s[i].Y;
+                    r[14] = _uv2s[i].X; r[15] = _uv2s[i].Y;
                 }
+                var key = (new Vector4(r[..4]), new Vector4(r[4..8]), new Vector4(r[8..12]), new Vector4(r[12..]));
+                if (!unique.TryGetValue(key, out int id))
+                {
+                    id = unique.Count;
+                    unique.Add(key, id);
+                    foreach (float f in r)
+                    {
+                        data.Add(f);
+                    }
+                    if (seamSums != null && seamSums.ContainsKey(PointKey(v)))
+                    {
+                        (seamIds.TryGetValue(PointKey(v), out List<int> list) ? list : seamIds[PointKey(v)] = new List<int>()).Add(id);
+                    }
+                }
+                indices[t + k] = id;
                 min = Vector3.Min(min, v);
                 max = Vector3.Max(max, v);
             }
         }
 
-        VertexData = data;
-        VertexCount = count;
+        VertexData = data.ToArray();
+        VertexCount = unique.Count;
+        Seam = new SeamPoint[seamIds.Count];
+        int s = 0;
+        foreach ((var key, List<int> ids) in seamIds)
+        {
+            Vector3 sum = seamSums[key];
+            Seam[s++] = new SeamPoint(key, sum, ids.ToArray()) { Applied = sum.Length() > 0.0001f ? sum.Normalized() : Vector3.Up };
+        }
+        Indices = indices;
         BoundsMin = count > 0 ? min : Vector3.Zero;
         BoundsMax = count > 0 ? max : Vector3.Zero;
         _uploaded = false;
@@ -145,6 +263,7 @@ public sealed class HexMesh
                 tris[t] = _vertices[_triangles[t]];
             }
             CollisionTriangles = tris;
+            BuildBuckets(tris);
         }
 
         ListPool<Vector3>.Add(_vertices);
@@ -164,6 +283,47 @@ public sealed class HexMesh
         }
     }
 
+    /// <summary>
+    /// A point on the mesh's open boundary, where it meets another chunk's
+    /// mesh. Its normal can only see this side's faces, so HexGrid pools
+    /// <see cref="Sum"/> across every chunk sharing the point and hands the
+    /// result back through <see cref="SetSeamNormal"/>; otherwise the two
+    /// chunks shade the seam differently and it shows as a line.
+    /// </summary>
+    public sealed record SeamPoint((int, int, int) Key, Vector3 Sum, int[] Ids)
+    {
+        public Vector3 Applied;
+    }
+
+    /// <summary>Boundary points from the last Apply (smooth-normal meshes only).</summary>
+    public SeamPoint[] Seam { get; private set; } = Array.Empty<SeamPoint>();
+
+    public unsafe void SetSeamNormal(SeamPoint point, Vector3 normal)
+    {
+        point.Applied = normal;
+        foreach (int id in point.Ids)
+        {
+            if (!_uploaded)
+            {
+                VertexData[id * FloatsPerVertex + 3] = normal.X;
+                VertexData[id * FloatsPerVertex + 4] = normal.Y;
+                VertexData[id * FloatsPerVertex + 5] = normal.Z;
+            }
+            else if (_vbo != 0 && _ebo != 0)
+            {
+                // shortcut: a mesh past 65536 vertices is drawn expanded and is
+                // not patched here; none of the terrain chunks gets near that.
+                Rlgl.UpdateVertexBuffer(_vbo, &normal, 3 * sizeof(float), (id * FloatsPerVertex + 3) * sizeof(float));
+            }
+        }
+    }
+
+    /// <summary>Position key welding coincident vertices: ~1/1024 unit, absorbing ulp differences.</summary>
+    private static (int, int, int) PointKey(Vector3 v)
+    {
+        return (Mathf.RoundToInt(v.X * 1024f), Mathf.RoundToInt(v.Y * 1024f), Mathf.RoundToInt(v.Z * 1024f));
+    }
+
     /// <summary>Draw with whatever shader is bound, uploading the last Apply first if needed.</summary>
     public unsafe void Draw()
     {
@@ -176,7 +336,14 @@ public sealed class HexMesh
             return;
         }
         Rlgl.EnableVertexArray(_vao);
-        Rlgl.DrawVertexArray(0, VertexCount);
+        if (_ebo != 0)
+        {
+            Rlgl.DrawVertexArrayElements(0, _drawCount, null);
+        }
+        else
+        {
+            Rlgl.DrawVertexArray(0, _drawCount);
+        }
         Rlgl.DisableVertexArray();
     }
 
@@ -188,11 +355,32 @@ public sealed class HexMesh
         {
             return;
         }
+        // rlgl draws elements as 16-bit indices. A mesh with more unique
+        // vertices than that is expanded back into a plain triangle list.
+        float[] vertices = VertexData;
+        bool indexed = VertexCount <= ushort.MaxValue + 1;
+        if (!indexed)
+        {
+            vertices = new float[Indices.Length * FloatsPerVertex];
+            for (int i = 0; i < Indices.Length; i++)
+            {
+                Array.Copy(VertexData, Indices[i] * FloatsPerVertex, vertices, i * FloatsPerVertex, FloatsPerVertex);
+            }
+        }
+        _drawCount = Indices.Length;
         _vao = Rlgl.LoadVertexArray();
         Rlgl.EnableVertexArray(_vao);
-        fixed (float* p = VertexData)
+        fixed (float* p = vertices)
         {
-            _vbo = Rlgl.LoadVertexBuffer(p, VertexData.Length * sizeof(float), false);
+            _vbo = Rlgl.LoadVertexBuffer(p, vertices.Length * sizeof(float), false);
+        }
+        if (indexed)
+        {
+            ushort[] shorts = Array.ConvertAll(Indices, i => (ushort)i);
+            fixed (ushort* p = shorts)
+            {
+                _ebo = Rlgl.LoadVertexBufferElement(p, shorts.Length * sizeof(ushort), false);
+            }
         }
         const int stride = FloatsPerVertex * sizeof(float);
         const int glFloat = 0x1406;
@@ -207,6 +395,7 @@ public sealed class HexMesh
         Rlgl.DisableVertexArray();
         // The GPU copy is all that is needed from here on.
         VertexData = Array.Empty<float>();
+        Indices = Array.Empty<int>();
     }
 
     /// <summary>Free the GPU buffers; the mesh re-uploads on its next Apply and Draw.</summary>
@@ -221,6 +410,11 @@ public sealed class HexMesh
         {
             Rlgl.UnloadVertexBuffer(_vbo);
             _vbo = 0;
+        }
+        if (_ebo != 0)
+        {
+            Rlgl.UnloadVertexBuffer(_ebo);
+            _ebo = 0;
         }
     }
 
@@ -379,9 +573,260 @@ public sealed class HexMesh
         _uv2s.Add(uv4);
     }
 
-    private static Vector3[] ComputeNormals(List<Vector3> vertices, List<int> triangles, bool smooth)
+    // --- Curve subdivision ---------------------------------------------------
+
+    /// <summary>Split an edge whose end normals turn by more than this (cosine; ~14 degrees).</summary>
+    private const float CurveSplitCos = 0.992f;
+
+    /// <summary>Edges shorter than this are left alone: the bend across them is already fine.</summary>
+    private const float CurveMinEdge = 0.6f;
+
+    /// <summary>
+    /// How far towards the tangent-plane curve a new vertex moves (Phong
+    /// tessellation's shape factor). At 1 strongly bent slopes overshoot into
+    /// bulges; 0.75 is the usual compromise.
+    /// </summary>
+    private const float CurveBow = 0.75f;
+
+    /// <summary>
+    /// Split triangles across bent edges, Phong-tessellation style: the new
+    /// vertex sits on the average of the two endpoints' tangent planes, so a
+    /// crease turns into a curve the shading normals already describe.
+    ///
+    /// Watertight by construction. Only edges two triangles of this mesh share
+    /// are split, and whether they split and where the new vertex goes depend
+    /// only on the endpoints' position and pooled normal, symmetrically, so both
+    /// triangles agree. Edges on the mesh's open boundary -- shared with a
+    /// neighbouring chunk, whose normals there differ -- are never split, and
+    /// neither is anything else the two sides could disagree on. Triangles
+    /// split along one, two or three edges as their edges dictate, so no
+    /// T-junction forms between a split triangle and an unsplit neighbour.
+    ///
+    /// Only Y moves; X and Z stay at the midpoint, so no triangle can flip
+    /// over, and every original vertex stays exactly where it was, so the
+    /// river, road and water meshes still meet the ground at them.
+    /// </summary>
+    private Vector3[] SubdivideCurves(Vector3[] normals, int[] point, Dictionary<long, int> edgeUses)
     {
+        var vertices = ListPool<Vector3>.Get();
+        var triangles = ListPool<int>.Get();
+        var indices = ListPool<Vector3>.Get();
+        var weights = ListPool<ColorF>.Get();
+        var outNormals = new List<Vector3>(_vertices.Count);
+        // Same key as SmoothAcrossNeighbours, which uses the point count.
+        long count = 1;
+        foreach (int id in point)
+        {
+            count = Math.Max(count, id + 1L);
+        }
+        bool Shared(int i, int j)
+        {
+            int p = point[i], q = point[j];
+            long edge = p < q ? p * count + q : q * count + p;
+            return edgeUses.TryGetValue(edge, out int uses) && uses == 2;
+        }
+        // Every copy of a point starts from one canonical position. Copies from
+        // different call paths can differ in the last ulp; the split decisions
+        // and midpoints below must come out bit-identical on both triangles of
+        // an edge, or a threshold case splits on one side only and cracks.
+        var canonical = new Vector3[count];
+        var seen = new bool[count];
+        for (int i = 0; i < _vertices.Count; i++)
+        {
+            if (!seen[point[i]])
+            {
+                seen[point[i]] = true;
+                canonical[point[i]] = _vertices[i];
+            }
+        }
+        for (int t = 0; t < _triangles.Count; t += 3)
+        {
+            int a = _triangles[t], b = _triangles[t + 1], c = _triangles[t + 2];
+            Split(
+                new Corner(canonical[point[a]], normals[a], _cellWeights[a]),
+                new Corner(canonical[point[b]], normals[b], _cellWeights[b]),
+                new Corner(canonical[point[c]], normals[c], _cellWeights[c]),
+                Shared(a, b), Shared(b, c), Shared(c, a),
+                _cellIndices[a], CurveSubdivisions, vertices, outNormals, triangles, indices, weights);
+        }
+        ListPool<Vector3>.Add(_vertices);
+        ListPool<int>.Add(_triangles);
+        ListPool<Vector3>.Add(_cellIndices);
+        ListPool<ColorF>.Add(_cellWeights);
+        _vertices = vertices;
+        _triangles = triangles;
+        _cellIndices = indices;
+        _cellWeights = weights;
+        return outNormals.ToArray();
+    }
+
+    private readonly record struct Corner(Vector3 P, Vector3 N, ColorF W);
+
+    private static bool Bent(Corner p, Corner q)
+    {
+        float dx = p.P.X - q.P.X, dz = p.P.Z - q.P.Z;
+        return Vector3.Dot(p.N, q.N) < CurveSplitCos && dx * dx + dz * dz > CurveMinEdge * CurveMinEdge;
+    }
+
+    /// <param name="sab">Edge a-b may split (shared inside this mesh); likewise sbc, sca.</param>
+    private static void Split(
+        Corner a, Corner b, Corner c, bool sab, bool sbc, bool sca, Vector3 cell, int depth,
+        List<Vector3> vertices, List<Vector3> normals, List<int> triangles, List<Vector3> indices, List<ColorF> weights)
+    {
+        bool ab = depth > 0 && sab && Bent(a, b);
+        bool bc = depth > 0 && sbc && Bent(b, c);
+        bool ca = depth > 0 && sca && Bent(c, a);
+        int splits = (ab ? 1 : 0) + (bc ? 1 : 0) + (ca ? 1 : 0);
+        if (splits == 0)
+        {
+            int i = vertices.Count;
+            vertices.Add(a.P); vertices.Add(b.P); vertices.Add(c.P);
+            normals.Add(a.N); normals.Add(b.N); normals.Add(c.N);
+            weights.Add(a.W); weights.Add(b.W); weights.Add(c.W);
+            indices.Add(cell); indices.Add(cell); indices.Add(cell);
+            triangles.Add(i); triangles.Add(i + 1); triangles.Add(i + 2);
+            return;
+        }
+        // Rotate the corners (which keeps the winding) so the split edges are
+        // a-b, then b-c: one split leaves b-c and c-a whole, two leave c-a.
+        if (splits == 1 ? bc : (splits == 2 && !ab))
+        {
+            (a, b, c, sab, sbc, sca) = (b, c, a, sbc, sca, sab);
+        }
+        else if (splits == 1 ? ca : (splits == 2 && !bc))
+        {
+            (a, b, c, sab, sbc, sca) = (c, a, b, sca, sab, sbc);
+        }
+        Corner mab = Midpoint(a, b);
+        depth--;
+        // Halves of a parent edge keep its shareability; edges new inside this
+        // triangle are shared by the two children either side of them.
+        if (splits == 1)
+        {
+            Split(a, mab, c, sab, true, sca, cell, depth, vertices, normals, triangles, indices, weights);
+            Split(mab, b, c, sab, sbc, true, cell, depth, vertices, normals, triangles, indices, weights);
+            return;
+        }
+        Corner mbc = Midpoint(b, c);
+        if (splits == 2)
+        {
+            Split(mab, b, mbc, sab, sbc, true, cell, depth, vertices, normals, triangles, indices, weights);
+            Split(a, mab, mbc, sab, true, true, cell, depth, vertices, normals, triangles, indices, weights);
+            Split(a, mbc, c, true, sbc, sca, cell, depth, vertices, normals, triangles, indices, weights);
+            return;
+        }
+        Corner mca = Midpoint(c, a);
+        Split(a, mab, mca, sab, true, sca, cell, depth, vertices, normals, triangles, indices, weights);
+        Split(mab, b, mbc, sab, sbc, true, cell, depth, vertices, normals, triangles, indices, weights);
+        Split(mca, mbc, c, true, sbc, sca, cell, depth, vertices, normals, triangles, indices, weights);
+        Split(mab, mbc, mca, true, true, true, cell, depth, vertices, normals, triangles, indices, weights);
+    }
+
+    /// <summary>
+    /// The edge's midpoint, raised or lowered towards where the two endpoint
+    /// tangent planes meet it. Every operation is symmetric in p and q (float
+    /// addition commutes), so both triangles on the edge get the same bits.
+    /// </summary>
+    private static Corner Midpoint(Corner p, Corner q)
+    {
+        var m = new Vector3((p.P.X + q.P.X) * 0.5f, (p.P.Y + q.P.Y) * 0.5f, (p.P.Z + q.P.Z) * 0.5f);
+        float onP = p.P.Y - (p.N.X * (m.X - p.P.X) + p.N.Z * (m.Z - p.P.Z)) / MathF.Max(p.N.Y, 0.3f);
+        float onQ = q.P.Y - (q.N.X * (m.X - q.P.X) + q.N.Z * (m.Z - q.P.Z)) / MathF.Max(q.N.Y, 0.3f);
+        // Capped so a near-vertical normal can't throw the vertex off the slope.
+        float limit = 0.25f * MathF.Sqrt((p.P.X - q.P.X) * (p.P.X - q.P.X) + (p.P.Z - q.P.Z) * (p.P.Z - q.P.Z));
+        m.Y += Math.Clamp(((onP + onQ) * 0.5f - m.Y) * CurveBow, -limit, limit);
+        Vector3 n = p.N + q.N;
+        var w = new ColorF(
+            (p.W.R + q.W.R) * 0.5f, (p.W.G + q.W.G) * 0.5f, (p.W.B + q.W.B) * 0.5f, (p.W.A + q.W.A) * 0.5f);
+        return new Corner(m, n.Length() > 0.0001f ? n.Normalized() : Vector3.Up, w);
+    }
+
+    /// <summary>Passes of neighbour averaging over the pooled normals.</summary>
+    private const int NormalSmoothingPasses = 2;
+
+    /// <summary>
+    /// Average each point's normal with the points it shares an edge with.
+    /// Pooling alone smooths only across coincident vertices, so lighting still
+    /// turns at every vertex and each triangle reads as a facet; a couple of
+    /// passes over the one-ring spread that turn over the neighbourhood.
+    ///
+    /// Points on the mesh's open boundary keep their pooled normal: their
+    /// neighbours on the far side live in another chunk's mesh, and averaging
+    /// only this side's would make the two chunks disagree along the seam.
+    /// </summary>
+    private static Vector3[] SmoothAcrossNeighbours(
+        List<Vector3> pooled, int[] point, List<int> triangles, float[] faceArea,
+        out Dictionary<long, int> edgeUses, out bool[] boundary)
+    {
+        int count = pooled.Count;
+        // An edge used by one triangle only is on the open boundary.
+        edgeUses = new Dictionary<long, int>(triangles.Count * 3 / 2);
+        for (int t = 0; t < triangles.Count; t += 3)
+        {
+            // Zero-area slivers don't count: one lying along a chunk-border
+            // edge would make it look shared inside this mesh, and curve
+            // subdivision would then split an edge the neighbour chunk keeps.
+            if (faceArea[t / 3] < 1e-10f)
+            {
+                continue;
+            }
+            for (int k = 0; k < 3; k++)
+            {
+                int p = point[triangles[t + k]], q = point[triangles[t + (k + 1) % 3]];
+                // Not (p << 32) | q: long's hash XORs its halves, so that key
+                // collides wholesale and the dictionary degrades to a scan.
+                long edge = p < q ? (long)p * count + q : (long)q * count + p;
+                System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(edgeUses, edge, out _)++;
+            }
+        }
+        boundary = new bool[count];
+        foreach ((long edge, int uses) in edgeUses)
+        {
+            if (uses == 1)
+            {
+                boundary[(int)(edge / count)] = boundary[(int)(edge % count)] = true;
+            }
+        }
+
+        var current = new Vector3[count];
+        for (int i = 0; i < count; i++)
+        {
+            Vector3 n = pooled[i];
+            current[i] = n.Length() > 0.0001f ? n.Normalized() : Vector3.Up;
+        }
+        var next = new Vector3[count];
+        for (int pass = 0; pass < NormalSmoothingPasses; pass++)
+        {
+            // Each triangle hands every corner its other two: a neighbour on
+            // two triangles counts twice, which is weighting enough.
+            Array.Copy(current, next, count);
+            for (int t = 0; t < triangles.Count; t += 3)
+            {
+                int a = point[triangles[t]], b = point[triangles[t + 1]], c = point[triangles[t + 2]];
+                next[a] += current[b] + current[c];
+                next[b] += current[c] + current[a];
+                next[c] += current[a] + current[b];
+            }
+            for (int i = 0; i < count; i++)
+            {
+                next[i] = boundary[i] || next[i].Length() <= 0.0001f ? current[i] : next[i].Normalized();
+            }
+            (current, next) = (next, current);
+        }
+        return current;
+    }
+
+    /// <param name="point">With smooth: each vertex's welded point id, else null.</param>
+    /// <param name="edgeUses">With smooth: triangles per point-pair edge, keyed as in SmoothAcrossNeighbours.</param>
+    private static Vector3[] ComputeNormals(
+        List<Vector3> vertices, List<int> triangles, bool smooth, out int[] point, out Dictionary<long, int> edgeUses,
+        out Dictionary<(int, int, int), Vector3> seamSums)
+    {
+        point = null;
+        edgeUses = null;
+        seamSums = null;
         var normals = new Vector3[vertices.Count];
+        var faceArea = new float[triangles.Count / 3];
         for (int t = 0; t < triangles.Count; t += 3)
         {
             int i1 = triangles[t];
@@ -393,6 +838,7 @@ public sealed class HexMesh
             // Unnormalized: the cross product's length is twice the face area,
             // so accumulation is area-weighted and slivers can't dominate.
             Vector3 faceNormal = (c - a).Cross(b - a);
+            faceArea[t / 3] = faceNormal.LengthSquared();
             normals[i1] += faceNormal;
             normals[i2] += faceNormal;
             normals[i3] += faceNormal;
@@ -407,21 +853,33 @@ public sealed class HexMesh
             // rounding may differ in the last few ulps, but never by more
             // than that. A point that fails to weld merely keeps its old
             // per-primitive normal, so the failure mode is the status quo.
-            var sums = new Dictionary<(int, int, int), Vector3>(vertices.Count);
-            var keys = new (int, int, int)[vertices.Count];
+            var ids = new Dictionary<(int, int, int), int>(vertices.Count / 4);
+            point = new int[vertices.Count];
+            var pooled = new List<Vector3>(vertices.Count / 4);
             for (int i = 0; i < vertices.Count; i++)
             {
-                Vector3 v = vertices[i];
-                var key = (
-                    Mathf.RoundToInt(v.X * 1024f),
-                    Mathf.RoundToInt(v.Y * 1024f),
-                    Mathf.RoundToInt(v.Z * 1024f));
-                keys[i] = key;
-                sums[key] = sums.TryGetValue(key, out Vector3 s) ? s + normals[i] : normals[i];
+                var key = PointKey(vertices[i]);
+                if (!ids.TryGetValue(key, out int id))
+                {
+                    id = pooled.Count;
+                    ids.Add(key, id);
+                    pooled.Add(Vector3.Zero);
+                }
+                point[i] = id;
+                pooled[id] += normals[i];
+            }
+            Vector3[] smoothed = SmoothAcrossNeighbours(pooled, point, triangles, faceArea, out edgeUses, out bool[] boundary);
+            seamSums = new Dictionary<(int, int, int), Vector3>();
+            foreach ((var key, int id) in ids)
+            {
+                if (boundary[id])
+                {
+                    seamSums[key] = pooled[id];
+                }
             }
             for (int i = 0; i < normals.Length; i++)
             {
-                normals[i] = sums[keys[i]];
+                normals[i] = smoothed[point[i]];
             }
         }
 

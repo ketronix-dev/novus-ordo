@@ -42,7 +42,7 @@ public sealed class NewMapMenu
         Ui.Modal(() =>
         {
             const float w = 220f, h = 290f;
-            var r = new Rectangle((Raylib.GetScreenWidth() - w) * 0.5f, (Raylib.GetScreenHeight() - h) * 0.5f, w, h);
+            var r = new Rectangle((Ui.Width - w) * 0.5f, (Ui.Height - h) * 0.5f, w, h);
             Ui.Panel(r);
             float x = r.X + 20, y = r.Y + 14, bw = w - 40;
             Ui.CenteredText("New Map", new Rectangle(r.X, y, w, 22), 16, Ui.HeaderText);

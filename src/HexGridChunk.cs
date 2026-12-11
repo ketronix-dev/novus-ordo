@@ -16,6 +16,7 @@ public sealed class HexGridChunk
     private readonly HexMesh _estuaries;
     private readonly HexFeatureManager _features;
     private bool _dirty;
+    private bool _decalsDirty;
 
     private static readonly ColorF Color1 = new(1f, 0f, 0f);
     private static readonly ColorF Color2 = new(0f, 1f, 0f);
@@ -43,6 +44,9 @@ public sealed class HexGridChunk
     public HexMesh WaterShore => _waterShore;
     public HexMesh Estuaries => _estuaries;
     public HexFeatureManager Features => _features;
+    /// <summary>Ground decals of this chunk's cells: the territory borders (<see cref="HexTerritory"/>).</summary>
+    public OverlayBatch Decals { get; } = new();
+    public bool DecalsDirty => _decalsDirty;
     public IReadOnlyList<HexCell> Cells => _cells;
 
     /// <summary>World X shift of the column this chunk sits in (map wrapping).</summary>
@@ -54,7 +58,7 @@ public sealed class HexGridChunk
         _terrain = new HexMesh
         {
             UseCollider = true, UseCellData = true, SmoothNormals = true,
-            ApplyMountainRise = true, ApplyGroundRelief = true,
+            ApplyMountainRise = true, ApplyGroundRelief = true, CurveSubdivisions = 2,
         };
         _rivers = new HexMesh
         {
@@ -87,14 +91,26 @@ public sealed class HexGridChunk
         HexMetrics.InvalidateMountainField();
     }
 
-    /// <summary>Re-triangulate if anything changed since the last call.</summary>
-    public void Update()
+    /// <summary>Re-triangulate if anything changed since the last call; true if it did.</summary>
+    public bool Update()
     {
-        if (_dirty)
+        if (!_dirty)
         {
-            Triangulate();
-            _dirty = false;
+            return false;
         }
+        Triangulate();
+        _dirty = false;
+        _decalsDirty = true; // they are draped on the terrain just rebuilt
+        return true;
+    }
+
+    public void RefreshDecals() => _decalsDirty = true;
+
+    /// <summary>Rebuild the decals; needs every chunk triangulated, since they probe its heights.</summary>
+    public void BuildDecals(HexGrid grid)
+    {
+        HexTerritory.Build(_cells, grid, Decals);
+        _decalsDirty = false;
     }
 
     /// <summary>Free every GPU buffer this chunk owns.</summary>
@@ -107,6 +123,7 @@ public sealed class HexGridChunk
         _waterShore.Release();
         _estuaries.Release();
         _features.Release();
+        Decals.Release();
     }
 
     public void ShowUI(bool visible)

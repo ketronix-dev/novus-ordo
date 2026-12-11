@@ -1,0 +1,49 @@
+Icons in this folder come from https://game-icons.net (https://github.com/game-icons/icons),
+licensed under Creative Commons Attribution 3.0 (https://creativecommons.org/licenses/by/3.0/).
+They were rasterized to white 96x96 PNGs; the game tints them.
+
+animal-hide.png: icon made by Delapouite
+brick-pile.png: icon made by Delapouite
+circular-saw.png: icon made by Sbed
+coal-pile.png: icon made by Delapouite
+cotton-flower.png: icon made by Delapouite
+cow.png: icon made by Delapouite
+crystal-growth.png: icon made by Lorc
+deer.png: icon made by Caro Asercion
+double-fish.png: icon made by Delapouite
+drop.png: icon made by Lorc
+fizzing-flask.png: icon made by Lorc
+flame.png: icon made by Carl Olsen
+gems.png: icon made by Lorc
+gold-bar.png: icon made by Willdabeast
+gold-nuggets.png: icon made by Delapouite
+hammer-nails.png: icon made by Lorc
+horse-head.png: icon made by Lorc
+hot-spices.png: icon made by Lorc
+ionic-column.png: icon made by Delapouite
+melting-metal.png: icon made by Delapouite
+metal-bar.png: icon made by Lorc
+mine-wagon.png: icon made by Delapouite
+oil-drum.png: icon made by Skoll
+ore.png: icon made by Faithtoken
+oyster-pearl.png: icon made by Delapouite
+powder-bag.png: icon made by Delapouite
+radioactive.png: icon made by Lorc
+rock.png: icon made by Lorc
+salt-shaker.png: icon made by Lorc
+shaking-hands.png: icon made by Delapouite
+shop.png: icon made by Delapouite
+stable.png: icon made by Delapouite
+stone-block.png: icon made by Lorc
+stone-path.png: icon made by Delapouite
+stone-pile.png: icon made by Delapouite
+swamp.png: icon made by Delapouite
+tipi.png: icon made by Delapouite
+trowel.png: icon made by Delapouite
+warehouse.png: icon made by Delapouite
+wheat.png: icon made by Lorc
+windmill.png: icon made by Delapouite
+wine-bottle.png: icon made by Delapouite
+wood-pile.png: icon made by Delapouite
+wooden-fence.png: icon made by Lorc
+wooden-pier.png: icon made by Delapouite

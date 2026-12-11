@@ -9,21 +9,19 @@ const vec3 SHALLOW = vec3(0.0134, 0.2330, 0.3185); // sRGB (0.12, 0.52, 0.60)
 // ever one elevation step deep, near-black turned every pond into an ink blot.
 const vec3 DEEP = vec3(0.0039, 0.0397, 0.1473);    // sRGB (0.05, 0.22, 0.42)
 const vec3 FOAM = vec3(0.9114, 0.9551, 1.0);       // sRGB (0.96, 0.98, 1.0)
-// Stands in for the sky the surface reflects.
-const vec3 SKY = vec3(0.2140, 0.3931, 0.5705);     // sRGB (0.50, 0.66, 0.78)
 
 // Water thickness over which the deep colour is reached. A generated map's
 // water is exactly one step -- 1.5 world units -- deep everywhere; 4.5 lands
 // that near a third, so the seabed reads through and hand-painted deeper water
 // still sinks to the deep colour.
-const float DEPTH_FADE = 4.5;
+const float DEPTH_FADE = 3.0;
 const float WAVE_STRENGTH = 0.55;
 const float REFRACTION_STRENGTH = 0.018;
 // How thin the water has to get before geometry breaking the surface grows a
 // contact ring. Must stay equal across sea, shore and estuary -- they meet
 // along shared edges.
 const float FOAM_DISTANCE = 0.26;
-const float CAUSTIC_STRENGTH = 0.5;
+const float CAUSTIC_STRENGTH = 0.2;
 // Floor on absorption (0.10 = transparent shallow water revealing seabed).
 const float MIN_ABSORPTION = 0.10;
 
@@ -65,20 +63,17 @@ void main() {
 	body += SeaScatter(SHALLOW, n, world_view, absorbed);
 
 	float fresnel = SeaFresnel(n, world_view);
-	vec3 surface = mix(body, SeaSky(SKY, n, world_view), fresnel * 0.65);
+	vec3 surface = mix(body, SeaReflection(n, world_view), fresnel);
 
-	// Foam only where geometry breaks the surface, plus a hint on the crests.
-	float crest = Waves(v_worldPos.xz, u_noise, u_time, surface_z);
-	float foam = clamp(
-		DepthIntersectionFoam(depth_below, v_worldPos.xz, u_noise, u_time, FOAM_DISTANCE)
-		+ crest * 0.12,
-		0.0, 1.0);
-	surface = mix(surface, FOAM, foam);
+	// Foam only where geometry breaks the surface. Whitecaps on a sea this
+	// small read as dust scattered over the water, not as waves.
+	float foam = DepthIntersectionFoam(depth_below, v_worldPos.xz, u_noise, u_time, FOAM_DISTANCE);
+	surface = mix(surface, FoamLit(FOAM, n), foam);
 
 	// Opaque where explored: the floor arrives through the screen sample above,
 	// so alpha is free to carry the fog of war alone.
 	fragColor = WaterOutput(
-		clamp(surface, 0.0, 1.0) * visibility, n,
+		max(surface, 0.0) * visibility, n,
 		mix(mix(0.4, 1.0, fresnel), 0.1, foam) * explored,
 		mix(mix(0.03, 0.12, absorbed), 0.65, foam),
 		explored);

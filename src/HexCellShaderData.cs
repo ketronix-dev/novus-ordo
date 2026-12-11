@@ -43,11 +43,137 @@ public sealed class HexCellShaderData
         _width = x;
         _height = z;
         _cellData = new byte[x * z * 4]; // zero-initialized: hidden + terrain 0
+        ResourceData = new byte[x * z * 4];
+        ResourceDirty = true;
+        _shownType = new int[x * z];
+        Array.Fill(_shownType, -1);
+        ResourceVersion++;
 
         Dirty = true;
 
         _transitioningCells.Clear();
         _active = true;
+    }
+
+    /// <summary>Whether the resource view is on (otherwise the normal view).</summary>
+    public bool ResourceView { get; private set; }
+
+    /// <summary>Which resources (by <see cref="HexResources.Types"/> index) the resource view shows.</summary>
+    public bool[] ShownResources { get; } = new bool[HexResources.Types.Length];
+
+    // The shown kinds, rarest first: where several share a cell, the rarest is drawn.
+    private readonly List<int> _shownOrder = new();
+
+    /// <summary>
+    /// Second RGBA8 texture, same layout as the cell data: rgb the sRGB colour
+    /// of the resource a cell shows in the resource view, alpha how strongly:
+    /// 0 for none, else from 0.3 up to 1 at the kind's largest amount, so even
+    /// a poor hex stands out from bare ground.
+    /// </summary>
+    public byte[] ResourceData { get; private set; } = Array.Empty<byte>();
+
+    public bool ResourceDirty;
+
+    // Resource each cell shows in the resource view, -1 for none.
+    private int[] _shownType = Array.Empty<int>();
+
+    /// <summary>Resource the cell at this index shows in the resource view, or -1.</summary>
+    public int ShownResourceAt(int cellIndex) => ResourceView ? _shownType[cellIndex] : -1;
+
+    /// <summary>Bumped whenever what any cell shows changes, so derived data (zone labels) knows to rebuild.</summary>
+    public int ResourceVersion { get; private set; }
+
+    /// <summary>
+    /// Whether the political view is on: the same muted map as the resource
+    /// view, tinted by each cell's owner instead (it reuses the resource texture).
+    /// </summary>
+    public bool PoliticalView { get; private set; }
+
+    public void SetResourceView(bool on) => SetView(on, false);
+
+    /// <summary>Switch between the normal, resource and political views (at most one flag set).</summary>
+    public void SetView(bool resources, bool political)
+    {
+        ResourceView = resources;
+        PoliticalView = political && !resources;
+        RefreshAllResources();
+        ResourceVersion++;
+    }
+
+    public void SetResourceShown(int type, bool shown) => SetResourcesShown(t => t == type, shown);
+
+    /// <summary>Show or hide every resource <paramref name="which"/> accepts, in one refresh.</summary>
+    public void SetResourcesShown(Predicate<int> which, bool shown)
+    {
+        for (int t = 0; t < ShownResources.Length; t++)
+        {
+            if (which(t))
+            {
+                ShownResources[t] = shown;
+            }
+        }
+        _shownOrder.Clear();
+        for (int t = 0; t < ShownResources.Length; t++)
+        {
+            if (ShownResources[t])
+            {
+                _shownOrder.Add(t);
+            }
+        }
+        _shownOrder.Sort((x, y) => HexResources.Types[y].Rarity != HexResources.Types[x].Rarity
+            ? HexResources.Types[y].Rarity.CompareTo(HexResources.Types[x].Rarity) : x.CompareTo(y));
+        RefreshAllResources();
+    }
+
+    private void RefreshAllResources()
+    {
+        int count = Grid == null ? 0 : Grid.CellCountXValue * Grid.CellCountZValue;
+        for (int i = 0; i < count; i++)
+        {
+            RefreshResource(Grid.GetCellByIndex(i));
+        }
+    }
+
+    public void RefreshResource(HexCell cell)
+    {
+        int i = cell.Index * 4;
+        if (i >= ResourceData.Length)
+        {
+            return;
+        }
+        ResourceData[i] = ResourceData[i + 1] = ResourceData[i + 2] = ResourceData[i + 3] = 0;
+        _shownType[cell.Index] = -1;
+        if (PoliticalView)
+        {
+            if (cell.Owner > 0)
+            {
+                ColorF c = HexTerritory.Colors[cell.Owner - 1];
+                ResourceData[i] = (byte)(MathF.Pow(c.R, 1f / 2.2f) * 255f);
+                ResourceData[i + 1] = (byte)(MathF.Pow(c.G, 1f / 2.2f) * 255f);
+                ResourceData[i + 2] = (byte)(MathF.Pow(c.B, 1f / 2.2f) * 255f);
+                ResourceData[i + 3] = 200;
+            }
+            ResourceDirty = true;
+            ResourceVersion++;
+            return;
+        }
+        foreach (int t in _shownOrder)
+        {
+            int amount = cell.GetResource(t);
+            if (amount > 0)
+            {
+                ColorF c = HexResources.Types[t].Color;
+                // Stored sRGB: 8-bit linear would band the dark colours.
+                ResourceData[i] = (byte)(MathF.Pow(c.R, 1f / 2.2f) * 255f);
+                ResourceData[i + 1] = (byte)(MathF.Pow(c.G, 1f / 2.2f) * 255f);
+                ResourceData[i + 2] = (byte)(MathF.Pow(c.B, 1f / 2.2f) * 255f);
+                ResourceData[i + 3] = (byte)((0.3f + 0.7f * Mathf.Min(1f, amount / (float)HexResources.MaxAmount(t))) * 255f);
+                _shownType[cell.Index] = t;
+                break;
+            }
+        }
+        ResourceDirty = true;
+        ResourceVersion++;
     }
 
     public void RefreshTerrain(HexCell cell)

@@ -28,7 +28,7 @@ public sealed class FpsCounter
             _elapsed = 0f;
         }
         float width = Ui.Measure(_text, 13).X;
-        var position = new Vector2(Raylib.GetScreenWidth() - Margin.X - width, Margin.Y);
+        var position = new Vector2(Ui.Width - Margin.X - width, Margin.Y);
         Ui.OutlinedText(_text, position, 13, new ColorF(0.85f, 0.95f, 1f).ToRaylib(), new Color(0, 0, 0, 204));
     }
 }

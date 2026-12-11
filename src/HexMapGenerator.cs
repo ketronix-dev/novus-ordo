@@ -141,7 +141,7 @@ public sealed class HexMapGenerator
     /// terrain type (0 sand, 1 grass, 2 mud, 3 stone, 4 snow). Terrain is flat
     /// within a biome and only steps between them.
     /// </summary>
-    public int[] BiomeElevations = { 1, 1, 0, 3, 4 };
+    public int[] BiomeElevations = { 1, 1, 1, 3, 4 };
 
     /// <summary>Chance a land cell rises one step above its plateau, forming a hill.</summary>
     public float HillProbability = 0.07f;
@@ -152,7 +152,7 @@ public sealed class HexMapGenerator
     // --- Mountain ranges ----------------------------------------------------
 
     /// <summary>Share of land to cover with mountain ranges. The cap still applies on top.</summary>
-    public int MountainPercentage = 14;
+    public int MountainPercentage = 11;
 
     /// <summary>
     /// Cells walked along a single range before it ends. Shorter ranges spend
@@ -261,7 +261,7 @@ public sealed class HexMapGenerator
     /// Upper bounds of the moisture bands. The first one is the desert line: the
     /// drier a cell must be to escape it, the more desert appears.
     /// </summary>
-    public float[] MoistureBands = { 0.28f, 0.42f, 0.85f };
+    public float[] MoistureBands = { 0.2f, 0.42f, 0.85f };
 
     /// <summary>What a climate cell looks like: its terrain texture and plant density.</summary>
     private struct Biome
@@ -282,12 +282,15 @@ public sealed class HexMapGenerator
     // Rock and snow are absent here on purpose: mountains are carved as ranges
     // rather than emerging wherever the climate happens to be cold, which is what
     // produced blotches. Climate decides desert versus grass and how much grows.
+    // Trees only in the wettest band (sparse ones also in hot, moist land):
+    // moisture saturates near water, so the bands barely separate wet cells and
+    // the old table put trees on 60% of grassland. Now meadow is ~56% of it.
     private static readonly Biome[] Biomes =
     {
         new(0, 0), new(1, 0), new(1, 0), new(1, 0),
-        new(0, 0), new(1, 0), new(1, 1), new(1, 2),
-        new(0, 0), new(1, 0), new(1, 1), new(1, 2),
-        new(0, 0), new(1, 1), new(1, 2), new(1, 3),
+        new(0, 0), new(1, 0), new(1, 0), new(1, 1),
+        new(0, 0), new(1, 0), new(1, 0), new(1, 2),
+        new(0, 0), new(1, 0), new(1, 1), new(1, 3),
     };
 
     public void GenerateMap(int x, int z)
@@ -332,6 +335,8 @@ public sealed class HexMapGenerator
         CreateMountainRanges();
         CapMountains();
         RestrictSnowPeaks();
+        // Before FlattenToBiomes, which sinks them to the swamp's low plateau.
+        CreateSwamps();
         FlattenToBiomes();
         SmoothElevations();
         CreateRivers();
@@ -351,18 +356,436 @@ public sealed class HexMapGenerator
         FillCoastalPockets();
         RemoveCoastalLakes();
         RemoveEdgeLakes();
+        ClotheEmergedSeabed();
         // Last of the land passes: DrainCell repaints a biome onto every cell it
         // lifts, plant level included, so clearing the channels before the lake
         // work simply had the trees put back a moment later.
         CarveRiverValleys();
         ClearPlantsAlongRivers();
         NormalizeSeabed();
+        CreateResources();
+        CreateTerritories(); // after resources: a capital only takes a bare or building-resource cell
 
         // Generation walks the same search fields the pathfinder uses, so rewind
         // them or unit pathfinding would see stale phases.
         for (int i = 0; i < _cellCount; i++)
         {
             Grid.GetCellByIndex(i).SearchPhase = 0;
+        }
+    }
+
+    /// <summary>Minimum hex distance between two deposits of the same resource.</summary>
+    public int ResourceSpacing = 5;
+
+    /// <summary>
+    /// Chance that a deposit of anything but food or building material grows
+    /// one more hex, tried again for each further hex: multi-hex deposits of
+    /// those resources are the exception.
+    /// </summary>
+    public float ResourceSpreadChance = 0.15f;
+
+    /// <summary>
+    /// Noise frequency of the zone kinds' amounts, per world unit: one rich or
+    /// poor stretch spans roughly 4-6 cells.
+    /// </summary>
+    public float ResourceZoneFrequency = 0.012f;
+
+    // Turns a coverage share into a noise cut; tuned by measurement (fish at 0.25 covers 27% of water).
+    private const float ZoneNoiseSpread = 0.45f;
+
+    /// <summary>
+    /// Place every resource in <see cref="HexResources.Types"/>. Zone kinds
+    /// (<see cref="ResourceType.Everywhere"/>) cover every cell that fits, the
+    /// amount following a smooth noise field so rich and poor stretches read
+    /// as areas; wood instead follows the trees standing on the cell. The rest
+    /// are separate deposits, so many per land area by rarity, each seeded on
+    /// a cell its rules accept and grown over neighbours that accept it too.
+    /// Kinds never exclude each other, so a common one can't take a rare one's
+    /// cell. Every hex keeps an amount of its own. Own random stream: the rest
+    /// of the map stays as it was for a given seed.
+    /// </summary>
+    private void CreateResources()
+    {
+        var rng = new Rng { Seed = (ulong)Seed ^ 0x2E50ul };
+        var temperature = new float[_cellCount];
+        int land = 0;
+        for (int i = 0; i < _cellCount; i++)
+        {
+            HexCell cell = Grid.GetCellByIndex(i);
+            cell.ClearResources();
+            temperature[i] = DetermineTemperature(cell);
+            land += cell.IsUnderwater ? 0 : 1;
+        }
+
+        ResourceType[] types = HexResources.Types;
+        var candidates = new List<HexCell>();
+        var seeds = new List<HexCell>();
+        var frontier = new List<HexCell>();
+        for (int t = 0; t < types.Length; t++)
+        {
+            ResourceType type = types[t];
+            if (type.Produced)
+            {
+                continue;
+            }
+            bool Fits(HexCell c) => c.GetResource(t) == 0 && type.Fits(c, temperature[c.Index], _climate[c.Index].Moisture);
+            (int amountMin, int amountMax) = HexResources.AmountRange(type.Rarity);
+
+            if (type.Everywhere)
+            {
+                var noise = new FastNoiseLite(Seed ^ (t * 7919));
+                noise.SetNoiseType(FastNoiseLite.NoiseType.OpenSimplex2);
+                noise.SetFrequency(ResourceZoneFrequency);
+                for (int i = 0; i < _cellCount; i++)
+                {
+                    HexCell cell = Grid.GetCellByIndex(i);
+                    if (!Fits(cell))
+                    {
+                        continue;
+                    }
+                    float richness = 0.5f + 0.5f * noise.GetNoise(cell.Position.X, cell.Position.Z);
+                    if (type.Coverage < 1f)
+                    {
+                        // Simplex noise bunches around 0.5, so the cut is set on its own spread, not the 0-1 range.
+                        float cut = 0.5f + ZoneNoiseSpread * (1f - 2f * type.Coverage);
+                        if (richness < cut)
+                        {
+                            continue;
+                        }
+                        richness = (richness - cut) / (1f - cut);
+                    }
+                    if (t == HexResources.Wood)
+                    {
+                        // The trees are the amount: sparse woods poor, dense ones rich.
+                        richness = (cell.PlantLevel - 1 + richness) / 3f;
+                    }
+                    else if (t == HexResources.Stone && HexResources.IsMountain(cell))
+                    {
+                        richness = 0.6f + 0.4f * richness;
+                    }
+                    cell.SetResource(t, (int)Mathf.Lerp(amountMin * 0.5f, amountMax, richness));
+                }
+                continue;
+            }
+
+            candidates.Clear();
+            for (int i = 0; i < _cellCount; i++)
+            {
+                HexCell cell = Grid.GetCellByIndex(i);
+                if (Fits(cell))
+                {
+                    candidates.Add(cell);
+                }
+            }
+            int deposits = Math.Max(1, (int)MathF.Round(land * HexResources.DepositsPerThousandLand(type.Rarity) / 1000f));
+            seeds.Clear();
+            while (seeds.Count < deposits && candidates.Count > 0)
+            {
+                int pick = rng.RandiRange(0, candidates.Count - 1);
+                HexCell seed = candidates[pick];
+                candidates[pick] = candidates[^1];
+                candidates.RemoveAt(candidates.Count - 1);
+                if (!Fits(seed) || seeds.Exists(s => s.Coordinates.DistanceTo(seed.Coordinates) < ResourceSpacing))
+                {
+                    continue;
+                }
+                seeds.Add(seed);
+
+                int size = 1;
+                if (type.Bulk)
+                {
+                    size = rng.RandiRange(type.SizeMin, type.SizeMax);
+                }
+                else
+                {
+                    while (size < type.SizeMax && rng.Randf() < ResourceSpreadChance)
+                    {
+                        size++;
+                    }
+                }
+
+                frontier.Clear();
+                frontier.Add(seed);
+                for (int placed = 0; placed < size && frontier.Count > 0;)
+                {
+                    int f = rng.RandiRange(0, frontier.Count - 1);
+                    HexCell cell = frontier[f];
+                    frontier[f] = frontier[^1];
+                    frontier.RemoveAt(frontier.Count - 1);
+                    if (!Fits(cell))
+                    {
+                        continue;
+                    }
+                    cell.SetResource(t, rng.RandiRange(amountMin, amountMax));
+                    placed++;
+                    for (var d = HexDirection.NE; d <= HexDirection.NW; d++)
+                    {
+                        HexCell next = cell.GetNeighbor(d);
+                        if (next != null && Fits(next))
+                        {
+                            frontier.Add(next);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// <summary>One small swamp patch per this many land cells.</summary>
+    public int LandCellsPerSwamp = 120;
+
+    public int SwampSizeMin = 2;
+    public int SwampSizeMax = 6;
+
+    /// <summary>
+    /// Scatter small swamp patches (the mud terrain) over wet, not-cold
+    /// grassland: a seed cell, then a few random neighbours. Draws from its own
+    /// random stream, so adding swamps leaves the rest of a seed's map (hills,
+    /// rivers, lakes) exactly as it was.
+    /// </summary>
+    private void CreateSwamps()
+    {
+        var rng = new Rng { Seed = (ulong)Seed ^ 0x5A3Bul };
+        bool Wet(int i, HexCell cell) =>
+            cell != null && !cell.IsUnderwater && cell.TerrainTypeIndex == 1 &&
+            _climate[i].Moisture >= MoistureBands[1] && DetermineTemperature(cell) >= TemperatureBands[0];
+
+        var candidates = new List<HexCell>();
+        int land = 0;
+        for (int i = 0; i < _cellCount; i++)
+        {
+            HexCell cell = Grid.GetCellByIndex(i);
+            land += cell.IsUnderwater ? 0 : 1;
+            if (Wet(i, cell))
+            {
+                candidates.Add(cell);
+            }
+        }
+        int patches = land / LandCellsPerSwamp;
+        var frontier = new List<HexCell>();
+        for (int p = 0; p < patches && candidates.Count > 0; p++)
+        {
+            int pick = rng.RandiRange(0, candidates.Count - 1);
+            HexCell seed = candidates[pick];
+            candidates[pick] = candidates[^1];
+            candidates.RemoveAt(candidates.Count - 1);
+            if (seed.TerrainTypeIndex != 1)
+            {
+                continue; // already swallowed by an earlier patch
+            }
+            int size = rng.RandiRange(SwampSizeMin, SwampSizeMax);
+            frontier.Clear();
+            frontier.Add(seed);
+            for (int n = 0; n < size && frontier.Count > 0; n++)
+            {
+                int f = rng.RandiRange(0, frontier.Count - 1);
+                HexCell cell = frontier[f];
+                frontier[f] = frontier[^1];
+                frontier.RemoveAt(frontier.Count - 1);
+                cell.TerrainTypeIndex = 2;
+                cell.PlantLevel = 1;
+                for (var d = HexDirection.NE; d <= HexDirection.NW; d++)
+                {
+                    HexCell next = cell.GetNeighbor(d);
+                    if (next != null && next.TerrainTypeIndex == 1 && Wet(next.Index, next))
+                    {
+                        frontier.Add(next);
+                    }
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// SetTerrainType paints everything underwater as sand, and several later
+    /// passes (smoothing, pocket filling) lift some of those cells out of the
+    /// water without repainting them. That left a third of the land as sand on
+    /// cells whose climate says grass, which read as desert along every coast.
+    /// Clothe all sand on land by its climate; true desert maps back to sand.
+    /// </summary>
+    private void ClotheEmergedSeabed()
+    {
+        for (int i = 0; i < _cellCount; i++)
+        {
+            HexCell cell = Grid.GetCellByIndex(i);
+            if (!cell.IsUnderwater && cell.TerrainTypeIndex == 0)
+            {
+                ApplyBiome(cell, BiomeAt(DetermineTemperature(cell), _climate[i].Moisture));
+            }
+        }
+    }
+
+    /// <summary>Factions on a map of the default 105x75 size; scaled with map area.</summary>
+    public int FactionsPerDefaultMap = 3;
+
+    /// <summary>How many cells around its capital a faction starts with (sea and lakes included).</summary>
+    public int CapitalRadius = 2;
+
+    /// <summary>Random sites tried per capital; the one farthest from the others wins.</summary>
+    public int CapitalCandidates = 8;
+
+    /// <summary>Capitals keep this many cells from the map's edge.</summary>
+    public int CapitalRimMargin = 6;
+
+    /// <summary>Land cells a capital needs within its radius (19 cells in all at radius 2): no specks of islands.</summary>
+    public int CapitalMinLand = 13;
+
+    // A capital may stand on bare ground or on building material (wood, stone, clay, marble), nothing else.
+    private static bool OnlyBuildingResources(HexCell cell)
+    {
+        for (int t = 0; t < HexResources.Types.Length; t++)
+        {
+            if (cell.GetResource(t) > 0 && HexResources.Types[t].Category != ResourceCategory.Building)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// <summary>No mountain (rock or snow) may lie within this many steps of a capital.</summary>
+    public int CapitalMountainClearance = 2;
+
+    private static bool MountainWithin(HexCell center, int radius)
+    {
+        foreach (HexCell cell in CellsWithin(center, radius))
+        {
+            if (!cell.IsUnderwater && HexMetrics.IsMountainTerrain(cell.TerrainTypeIndex))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static int LandWithin(HexCell center, int radius)
+    {
+        int land = 0;
+        foreach (HexCell cell in CellsWithin(center, radius))
+        {
+            land += cell.IsUnderwater ? 0 : 1;
+        }
+        return land;
+    }
+
+    private static HashSet<HexCell> CellsWithin(HexCell center, int radius)
+    {
+        var seen = new HashSet<HexCell> { center };
+        var ring = new List<HexCell> { center };
+        for (int r = 0; r < radius; r++)
+        {
+            var next = new List<HexCell>();
+            foreach (HexCell cell in ring)
+            {
+                for (var d = HexDirection.NE; d <= HexDirection.NW; d++)
+                {
+                    HexCell n = cell.GetNeighbor(d);
+                    if (n != null && seen.Add(n))
+                    {
+                        next.Add(n);
+                    }
+                }
+            }
+            ring = next;
+        }
+        return seen;
+    }
+
+    /// <summary>
+    /// Found each faction's capital, a house (<see cref="HexCell.CapitalSpecialIndex"/>)
+    /// on dry ground clear of mountains, with no river and no resource but building material
+    /// (which the capital then uses up), the capitals spread well apart; every cell
+    /// within <see cref="CapitalRadius"/> steps of a capital becomes that
+    /// faction's territory.
+    /// </summary>
+    private void CreateTerritories()
+    {
+        var sites = new List<HexCell>();
+        // The full rim margin left no site at all on maps like 20x15: shrink it with the map.
+        int margin = Math.Min(CapitalRimMargin, Math.Min(Grid.CellCountXValue, Grid.CellCountZValue) / 5);
+        for (int i = 0; i < _cellCount; i++)
+        {
+            HexCell cell = Grid.GetCellByIndex(i);
+            cell.Owner = 0;
+            if (cell.SpecialIndex == HexCell.CapitalSpecialIndex)
+            {
+                cell.SpecialIndex = 0;
+            }
+            // Grass or sand only: no mountains, swamps or water, and no river (a
+            // special can't sit on one). Away from the map's rim, which the
+            // farthest-apart rule would otherwise always pick, and on land big
+            // enough that most of the starting territory is dry.
+            int x = i % Grid.CellCountXValue, z = i / Grid.CellCountXValue;
+            bool nearRim = z < margin || z >= Grid.CellCountZValue - margin ||
+                (!Grid.Wrapping && (x < margin || x >= Grid.CellCountXValue - margin));
+            if (!nearRim && !cell.IsUnderwater && !cell.HasRiver && !cell.IsSpecial && cell.TerrainTypeIndex is 0 or 1 &&
+                OnlyBuildingResources(cell) && LandWithin(cell, CapitalRadius) >= CapitalMinLand &&
+                !MountainWithin(cell, CapitalMountainClearance))
+            {
+                sites.Add(cell);
+            }
+        }
+        int factions = Math.Clamp(_cellCount * FactionsPerDefaultMap / (105 * 75), 1, HexTerritory.MaxFactions);
+        factions = Math.Min(factions, sites.Count);
+        if (factions == 0)
+        {
+            return;
+        }
+
+        var capitals = new List<HexCell> { sites[_rng.RandiRange(0, sites.Count - 1)] };
+        // Best of a few random candidates rather than the farthest of all sites:
+        // still well apart, but not always pinned to opposite corners.
+        while (capitals.Count < factions)
+        {
+            HexCell farthest = null;
+            int best = -1;
+            for (int k = 0; k < CapitalCandidates; k++)
+            {
+                HexCell cell = sites[_rng.RandiRange(0, sites.Count - 1)];
+                int nearest = int.MaxValue;
+                foreach (HexCell capital in capitals)
+                {
+                    nearest = Math.Min(nearest, cell.Coordinates.DistanceTo(capital.Coordinates));
+                }
+                if (nearest > 0 && nearest > best) // 0: a capital already stands there
+                {
+                    best = nearest;
+                    farthest = cell;
+                }
+            }
+            if (farthest == null)
+            {
+                break;
+            }
+            capitals.Add(farthest);
+        }
+
+        // Breadth-first out to the radius: follows wrapping, and where two
+        // capitals' reach would overlap the first to arrive keeps the cell.
+        var frontier = new Queue<(HexCell cell, int depth)>();
+        for (int f = 0; f < capitals.Count; f++)
+        {
+            capitals[f].SpecialIndex = HexCell.CapitalSpecialIndex;
+            capitals[f].ClearResources(); // the town is built on it: whatever lay there is used up
+            capitals[f].Owner = f + 1;
+            frontier.Enqueue((capitals[f], 0));
+        }
+        while (frontier.Count > 0)
+        {
+            (HexCell cell, int depth) = frontier.Dequeue();
+            if (depth == CapitalRadius)
+            {
+                continue;
+            }
+            for (var d = HexDirection.NE; d <= HexDirection.NW; d++)
+            {
+                HexCell n = cell.GetNeighbor(d);
+                if (n != null && n.Owner == 0)
+                {
+                    n.Owner = cell.Owner;
+                    frontier.Enqueue((n, depth + 1));
+                }
+            }
         }
     }
 

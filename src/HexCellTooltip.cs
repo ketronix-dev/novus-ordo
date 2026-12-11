@@ -69,7 +69,7 @@ public sealed class HexCellTooltip
         var size = new Vector2(3f + 10f + width + 12f, height);
 
         Vector2 mouse = Ui.Mouse;
-        var screen = new Vector2(Raylib.GetScreenWidth(), Raylib.GetScreenHeight());
+        var screen = new Vector2(Ui.Width, Ui.Height);
         float x = mouse.X + CursorOffset.X;
         float y = mouse.Y + CursorOffset.Y;
         if (x + size.X > screen.X)
@@ -168,15 +168,27 @@ public sealed class HexCellTooltip
         }
         if (cell.IsSpecial)
         {
-            terrain.Add("landmark");
+            terrain.Add(cell.SpecialIndex == HexCell.CapitalSpecialIndex ? $"capital of faction {cell.Owner}" : "landmark");
         }
         if (terrain.Count > 0)
         {
             lines.Add(string.Join(", ", terrain));
         }
 
-        // No resource system yet, so report the terrain features that stand in
-        // for one: settlements, farmland and vegetation density.
+        var resources = new List<string>();
+        for (int t = 0; t < HexResources.Types.Length; t++)
+        {
+            if (cell.GetResource(t) > 0)
+            {
+                resources.Add($"{HexResources.Types[t].Name} {cell.GetResource(t)}");
+            }
+        }
+        if (resources.Count > 0)
+        {
+            lines.Add("resources: " + string.Join(", ", resources));
+        }
+
+        // Settlements, farmland and vegetation density.
         string features = DescribeFeatures(cell);
         if (features.Length > 0)
         {

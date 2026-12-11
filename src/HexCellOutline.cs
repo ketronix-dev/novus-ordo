@@ -57,6 +57,7 @@ public sealed class HexCellOutline
     public void Build(HexCell cell, OverlayBatch overlay)
     {
         Vector3 center = cell.Position;
+        _shiftX = cell.Chunk?.OffsetX ?? 0f; // the cell's column may sit a map width away on a wrapping map
         int segments = Mathf.Max(1, EdgeSegments);
 
         // Walk the full boundary once, sampling both edges of the band at every
@@ -106,10 +107,15 @@ public sealed class HexCellOutline
         }
     }
 
+    private float _shiftX;
+
+    // Where the terrain mesh puts this point (HexMesh.Place: relief and mountain rise on the
+    // perturbed spot), lifted a touch, then moved with the cell's wrapping column.
     private Vector3 Perturbed(Vector3 position)
     {
         Vector3 p = HexMetrics.Perturb(position);
-        p.Y += Lift;
+        p.Y += HexMetrics.GroundRelief(p) + HexMetrics.MountainRise(p) + Lift;
+        p.X += _shiftX;
         return p;
     }
 }

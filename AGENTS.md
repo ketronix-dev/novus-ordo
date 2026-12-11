@@ -15,7 +15,8 @@ such as triangulation or terracing.
 
 ```sh
 dotnet build
-dotnet run                                 # window, startup map
+dotnet run                                 # fly-around camera over the startup map
+dotnet run -- --edit                       # editor panel, painting, units, fog of war
 dotnet run -- --seed 1234 --size 80x60     # specific generated map (size: multiples of 5)
 dotnet run -- --wrap                       # wrapping map
 dotnet run -- --check [--seed N] [--wrap]  # headless mesh-integrity check, exit 1 if broken
@@ -23,15 +24,29 @@ dotnet run -- --shot shots/a.png --frames 60 --zoom 0.5   # render N frames, sav
 ```
 
 To verify a visual change, use `--shot` and look at the PNG. `shots/` is
-git-ignored. `--shot` opens a real window: it needs a display, and vsync
-paces it.
+git-ignored. `--shot` opens a real window, so it needs a display. Frames are
+capped at 60 FPS (`SetTargetFPS`), with vsync off.
+
+Shaders and other `assets/` are copied into `bin/` by the build. After editing
+a shader, run `dotnet build` (or a plain `dotnet run`) before
+`dotnet run --no-build`, or you will be looking at the old shader.
 
 ### Controls
 
-- WASD or arrows: pan.
+The default is fly mode: the game HUD (`Ui/Hud`) over the whole map revealed,
+no editing. Left click (without dragging) selects a hex to build on; the
+camera starts over the player's (faction 1, blue) capital. The game opens
+borderless full screen (except with `--shot`), F11 toggles a window: under
+xwayland-satellite a desktop maximize never resizes the X window, so a
+1280x720 one was stretched and a monitor-sized one cut off under the bar. It
+is a temporary default while the editor and game rules are not in use; `--edit`
+restores everything below.
+
+- F11: borderless full screen or window.
+- WASD or arrows, or the pointer at a window edge: pan.
 - Q / E: rotate.
 - Mouse wheel: zoom, toward the cursor.
-- Middle-drag: pan.
+- Drag to pan: left button in fly mode, middle button with `--edit`.
 - Tab: show or hide the editor panel.
 - Edit mode on: left-click paints with the panel's settings.
 - Edit mode off:
@@ -76,24 +91,121 @@ log` on `src/HexMapGenerator.cs` shows the pattern.
   layers per chunk.
 - `HexMesh.cs`: CPU mesh builder plus upload. The vertex layout is 16
   interleaved floats: position, normal, cell indices, cell weights, uv, uv2.
-  Winding is flipped at `Apply` so that GL front faces are CCW.
+  Winding is flipped at `Apply` so that GL front faces are CCW. `Apply`
+  also welds bit-identical vertex records (about 3.9x fewer vertices) and
+  draws through a 16-bit index buffer. Terrain is vertex-bound, so this
+  matters more than any fragment-side saving.
+  - Smooth normals are pooled per position, then averaged over two passes of
+    neighbours. Points on a chunk's open boundary are left out of the
+    averaging. Instead, `HexGrid.StitchTerrainSeams` sums every chunk's
+    share at those points and writes one normal back, so chunk borders don't
+    show as shading lines.
+  - The terrain layer then splits edges whose end normals turn by more than
+    about 7 degrees, twice (`CurveSubdivisions`). The new vertex is lifted
+    onto the endpoints' tangent planes (Phong tessellation, Y only), which
+    rounds slope tops and feet, hex corners and summits. On the old 40x30
+    default map this took the terrain from 523k to 806k triangles; the
+    current 105x75 default has about 4.8M, and triangulating it takes
+    ~25 s on one thread. It stays watertight
+    because of four rules:
+    - only edges two triangles of the same mesh share are split, never
+      chunk-border edges;
+    - zero-area slivers don't count towards "shared";
+    - every copy of a point starts from one canonical position, so both
+      sides of an edge compute the same bits;
+    - each edge is split or not as a whole, so no T-junctions form.
 - `HexMapGenerator.cs`: procedural worldgen. Covers elevation, biomes,
   rivers, and mountain ranges (`CreateMountainRanges`, `PaintRidge`,
-  `BuildMountainSectors`).
+  `BuildMountainSectors`), plus small swamp patches (`CreateSwamps`, the mud
+  terrain, on its own random stream).
+- `HexTerritory.cs`: faction territory. Each cell has an `Owner` (0 means no
+  one, at most `MaxFactions`). The generator's `CreateTerritories` founds 3
+  capitals on a default-size map, scaled with area: a house (special feature
+  `HexCell.CapitalSpecialIndex`, drawn by `HexFeatureManager.AddHouse`) on
+  dry, river-free land away from the rim, with no mountain within
+  `CapitalMountainClearance` (2) steps, bare or holding only building
+  resources, which the capital clears. Every cell within `CapitalRadius`
+  (2) steps of a capital, water included, becomes its faction's. A river flowing through a
+  cell splits it into two banks (`HexTerritory.OwnerAt`, per half-edge), each
+  taking its neighbours' owner when they agree, so borders can follow rivers.
+  Each chunk keeps a
+  dashed border line along the hex boundary between different owners. It is
+  drawn as a centre line whose width the overlay shader sets from the
+  camera distance (a few pixels, with a dark rim), so it reads at any zoom. It
+  is draped on the finished terrain via `HexGrid.GroundHeight`, which uses
+  `HexMesh`'s per-chunk triangle buckets, and rebuilt only when an owner or
+  the terrain under it changes. Map format 6 stores the owner.
+- `HexResources.cs`: the 30 natural resources (rules, rarity, deposit size,
+  colour). A cell can hold any number of kinds, each with its own amount
+  (`GetResource`/`SetResource`), so a common kind never displaces a rarer one,
+  and the hexes of one deposit are never pooled.
+  `HexMapGenerator.CreateResources` places them on its own random stream:
+  - zone kinds (`Everywhere`: fish, game, wood, stone, clay, peat) cover
+    every cell that fits, with amounts from smooth noise; with `Coverage`
+    below 1 only the noise's richest patches (fish in a quarter of the
+    water, game in about a third of the forest);
+  - `Produced` kinds (grain, cattle, wine, fur, spices, rubber) stay in the
+    table but are never placed: people will make them on farms, plantations
+    and in workshops;
+  - wood is every land cell with trees, its amount following `PlantLevel`;
+  - the rest are separate seeded deposits.
+
+  Nothing marks resources in the normal view. The HUD's minimap mode
+  buttons (`Ui/Hud`; `Ui/ViewModeBar` with `--edit`) switch to the resource view, with checkboxes per resource, per category
+  and for all of them. For the checked
+  kinds, `HexCellShaderData` fills a second per-cell texture (colour plus
+  strength; the rarest wins where several share a cell). `ResourceView` in
+  `common.glsl` (terrain and water shaders) tints those zones over a muted
+  map, stronger where there is more. `ResourceZoneLabels` writes the
+  resource names over those zones (one per small zone, one per 10x10-cell
+  block of a big one, overlapping labels dropped). Map format 8 stores a count and (kind, amount) pairs;
+  format 7's single resource still loads.
 - `HexFeatureManager.cs`, `LitGeometry.cs`, `HexMapBorder.cs`: props, walls
   and the map frame. They are built from lit boxes; albedo goes in the weights
-  slot and roughness in uv.x.
+  slot and roughness in uv.x. Hexes with horses or cotton get brown or white
+  cubes on spots no other feature took, more of them the richer the hex.
 - `HexMapEditor.cs`, `HexGameUI.cs`, `HexMapCamera.cs`, `HexUnit.cs`: input
   handling and game state.
 - `HexCellTooltip.cs`, `HexCellOutline.cs`, `FpsCounter.cs`: hover info and
   overlays.
+- `Economy.cs`: fly-mode game state, no drawing. A real-time clock (pause,
+  five speeds, from 1 March 1820), money, a stock keyed by
+  `HexResources.Types` index, 12 building kinds, the construction queue and
+  fading notices. The player is faction 1 (blue, as in the mockup; every map has it); a building needs a hex of its
+  territory (and a resource or grassland for most kinds). Costs and yields
+  are placeholders from the UI mockup; none of it is saved with the map.
 - `Render/`:
   - `Renderer` runs the frame pipeline.
   - `ShaderProgram` loads GLSL and handles uniforms.
-  - `OverlayBatch` holds the per-frame overlay triangles.
+  - `OverlayBatch` holds overlay triangles: the per-frame ones, and each
+    chunk's decals. Its GPU copy is re-uploaded only after the triangles
+    change.
 - `Ui/`:
-  - `Ui` is the immediate-mode widget kit.
-  - `EditorPanel`, `NewMapMenu` and `SaveLoadMenu` are built on it.
+  - `Ui` is the immediate-mode widget kit. UI code works in UI units: draw
+    it between `Ui.Begin()` and `Ui.End()`, which zoom by `Ui.Scale` (1.4,
+    more on windows taller than 1080 px). Use `Ui.Width`/`Ui.Height`,
+    `Ui.Mouse` and `Ui.BeginScissor` rather than raylib's pixel versions.
+  - `EditorPanel`, `NewMapMenu`, `SaveLoadMenu` and `ViewModeBar` (the
+    normal / resource view switch at the top, with resource checkboxes) are built on it;
+    `--edit` uses them.
+  - `Hud` is the fly-mode interface, a 1:1 port of the claude.ai UI mockup:
+    its numbers are the mockup's CSS pixels, and in fly mode `Ui.DesignScale`
+    makes one UI unit one CSS pixel (one screen pixel at 100% DPI, as the
+    browser shows the mockup; smaller below 760 px of height). raylib sizes
+    fonts by line height (hhea ascent - descent) where CSS uses the em, so
+    `Hud` multiplies CSS sizes by 1.362 (Noto Sans) or 1.211 (Cormorant SC),
+    and adds half an atlas pixel of tracking because raylib truncates glyph
+    advances. It has a top bar (flag, stock, money, day/night
+    clock dial with speed gems), the Construction / Diplomacy / Research
+    bubbles and their window, the queue and notices, the hex card, the
+    minimap with the terrain / resources / political modes
+    (`HexCellShaderData.SetView`; political reuses the resource texture,
+    tinted by owner) and building badges over the map. It draws its own
+    bronze widgets and claims their area with `Ui.Block`; headings use
+    `fonts/CormorantSC-Bold.ttf` through `Ui.Text`'s font argument. Icons are
+    game-icons.net SVGs rasterized to white PNGs in `assets/icons/` and
+    tinted at draw time; `assets/icons/CREDITS.txt` lists their authors
+    (CC BY 3.0, credited on screen too).
 - `Core/MathUtil.cs`: `Mathf`, `ColorF`, `Rng`, and the Vector3 helper
   extensions (C# 14 extension blocks).
 - `Core/MeshCheck.cs`: the `--check` sweep.
@@ -114,9 +226,17 @@ log` on `src/HexMapGenerator.cs` shows the pattern.
    blur), and depth goes to an R32F texture.
 3. Transparent pass:
    - water, shore and estuary;
-   - then rivers.
+   - then rivers;
+   - then territory borders, depth-tested so hills hide them.
 
-   It depth-tests against the live buffer and reads the copies.
+   It depth-tests against the live buffer and reads the copies. The copies
+   give refraction, the depth-based colour, and screen-space reflections
+   (`SeaReflection` in `water.glsl`), which fall back to a sky gradient.
+
+   The four water shaders meet along shared mesh edges. Any shading
+   difference between them shows as a seam, so shared maths lives in
+   `water.glsl`, and constants that must match (`DEPTH_FADE`,
+   `CAUSTIC_STRENGTH`, colours) are kept equal by hand.
 4. Overlays, without depth test: path highlights and the hover outline.
 5. Filmic tonemap to the window. The 2D UI is then drawn by raylib.
 
@@ -144,7 +264,17 @@ has known defects:
 - a few hundred near-degenerate face-down slivers from perturbation, which
   is why terrain draws with culling off.
 
-Don't make those numbers worse.
+Don't make those numbers worse. Curve subdivision raises the face-down
+count without adding any: it moves only Y, so a child triangle faces the
+same way as its parent, and splitting one sliver yields several. The
+current baseline therefore includes subdivision, with interior open edges /
+face-down triangles of:
+
+- 320/6064 on the default map (105x75);
+- 584/7803 with `--seed 1234`;
+- 380/6636 with `--wrap`.
+
+`--size` only takes effect together with `--seed`.
 
 ## No automated test suite
 

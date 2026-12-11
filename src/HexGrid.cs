@@ -6,8 +6,8 @@ namespace NovusOrdo;
 /// </summary>
 public sealed class HexGrid
 {
-    public int CellCountX = 40;
-    public int CellCountZ = 30;
+    public int CellCountX = 105;
+    public int CellCountZ = 75;
 
     /// <summary>
     /// Whether the east and west map edges are joined into a cylinder. Off by
@@ -329,6 +329,57 @@ public sealed class HexGrid
         return true;
     }
 
+    /// <summary>
+    /// Height of the terrain surface at a chunk-local XZ (column offsets
+    /// ignored), or null where there is none. On a wrapping map the strip
+    /// across the seam is triangulated by the eastern column, so a miss is
+    /// retried a map-width over.
+    /// </summary>
+    public float? GroundHeight(Vector3 p)
+    {
+        float? y = GroundHeightLocal(p.X, p.Z);
+        if (y == null && Wrapping)
+        {
+            float width = HexMetrics.WrapSize * HexMetrics.InnerDiameter;
+            y = GroundHeightLocal(p.X + width, p.Z) ?? GroundHeightLocal(p.X - width, p.Z);
+        }
+        return y;
+    }
+
+    private float? GroundHeightLocal(float x, float z)
+    {
+        float? best = null;
+        foreach (HexGridChunk chunk in _chunks)
+        {
+            HexMesh terrain = chunk.Terrain;
+            if (terrain.VertexCount == 0 || x < terrain.BoundsMin.X || x > terrain.BoundsMax.X ||
+                z < terrain.BoundsMin.Z || z > terrain.BoundsMax.Z)
+            {
+                continue;
+            }
+            Vector3[] tris = terrain.CollisionTriangles;
+            foreach (int t in terrain.CollisionTrianglesNear(x, z))
+            {
+                Vector3 a = tris[t], b = tris[t + 1], c = tris[t + 2];
+                // Barycentric weights in XZ; either winding.
+                float det = (b.Z - c.Z) * (a.X - c.X) + (c.X - b.X) * (a.Z - c.Z);
+                if (MathF.Abs(det) < 1e-9f)
+                {
+                    continue;
+                }
+                float u = ((b.Z - c.Z) * (x - c.X) + (c.X - b.X) * (z - c.Z)) / det;
+                float v = ((c.Z - a.Z) * (x - c.X) + (a.X - c.X) * (z - c.Z)) / det;
+                if (u < 0f || v < 0f || u + v > 1f)
+                {
+                    continue;
+                }
+                float y = u * a.Y + v * b.Y + (1f - u - v) * c.Y;
+                best = best == null ? y : MathF.Max(best.Value, y);
+            }
+        }
+        return best;
+    }
+
     private static bool RayHitsBox(Vector3 o, Vector3 invDir, Vector3 min, Vector3 max, float maxDistance)
     {
         float t1 = (min.X - o.X) * invDir.X, t2 = (max.X - o.X) * invDir.X;
@@ -382,15 +433,128 @@ public sealed class HexGrid
     public void Update(float delta)
     {
         _cellShaderData.Update(delta);
+        bool retriangulated = false;
         foreach (HexGridChunk chunk in _chunks)
         {
-            chunk.Update();
+            retriangulated |= chunk.Update();
+        }
+        if (retriangulated)
+        {
+            StitchTerrainSeams();
+        }
+        foreach (HexGridChunk chunk in _chunks)
+        {
+            if (chunk.DecalsDirty)
+            {
+                chunk.BuildDecals(this);
+            }
         }
         for (int i = 0; i < _units.Count; i++)
         {
             _units[i].Update(delta);
         }
     }
+
+    /// <summary>
+    /// Give the terrain one normal per point along chunk borders. Each chunk
+    /// only sees its own faces there, so it pools the normal from half the
+    /// neighbourhood and the neighbour from the other half; the two disagree
+    /// and the border shows as a shading line. Summing every chunk's share
+    /// gives both the full normal. Rebuilt from all chunks whenever any of
+    /// them re-triangulates -- a dictionary pass, cheap next to triangulation
+    /// -- and only points whose normal actually changed are written.
+    /// </summary>
+    private void StitchTerrainSeams()
+    {
+        // One entry per distinct point key. Keys are positions x 1024 rounded, and two
+        // chunks' copies of one point can differ in the last float digit and so round to
+        // neighbouring keys; on a wrapping map the two sides of the seam also sit a map
+        // width apart. Fold X by the map width, then join a key only one chunk has with
+        // the adjacent keys other chunks have, so both sides sum the same normal.
+        int wrapKey = Wrapping ? Mathf.RoundToInt(_cellCountX * HexMetrics.InnerDiameter * 1024f) : 0;
+        var index = new Dictionary<(int, int, int), int>();
+        var sums = new List<Vector3>();
+        var owners = new List<HexGridChunk>(); // null once two chunks share the key
+        foreach (HexGridChunk chunk in _chunks)
+        {
+            foreach (HexMesh.SeamPoint p in chunk.Terrain.Seam)
+            {
+                var key = Fold(p.Key, wrapKey);
+                if (index.TryGetValue(key, out int i))
+                {
+                    sums[i] += p.Sum;
+                    if (owners[i] != chunk)
+                    {
+                        owners[i] = null;
+                    }
+                }
+                else
+                {
+                    index[key] = sums.Count;
+                    sums.Add(p.Sum);
+                    owners.Add(chunk);
+                }
+            }
+        }
+
+        // Union-find over the entries, so a joined group sums to one normal for all its keys.
+        var parent = new int[sums.Count];
+        for (int i = 0; i < parent.Length; i++)
+        {
+            parent[i] = i;
+        }
+        int Root(int i)
+        {
+            while (parent[i] != i)
+            {
+                i = parent[i] = parent[parent[i]];
+            }
+            return i;
+        }
+        foreach (KeyValuePair<(int, int, int), int> entry in index)
+        {
+            HexGridChunk owner = owners[entry.Value];
+            if (owner == null)
+            {
+                continue;
+            }
+            (int x, int y, int z) = entry.Key;
+            for (int dx = -1; dx <= 1; dx++)
+            {
+                for (int dy = -1; dy <= 1; dy++)
+                {
+                    for (int dz = -1; dz <= 1; dz++)
+                    {
+                        if (index.TryGetValue(Fold((x + dx, y + dy, z + dz), wrapKey), out int other) && owners[other] != owner)
+                        {
+                            parent[Root(other)] = Root(entry.Value);
+                        }
+                    }
+                }
+            }
+        }
+        var totals = new Vector3[sums.Count];
+        for (int i = 0; i < sums.Count; i++)
+        {
+            totals[Root(i)] += sums[i];
+        }
+
+        foreach (HexGridChunk chunk in _chunks)
+        {
+            foreach (HexMesh.SeamPoint p in chunk.Terrain.Seam)
+            {
+                Vector3 total = totals[Root(index[Fold(p.Key, wrapKey)])];
+                Vector3 n = total.Length() > 0.0001f ? total.Normalized() : Vector3.Up;
+                if (Vector3.DistanceSquared(n, p.Applied) > 1e-10f)
+                {
+                    chunk.Terrain.SetSeamNormal(p, n);
+                }
+            }
+        }
+    }
+
+    private static (int, int, int) Fold((int x, int y, int z) key, int wrapKey) =>
+        wrapKey > 0 ? (Mathf.PosMod(key.x, wrapKey), key.y, key.z) : key;
 
     /// <summary>
     /// Slide chunk columns around so the map stays centred on the given X
@@ -684,7 +848,7 @@ public sealed class HexGrid
         for (int i = 0; i < _units.Count; i++)
         {
             HexUnit unit = _units[i];
-            IncreaseVisibility(unit.Location, unit.VisionRange);
+            IncreaseVisibility(unit.VisionCell, unit.VisionRange);
         }
     }
 
@@ -776,7 +940,8 @@ public sealed class HexGrid
         }
     }
 
-    public void Load(System.IO.BinaryReader reader, int header)
+    /// <summary>Read a map; false when its size can't be made. Throws on a truncated or corrupt file.</summary>
+    public bool Load(System.IO.BinaryReader reader, int header)
     {
         ClearPath();
         ClearUnits();
@@ -791,31 +956,36 @@ public sealed class HexGrid
         if ((x != _cellCountX || z != _cellCountZ || Wrapping != wrapping) &&
             !CreateMap(x, z, wrapping))
         {
-            return;
+            return false;
         }
 
         // A saved map already represents settled visibility, so snap instead of
         // animating every cell (which would also be slow on large maps).
         bool originalImmediateMode = _cellShaderData.ImmediateMode;
         _cellShaderData.ImmediateMode = true;
-
-        foreach (HexCell cell in _cells)
+        try
         {
-            cell.Load(reader, header);
-        }
-        foreach (HexGridChunk chunk in _chunks)
-        {
-            chunk.Refresh();
-        }
-        if (header >= 2)
-        {
-            int unitCount = reader.ReadInt32();
-            for (int i = 0; i < unitCount; i++)
+            foreach (HexCell cell in _cells)
             {
-                HexUnit.Load(reader, this);
+                cell.Load(reader, header);
+            }
+            foreach (HexGridChunk chunk in _chunks)
+            {
+                chunk.Refresh();
+            }
+            if (header >= 2)
+            {
+                int unitCount = reader.ReadInt32();
+                for (int i = 0; i < unitCount; i++)
+                {
+                    HexUnit.Load(reader, this);
+                }
             }
         }
-
-        _cellShaderData.ImmediateMode = originalImmediateMode;
+        finally
+        {
+            _cellShaderData.ImmediateMode = originalImmediateMode;
+        }
+        return true;
     }
 }
