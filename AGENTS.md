@@ -205,7 +205,10 @@ log` on `src/HexMapGenerator.cs` shows the pattern.
     minimap with the terrain / resources / political modes
     (`HexCellShaderData.SetView`; political reuses the resource texture,
     tinted by owner) and building badges over the map. It draws its own
-    bronze widgets and claims their area with `Ui.Block`; headings use
+    bronze widgets and claims their area with `Ui.Block`. Its boxes,
+    borders, discs, rings and shadows go through `assets/shaders/ui_box.fs`
+    (a signed-distance rounded box: anti-aliased like the browser, Gaussian
+    `box-shadow`), one draw call each; headings use
     `fonts/CormorantSC-Bold.ttf` through `Ui.Text`'s font argument. Icons are
     game-icons.net SVGs rasterized to white PNGs in `assets/icons/` and
     tinted at draw time; `assets/icons/CREDITS.txt` lists their authors

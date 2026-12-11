@@ -120,6 +120,12 @@ public sealed class Hud
         {
             Raylib.UnloadRenderTexture(_minimap);
         }
+        if (_boxShader.Id != 0)
+        {
+            Raylib.UnloadShader(_boxShader);
+            Raylib.UnloadTexture(_white);
+            _boxShader = default;
+        }
     }
 
     // ================================================================ drawing kit
@@ -154,63 +160,67 @@ public sealed class Hud
         for (int i = 0; i < steps; i++)
         {
             float t = i / (float)steps;
-            Raylib.DrawCircleV(c + focus * t, r * (1 - t), Mix(outer, inner, t));
+            Disc(c + focus * t, r * (1 - t), Mix(outer, inner, t));
         }
     }
 
-    private static void Ring(Vector2 c, float r, float width, Color color) => Raylib.DrawRing(c, r - width, r, 0, 360, 48, color);
+    private static Rectangle Circle(Vector2 c, float r) => new(c.X - r, c.Y - r, 2 * r, 2 * r);
+
+    private static void Disc(Vector2 c, float r, Color color) => Box(Circle(c, r), r, color);
+
+    /// <summary>A ring of <paramref name="width"/> inside radius <paramref name="r"/>.</summary>
+    private static void Ring(Vector2 c, float r, float width, Color color) => Border(Circle(c, r), r, color, width);
+
+    // Boxes, borders and shadows go through one signed-distance shader (assets/shaders/ui_box.fs),
+    // so their edges are anti-aliased and shadows are smooth Gaussians, as the browser draws them.
+    private static Shader _boxShader;
+    private static Texture2D _white; // 1x1: a quad drawn with it gets 0..1 texture coordinates
+    private static int _locSize, _locBox, _locRadius, _locTop, _locBottom, _locBorder, _locBorderColor, _locBlur, _locShadowY, _locPx;
+
+    private static void DrawBox(Rectangle box, float radius, Color top, Color bottom, float border, Color borderColor,
+        float blur = 0f, float shadowY = 0f)
+    {
+        if (_boxShader.Id == 0)
+        {
+            _boxShader = Raylib.LoadShader(null, Assets.Path("shaders/ui_box.fs"));
+            _white = Raylib.LoadTextureFromImage(Raylib.GenImageColor(1, 1, Color.White));
+            int Loc(string name) => Raylib.GetShaderLocation(_boxShader, name);
+            (_locSize, _locBox, _locRadius, _locTop, _locBottom) = (Loc("u_size"), Loc("u_box"), Loc("u_radius"), Loc("u_top"), Loc("u_bottom"));
+            (_locBorder, _locBorderColor, _locBlur, _locShadowY, _locPx) = (Loc("u_border"), Loc("u_borderColor"), Loc("u_blur"), Loc("u_shadowY"), Loc("u_px"));
+        }
+        // The quad: the box plus a pixel for anti-aliasing, or the shadow's reach (3 sigma).
+        float pad = 1f + 1.5f * blur;
+        var quad = new Rectangle(box.X - pad, box.Y - pad + MathF.Min(shadowY, 0), box.Width + 2 * pad, box.Height + 2 * pad + MathF.Abs(shadowY));
+        static Vector4 V(Color c) => new(c.R / 255f, c.G / 255f, c.B / 255f, c.A / 255f);
+
+        // Uniforms are per box, so each box is its own draw: Begin/EndShaderMode flush raylib's batch.
+        Raylib.BeginShaderMode(_boxShader);
+        Raylib.SetShaderValue(_boxShader, _locSize, new Vector2(quad.Width, quad.Height), ShaderUniformDataType.Vec2);
+        Raylib.SetShaderValue(_boxShader, _locBox, new Vector4(box.X - quad.X + box.Width / 2, box.Y - quad.Y + box.Height / 2, box.Width / 2, box.Height / 2), ShaderUniformDataType.Vec4);
+        Raylib.SetShaderValue(_boxShader, _locRadius, radius, ShaderUniformDataType.Float);
+        Raylib.SetShaderValue(_boxShader, _locTop, V(top), ShaderUniformDataType.Vec4);
+        Raylib.SetShaderValue(_boxShader, _locBottom, V(bottom), ShaderUniformDataType.Vec4);
+        Raylib.SetShaderValue(_boxShader, _locBorder, border, ShaderUniformDataType.Float);
+        Raylib.SetShaderValue(_boxShader, _locBorderColor, V(borderColor), ShaderUniformDataType.Vec4);
+        Raylib.SetShaderValue(_boxShader, _locBlur, blur, ShaderUniformDataType.Float);
+        Raylib.SetShaderValue(_boxShader, _locShadowY, shadowY, ShaderUniformDataType.Float);
+        Raylib.SetShaderValue(_boxShader, _locPx, 1f / Ui.Scale, ShaderUniformDataType.Float);
+        Raylib.DrawTexturePro(_white, new Rectangle(0, 0, 1, 1), quad, Vector2.Zero, 0f, Color.White);
+        Raylib.EndShaderMode();
+    }
 
     /// <summary>Rounded box filled with a vertical gradient.</summary>
-    private static void Box(Rectangle r, float radius, Color top, Color bottom)
-    {
-        float rad = MathF.Min(radius, MathF.Min(r.Width, r.Height) * 0.5f);
-        if (rad <= 0.01f)
-        {
-            Raylib.DrawRectangleGradientEx(r, top, bottom, bottom, top);
-            return;
-        }
-        float t = rad / r.Height;
-        Color top2 = Mix(top, bottom, t), bottom2 = Mix(top, bottom, 1 - t);
-        Raylib.DrawRectangleGradientEx(new Rectangle(r.X, r.Y + rad, r.Width, r.Height - 2 * rad), top2, bottom2, bottom2, top2);
-        Raylib.DrawRectangleRec(new Rectangle(r.X + rad, r.Y, r.Width - 2 * rad, rad), top);
-        Raylib.DrawRectangleRec(new Rectangle(r.X + rad, r.Y + r.Height - rad, r.Width - 2 * rad, rad), bottom);
-        Raylib.DrawCircleSector(new Vector2(r.X + rad, r.Y + rad), rad, 180, 270, 8, top);
-        Raylib.DrawCircleSector(new Vector2(r.X + r.Width - rad, r.Y + rad), rad, 270, 360, 8, top);
-        Raylib.DrawCircleSector(new Vector2(r.X + rad, r.Y + r.Height - rad), rad, 90, 180, 8, bottom);
-        Raylib.DrawCircleSector(new Vector2(r.X + r.Width - rad, r.Y + r.Height - rad), rad, 0, 90, 8, bottom);
-    }
+    private static void Box(Rectangle r, float radius, Color top, Color bottom) => DrawBox(r, radius, top, bottom, 0f, Color.Blank);
 
     private static void Box(Rectangle r, float radius, Color fill) => Box(r, radius, fill, fill);
 
     /// <summary>A border drawn inside the box edge, like CSS border-box.</summary>
-    private static void Border(Rectangle r, float radius, Color color, float width = 1f)
-    {
-        if (radius <= 0.01f)
-        {
-            Raylib.DrawRectangleLinesEx(r, width, color);
-            return;
-        }
-        // raylib strokes rounded outlines outward from the rectangle it is given.
-        var inner = new Rectangle(r.X + width, r.Y + width, r.Width - 2 * width, r.Height - 2 * width);
-        float roundness = MathF.Min(1f, 2 * MathF.Max(0.5f, radius - width) / MathF.Min(inner.Width, inner.Height));
-        Raylib.DrawRectangleRoundedLinesEx(inner, roundness, 8, width, color);
-    }
+    private static void Border(Rectangle r, float radius, Color color, float width = 1f) =>
+        DrawBox(r, radius, Color.Blank, Color.Blank, width, color);
 
-    /// <summary>CSS box-shadow: offset, blur, black at <paramref name="alpha"/>.</summary>
-    private static void Shadow(Rectangle r, float radius, float dy, float blur, float alpha)
-    {
-        const int layers = 6;
-        for (int i = 1; i <= layers; i++)
-        {
-            float e = blur * (i / (float)layers - 0.5f);
-            var s = new Rectangle(r.X - e, r.Y + dy - e, r.Width + 2 * e, r.Height + 2 * e);
-            if (s.Width <= 0 || s.Height <= 0)
-            {
-                continue;
-            }
-            Raylib.DrawRectangleRounded(s, MathF.Min(1f, 2 * (radius + MathF.Max(e, 0)) / MathF.Min(s.Width, s.Height)), 8, Rgba(0, 0, 0, alpha / (layers * 0.6f)));
-        }
-    }
+    /// <summary>CSS box-shadow: offset, blur, black at <paramref name="alpha"/>; painted only outside the box.</summary>
+    private static void Shadow(Rectangle r, float radius, float dy, float blur, float alpha) =>
+        DrawBox(r, radius, Rgba(0, 0, 0, alpha), Color.Blank, 0f, Color.Blank, MathF.Max(blur, 0.01f), dy);
 
     // raylib sizes a font by its line height (hhea ascent - descent); CSS sizes it by the em.
     private static float Em(string font) => font == Serif ? 1.211f : 1.362f;
@@ -321,7 +331,7 @@ public sealed class Hud
         }
         // The mockup's badge is r 14 on a hex of R 40.
         float r = MathF.Max(8f, 14f / 40f * HexMetrics.OuterRadius * ppu), k = r / 14f;
-        Raylib.DrawCircleV(s, r, Dark);
+        Disc(s, r, Dark);
         if (progress >= 1f)
         {
             Ring(s, r + k, 2 * k, C("#c9a45c"));
@@ -381,7 +391,7 @@ public sealed class Hud
         float w = Ui.Width;
         Economy e = _economy;
         // box-shadow: 0 3px 12px rgba(0,0,0,0.6)
-        Raylib.DrawRectangleGradientEx(new Rectangle(0, HeaderHeight, w, 14), Rgba(0, 0, 0, 0.45f), Rgba(0, 0, 0, 0), Rgba(0, 0, 0, 0), Rgba(0, 0, 0, 0.45f));
+        Shadow(new Rectangle(-20, 0, w + 40, HeaderHeight), 0, 3, 12, 0.6f); // wider than the window: no fade at its sides
         Box(new Rectangle(0, 0, w, HeaderHeight - 2), 0, C("#2c251b"), C("#16130e"));
         Raylib.DrawRectangleRec(new Rectangle(0, HeaderHeight - 2, w, 2), BronzeEdge);
         Ui.Block(new Rectangle(0, 0, w, HeaderHeight));
@@ -396,8 +406,8 @@ public sealed class Hud
         float textW = MathF.Max(W(money, 17, Bold), W(sub, 10));
         float mx = clockLeft - 18 - (6 + 24 + 8 + textW + 6);
         var coin = new Vector2(mx + 6 + 12, 29);
-        Raylib.DrawCircleV(coin, 10.75f, C("#7a5a18"));
-        Raylib.DrawCircleV(coin, 9.25f, C("#d9a93c"));
+        Disc(coin, 10.75f, C("#7a5a18"));
+        Disc(coin, 9.25f, C("#d9a93c"));
         Ring(coin, 6.25f, 1.5f, C("#7a5a18"));
         float column = 17 * 1.05f + 10 * 1.05f;
         Line(money, mx + 38, 29 - column * 0.5f, 17, 17 * 1.05f, Gold, Bold);
@@ -504,8 +514,8 @@ public sealed class Hud
         // Dial: 58 px with a 3 px border, its top 9 px below the header's top.
         var c = new Vector2(left + 29, 9 + 29);
         var hit = new Rectangle(left, 9, 58, 58);
-        Raylib.DrawCircleV(c + new Vector2(0, 4), 33, Rgba(0, 0, 0, 0.3f));
-        Raylib.DrawCircleV(c, 31, Ink);
+        Shadow(hit, 29, 4, 10, 0.7f); // box-shadow: 0 4px 10px rgba(0,0,0,0.7)
+        Disc(c, 31, Ink);
         // conic-gradient(from 180deg, #0d1630 0 20%, #d4874a 25%, #6aa2d4 32% 68%, #d4874a 75%, #0d1630 80% 100%)
         (float At, Color Col)[] stops =
         {
@@ -528,16 +538,16 @@ public sealed class Hud
             Raylib.DrawCircleSector(c, 26, a0, a1, 2, col);
         }
         // inset 0 0 8px rgba(0,0,0,0.6)
-        Raylib.DrawRing(c, 22, 26, 0, 360, 48, Rgba(0, 0, 0, 0.25f));
-        Raylib.DrawRing(c, 24, 26, 0, 360, 48, Rgba(0, 0, 0, 0.3f));
+        Ring(c, 26, 4, Rgba(0, 0, 0, 0.25f));
+        Ring(c, 26, 2, Rgba(0, 0, 0, 0.3f));
         Ring(c, 29, 3, e.Paused ? C("#d4614a") : Bronze);
 
         float hourAngle = Mathf.DegToRad((180 + e.Date.Hour * 15) % 360);
         bool day = e.Date.Hour >= 6 && e.Date.Hour < 18;
         Color hand = day ? C("#ffd76a") : C("#cfd8ff");
         Vector2 dot = c + new Vector2(MathF.Sin(hourAngle), -MathF.Cos(hourAngle)) * 19;
-        Raylib.DrawCircleV(dot, 8, Raylib.Fade(hand, 0.3f));
-        Raylib.DrawCircleV(dot, 5, hand);
+        Disc(dot, 8, Raylib.Fade(hand, 0.3f));
+        Disc(dot, 5, hand);
 
         Radial(c, 13, C("#3a2f22"), C("#0d0a07"), 0.4f, 0.35f);
         Ring(c, 13, 1, Bronze);
@@ -697,7 +707,7 @@ public sealed class Hud
             var r = new Rectangle(x, y, w, h);
             Box(r, 3, Rgba(22, 19, 14, 0.9f * alpha));
             Border(r, 3, Rgba(201, 164, 92, 0.35f * alpha));
-            Raylib.DrawCircleV(new Vector2(x + 11 + 4, y + 9 + 5 + 4), 4, Raylib.Fade(n.Color, alpha));
+            Disc(new Vector2(x + 11 + 4, y + 9 + 5 + 4), 4, Raylib.Fade(n.Color, alpha));
             for (int l = 0; l < lines.Count; l++)
             {
                 Line(lines[l], x + 11 + 18, y + 9 + l * 13 * 1.35f, 13, 13 * 1.35f, Raylib.Fade(Body, alpha));
@@ -738,8 +748,8 @@ public sealed class Hud
             var r = new Rectangle(x, y + i * 62, 52, 52);
             var c = new Vector2(r.X + 26, r.Y + 26);
             bool active = _window == i;
-            Raylib.DrawCircleV(c + new Vector2(0, 4), 30, Rgba(0, 0, 0, 0.3f));
-            Raylib.DrawCircleV(c, 28, Ink);
+            Shadow(r, 26, 4, 10, 0.6f); // box-shadow: 0 4px 10px rgba(0,0,0,0.6)
+            Disc(c, 28, Ink);
             if (active)
             {
                 Radial(c, 26, GoldLight, C("#c99a45"), 0.4f, 0.35f);
@@ -748,7 +758,7 @@ public sealed class Hud
             {
                 Radial(c, 26, C("#3a2f22"), C("#100c08"), 0.4f, 0.35f);
             }
-            Raylib.DrawRing(c, 20, 24, 0, 360, 48, Rgba(0, 0, 0, active ? 0.12f : 0.25f));
+            Ring(c, 24, 4, Rgba(0, 0, 0, active ? 0.12f : 0.25f));
             Ring(c, 26, 2, active ? GoldLight : Bronze);
             Icon(Bubbles[i].Icon, c, 26, active ? Dark : Gold);
             Ui.Block(r);
@@ -793,7 +803,7 @@ public sealed class Hud
         Line(Bubbles[_window].Name, x + 1 + 14 + 22 + 10, hy, 21, 32, Gold, Serif);
         var close = new Rectangle(x + w - 1 - 10 - 32, hy, 32, 32);
         var cc = new Vector2(close.X + 16, close.Y + 16);
-        Raylib.DrawCircleV(cc, 16, Ui.IsHovered(close) ? C("#2a2319") : Dark);
+        Disc(cc, 16, Ui.IsHovered(close) ? C("#2a2319") : Dark);
         Ring(cc, 16, 1, Bronze);
         Cross(cc, 4, 1.8f, Gold);
         Raylib.DrawRectangleRec(new Rectangle(x + 1, y + 1 + header - 1, w - 2, 1), Rule);
@@ -883,7 +893,7 @@ public sealed class Hud
             Line(b.Name, tx, ty, 14, 14 * 1.35f, reason != null ? C("#8a7f6a") : GoldLight, Bold);
             float ly = ty + 14 * 1.35f + 5;
             Color costColor = reason != null ? C("#6b6252") : Body;
-            Raylib.DrawCircleV(new Vector2(tx + 4, ly + 7.4f), 4, C("#d9a93c"));
+            Disc(new Vector2(tx + 4, ly + 7.4f), 4, C("#d9a93c"));
             string price = Num(b.Money);
             Line(price, tx + 11, ly, 11, 11 * 1.35f, costColor, Bold);
             float px = tx + 11 + W(price, 11, Bold) + 9;
@@ -1072,9 +1082,9 @@ public sealed class Hud
             }
             else
             {
-                Raylib.DrawCircleV(c, 22, Dark);
+                Disc(c, 22, Dark);
             }
-            Raylib.DrawRing(c, 18, 20, 0, 360, 48, Rgba(0, 0, 0, 0.25f));
+            Ring(c, 20, 2, Rgba(0, 0, 0, 0.25f));
             Ring(c, 22, 2, on ? GoldLight : Bronze);
             foreach (Vector2[] path in Modes[m].Paths)
             {
@@ -1158,7 +1168,7 @@ public sealed class Hud
             Box(chip, 12, Rgba(0, 0, 0, 0.3f));
             Border(chip, 12, Rgba(201, 164, 92, 0.2f));
             var c = new Vector2(chip.X + 2 + 10, chip.Y + 12);
-            Raylib.DrawCircleV(c, 10, C("#100c08"));
+            Disc(c, 10, C("#100c08"));
             Ring(c, 10, 1, Bronze);
             string name = HexResources.Types[t].Name;
             Icon(ResourceIcons[name], c, 14, ResourceColor(t));
