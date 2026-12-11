@@ -927,8 +927,8 @@ public sealed class Hud
     private void DrawBottomLeft(HexCell hovered, HexMapCamera camera, float leftBottom)
     {
         Rectangle minimap = DrawMinimap(camera);
-        // The mockup's spot, which meets the default map's minimap; a squarer map's taller minimap pushes the card up.
-        float bottom = MathF.Min(Ui.Height - 190, minimap.Y);
+        // The mockup's spot, 9 px above its minimap's outer ring (r.Y - 1); a taller minimap than the mockup's pushes it up.
+        float bottom = MathF.Min(Ui.Height - 190, minimap.Y - 10);
         HexCell cell = Selected ?? hovered;
         if (cell != null)
         {

@@ -77,6 +77,11 @@ public static class Game
         var saveLoadMenu = new SaveLoadMenu(editor);
         var tooltip = new HexCellTooltip();
         var fps = new FpsCounter();
+        if (!options.Edit)
+        {
+            fps.Bottom = true; // the HUD's top bar and bubbles fill the top right; free above the credit line
+            fps.Margin.Y = 28;
+        }
         // Fly mode (the default for now): camera only. Edit mode stays on
         // underneath because that is what reveals the whole map -- the fog of
         // war only applies in game mode -- but nothing reads input to edit it.
@@ -192,10 +197,7 @@ public static class Game
             panel?.Draw();
             newMapMenu.Draw();
             saveLoadMenu.Draw();
-            if (hud == null)
-            {
-                fps.Draw(dt); // the mockup has no frame counter
-            }
+            fps.Draw(dt);
             Ui.End();
             Ui.EndFrame();
 
