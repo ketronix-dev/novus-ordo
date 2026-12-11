@@ -67,6 +67,7 @@ const float SNOW_ROUGHNESS = 0.6, SNOW_DETAIL = 1.0;
 // mesh -- tussocks, ruts, stones -- that the sun picks out. Faded out once a
 // pixel covers more than ~0.4 world units so the far ground doesn't shimmer.
 uniform sampler2D u_detailSlope; // rg: slope, signed; b: its scale / 4
+uniform int u_detailOn; // 0 (--off detail): no relief, one roughness for all
 
 vec3 DetailNormal(vec3 N, vec3 wp, float strength) {
 	float footprint = max(length(dFdx(wp.xz)), length(dFdy(wp.xz)));
@@ -136,6 +137,10 @@ void main() {
 	detail = mix(detail, ROCK_DETAIL, rocky);
 	roughness = mix(roughness, SNOW_ROUGHNESS, snow_height * snow_face);
 	detail = mix(detail, SNOW_DETAIL, snow_height * snow_face);
+	if (u_detailOn == 0) {
+		detail = 0.0;
+		roughness = 0.9;
+	}
 	vec3 color = Shade(albedo, DetailNormal(N, v_worldPos, detail), v_worldPos, 0.5 * explored, roughness, explored);
 	fragColor = vec4(ResourceView(color, v_resource * explored) + u_background * (1.0 - explored), 1.0);
 }

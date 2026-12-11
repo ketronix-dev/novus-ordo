@@ -83,6 +83,9 @@ public sealed unsafe class Renderer : IDisposable
 
     /// <summary>Far ground fades towards the sky colour (tonemap.fs Haze; <c>--off haze</c>).</summary>
     public bool Haze = true;
+
+    /// <summary>The terrain's detail relief and per-type roughness (terrain.fs; <c>--off detail</c>).</summary>
+    public bool Detail = true;
     public int VisibleChunks { get; private set; }
 
     private void Pass(int pass)
@@ -404,6 +407,7 @@ public sealed unsafe class Renderer : IDisposable
         _terrain.Texture("u_terrain1", _terrain1);
         _terrain.Texture("u_gridTex", _gridTexture.Id);
         _terrain.Texture("u_detailSlope", _detailSlope);
+        _terrain.Set("u_detailOn", Detail ? 1 : 0);
         _terrain.Set("u_terrainTints", _terrainTints);
         _terrain.Set("u_showGrid", HexGridChunk.ShowGrid ? 1 : 0);
         _terrain.Set("u_normalOffset", 0f);

@@ -72,7 +72,7 @@ public static class Game
             camera.EdgeScrollEnabled = false; // wherever the real pointer sits, the shot stays put
         }
 
-        var renderer = new Renderer { WaterQuality = options.WaterQuality, Fxaa = !options.Off.Contains("fxaa"), Shadows = !options.Off.Contains("shadows"), Haze = !options.Off.Contains("haze") };
+        var renderer = new Renderer { WaterQuality = options.WaterQuality, Fxaa = !options.Off.Contains("fxaa"), Shadows = !options.Off.Contains("shadows"), Haze = !options.Off.Contains("haze"), Detail = !options.Off.Contains("detail") };
         var newMapMenu = new NewMapMenu(editor);
         var saveLoadMenu = new SaveLoadMenu(editor);
         var tooltip = new HexCellTooltip();
@@ -356,9 +356,9 @@ public sealed class Options
                     break;
                 case "--off":
                     string[] off = Next().Split(',');
-                    if (System.Linq.Enumerable.FirstOrDefault(System.Linq.Enumerable.Except(off, new[] { "fxaa", "shadows", "haze" })) is string unknown)
+                    if (System.Linq.Enumerable.FirstOrDefault(System.Linq.Enumerable.Except(off, new[] { "fxaa", "shadows", "haze", "detail" })) is string unknown)
                     {
-                        throw new ArgumentException($"--off takes a comma list of: fxaa, shadows, haze (not {unknown})");
+                        throw new ArgumentException($"--off takes a comma list of: fxaa, shadows, haze, detail (not {unknown})");
                     }
                     o.Off = [.. o.Off, .. off];
                     break;
@@ -366,7 +366,7 @@ public sealed class Options
                     // A preset of --water and --off; either, given after it, still adjusts it.
                     switch (Next())
                     {
-                        case "low": o.WaterQuality = 0; o.Off = ["fxaa", "shadows", "haze"]; break;
+                        case "low": o.WaterQuality = 0; o.Off = ["fxaa", "shadows", "haze", "detail"]; break;
                         case "medium": o.WaterQuality = 1; o.Off = ["haze"]; break;
                         case "high": o.WaterQuality = 2; o.Off = []; break;
                         default: throw new ArgumentException("--graphics is low, medium or high");
