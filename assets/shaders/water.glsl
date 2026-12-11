@@ -317,7 +317,7 @@ vec3 SeaScatter(vec3 shallow, vec3 normal, vec3 view, float absorbed) {
 	// Sea crests: sunlight through the thin water at the top of a wave comes
 	// out turquoise, most of all looking towards the sun (after Sea of
 	// Thieves' wave scattering). Zero on lakes, whose g_seaCrest stays 0.
-	const vec3 CREST = vec3(0.020, 0.150, 0.130);
+	const vec3 CREST = vec3(0.008, 0.060, 0.052);
 	float against = pow(max(0.0, dot(view, -u_lightDir)), 4.0);
 	return lake + CREST * WaterIncident() * max(g_seaCrest, 0.0) * (0.25 + 1.5 * against);
 }
@@ -552,7 +552,7 @@ float River(vec2 riverUV, sampler2D noiseTex, float t) {
 vec2 WindWaveSlope(vec2 p, float t, float footprint) {
 	const vec2 WIND = vec2(0.8209, 0.5711);
 	const float G = 7.0;        // world units / s^2: a 10-unit wave takes ~3 s
-	const float STEEP = 0.16;   // slope amplitude of each wave
+	const float STEEP = 0.10;   // slope amplitude of each wave
 	vec2 slope = vec2(0.0);
 	g_seaCrest = 0.0;
 	float lambda = 26.0;
