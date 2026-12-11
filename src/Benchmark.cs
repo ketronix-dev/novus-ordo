@@ -21,8 +21,13 @@ public sealed class Benchmark
     private long _draws, _triangles, _chunks;
     private double _frameStart;
 
+    private readonly HexGrid _grid;
+
+    private long CollisionBytes() => _grid.Chunks.Sum(c => c.Terrain.CollisionTriangles.Length * 12L);
+
     public Benchmark(HexGrid grid, HexMapCamera camera, GpuTimer timer)
     {
+        _grid = grid;
         _timer = timer;
         camera.EdgeScrollEnabled = false;
         HexCell sea = Densest(grid, c => c.IsUnderwater), peaks = Densest(grid, c => HexMetrics.IsMountainTerrain(c.TerrainTypeIndex));
@@ -110,7 +115,13 @@ public sealed class Benchmark
         }
         Report(_views[_view].Name);
         _frame = 0;
-        return ++_view < _views.Length;
+        if (++_view < _views.Length)
+        {
+            return true;
+        }
+        Console.WriteLine($"memory: working set {Environment.WorkingSet >> 20} MiB, managed heap {GC.GetTotalMemory(false) >> 20} MiB, " +
+            $"terrain collision triangles {CollisionBytes() >> 20} MiB");
+        return false;
     }
 
     private void Report(string name)

@@ -29,7 +29,8 @@ dotnet run -- --benchmark [--seed N --size WxH]   # fixed views, uncapped, 1280x
 open sea, mountains), 60 warm-up and 300 measured frames each, and prints
 FPS, frame time (mean, P95, P99), the CPU's share, draws, triangles and
 visible chunks, then GPU milliseconds per render pass from timer queries
-(`Render/GpuTimer`). Run it before and after a performance change.
+(`Render/GpuTimer`), and at the end the working set, managed heap and the
+terrain's CPU collision triangles. Run it before and after a performance change.
 
 To verify a visual change, use `--shot` and look at the PNG. `shots/` is
 git-ignored. `--shot` opens a real window, so it needs a display. Frames are
