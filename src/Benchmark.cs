@@ -1,5 +1,6 @@
 using System.Linq;
 using System.Diagnostics;
+using System.IO;
 
 namespace NovusOrdo;
 
@@ -138,7 +139,68 @@ public sealed class Benchmark
         }
         Console.WriteLine($"memory: working set {Environment.WorkingSet >> 20} MiB, live managed heap {GC.GetTotalMemory(true) >> 20} MiB, " +
             $"terrain collision geometry {CollisionBytes() >> 20} MiB");
+        ReportGpuMemory();
         return false;
+    }
+
+    // Device-wide VRAM usage includes the desktop and other apps. Linux exposes
+    // this process's allocations and their actual placement per DRM client.
+    private static void ReportGpuMemory()
+    {
+        Debug.Assert(MiB("16384 KiB") == MiB("16 MiB") && MiB("0") == "0.0 MiB" && MiB(null) == "n/a");
+        const string path = "/proc/self/fdinfo";
+        var seen = new HashSet<(string Device, string Client)>();
+        try
+        {
+            foreach (string file in OperatingSystem.IsLinux() ? Directory.EnumerateFiles(path) : [])
+            {
+                string[] lines;
+                try
+                {
+                    lines = File.ReadAllLines(file);
+                }
+                catch (FileNotFoundException)
+                {
+                    continue; // Descriptors can close during enumeration.
+                }
+                string Field(string key) =>
+                    lines.FirstOrDefault(s => s.StartsWith(key, StringComparison.Ordinal))?[key.Length..].Trim();
+                if (Field("drm-driver:") != "amdgpu" || Field("drm-client-id:") is not string id ||
+                    !seen.Add((Field("drm-pdev:"), id)))
+                {
+                    continue;
+                }
+                string Region(string name) =>
+                    $"{MiB(Field($"amd-requested-{name}:"))} requested, " +
+                    $"{MiB(Field($"drm-resident-{name}:") ?? Field($"drm-memory-{name}:"))} resident";
+                Console.WriteLine($"GPU memory (amdgpu client {id}): VRAM {Region("vram")}; GTT {Region("gtt")}");
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Console.WriteLine($"GPU memory: unavailable ({e.Message})");
+            return;
+        }
+        if (seen.Count == 0)
+        {
+            Console.WriteLine("GPU memory: unavailable (requires Linux amdgpu fdinfo)");
+        }
+    }
+
+    private static string MiB(string field)
+    {
+        string[] parts = field?.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (parts is not [_, ..] || !long.TryParse(parts[0], out long value) || value < 0)
+        {
+            return "n/a";
+        }
+        return parts switch
+        {
+            [_] or [_, "B"] => $"{value / 1048576d:F1} MiB",
+            [_, "KiB"] => $"{value / 1024d:F1} MiB",
+            [_, "MiB"] => $"{value:F1} MiB",
+            _ => "n/a",
+        };
     }
 
     private void Report(string name)
