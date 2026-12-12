@@ -51,6 +51,22 @@ public static class MeshCheck
         grid.Update(0f);
         long triangulateMs = watch.ElapsedMilliseconds;
 
+        Console.WriteLine($"map {grid.CellCountXValue}x{grid.CellCountZValue} seed {editor.GetMapSeed()} wrap {wrapping}");
+        Console.WriteLine($"generate {generateMs} ms, triangulate {triangulateMs} ms");
+        bool ok = CheckSurface(grid, maxOpen, maxFaceDown, _ => false);
+        // A checkerboard puts opposite LODs on either side of every interior chunk edge.
+        int columns = grid.CellCountXValue / HexMetrics.ChunkSizeX;
+        Console.WriteLine("Mixed LOD:");
+        ok &= CheckSurface(grid, maxOpen, maxFaceDown, i => (i % columns + i / columns) % 2 == 0);
+        Console.WriteLine("Far LOD:");
+        ok &= CheckSurface(grid, maxOpen, maxFaceDown, _ => true);
+        Console.WriteLine(ok ? "MESH OK" : "MESH BROKEN");
+        return ok ? 0 : 1;
+    }
+
+    private static bool CheckSurface(HexGrid grid, int maxOpen, int maxFaceDown, Func<int, bool> far)
+    {
+        bool wrapping = grid.Wrapping;
         // Weld by position within 1/1000 unit: coincident vertices from
         // different triangulation paths agree to far better than that. Buckets
         // are twice that size and all neighbours are searched, so two points
@@ -113,10 +129,15 @@ public static class MeshCheck
             edges[key] = edges.TryGetValue(key, out int n) ? n + 1 : 1;
         }
 
-        foreach (HexGridChunk chunk in grid.Chunks)
+        for (int chunk = 0; chunk < grid.Chunks.Count; chunk++)
         {
-            float[] d = chunk.Terrain.VertexData;
-            int[] tri = chunk.Terrain.Indices;
+            HexMesh terrain = grid.Chunks[chunk].Terrain;
+            float[] d = terrain.VertexData;
+            int[] tri = far(chunk) && terrain.FarIndices.Length > 0 ? terrain.FarIndices : terrain.Indices;
+            // Only search the 27 spatial buckets once per indexed vertex.
+            var welded = new int[terrain.VertexCount];
+            Array.Fill(welded, -1);
+            int Weld(int i, Vector3 p) => welded[i] >= 0 ? welded[i] : welded[i] = Id(p);
             const int f = HexMesh.FloatsPerVertex;
             Vector3 At(int i) => new(d[tri[i] * f], d[tri[i] * f + 1], d[tri[i] * f + 2]);
             for (int t = 0; t + 3 <= tri.Length; t += 3)
@@ -137,7 +158,7 @@ public static class MeshCheck
                         Console.WriteLine($"  face-down {a} {b} {c} (normal {Vector3.Normalize(n)}) {Describe(grid, a)}");
                     }
                 }
-                int ia = Id(a), ib = Id(b), ic = Id(c);
+                int ia = Weld(tri[t], a), ib = Weld(tri[t + 1], b), ic = Weld(tri[t + 2], c);
                 Edge(ia, ib);
                 Edge(ib, ic);
                 Edge(ic, ia);
@@ -174,12 +195,8 @@ public static class MeshCheck
             }
         }
 
-        Console.WriteLine($"map {grid.CellCountXValue}x{grid.CellCountZValue} seed {editor.GetMapSeed()} wrap {wrapping}");
-        Console.WriteLine($"generate {generateMs} ms, triangulate {triangulateMs} ms");
         Console.WriteLine($"terrain triangles {triangles}, vertices {positions.Count}, edges {edges.Count}");
         Console.WriteLine($"open edges {open} (interior {interiorOpen}), edges shared by >2: {overShared}, face-down land triangles {faceDown}");
-        bool ok = interiorOpen <= maxOpen && overShared == 0 && faceDown <= maxFaceDown;
-        Console.WriteLine(ok ? "MESH OK" : "MESH BROKEN");
-        return ok ? 0 : 1;
+        return interiorOpen <= maxOpen && overShared == 0 && faceDown <= maxFaceDown;
     }
 }

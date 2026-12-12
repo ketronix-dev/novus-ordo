@@ -103,9 +103,12 @@ public sealed class HexMesh
     /// <summary>Triangle list into <see cref="VertexData"/>, CCW front (GL convention).</summary>
     public int[] Indices { get; private set; } = Array.Empty<int>();
 
+    /// <summary>Unsplit terrain triangles into the same welded vertices, also CCW.</summary>
+    public int[] FarIndices { get; private set; } = Array.Empty<int>();
+
     // Collision geometry, kept only when UseCollider is set: one world-space position per
     // welded vertex and 16-bit triangle indices into them (the GL winding), 18 bytes a
-    // triangle where three positions each took 36. The same surface the GPU draws.
+    // triangle where three positions each took 36. Always the full-detail surface.
     private Vector3[] _collisionPositions = Array.Empty<Vector3>();
     private ushort[] _collisionIndices = Array.Empty<ushort>();
 
@@ -200,7 +203,7 @@ public sealed class HexMesh
     public Vector3 BoundsMax { get; private set; }
 
     private uint _vao, _vbo, _ebo;
-    private int _drawCount;
+    private int _drawCount, _farDrawCount;
     private bool _uploaded = true;
 
     public void Clear()
@@ -228,8 +231,10 @@ public sealed class HexMesh
             _vertices, _triangles, SmoothNormals, out int[] point, out Dictionary<long, int> edgeUses,
             out Dictionary<(int, int, int), Vector3> seamSums);
         var seamIds = new Dictionary<(int, int, int), List<int>>();
+        FarIndices = Array.Empty<int>();
         if (CurveSubdivisions > 0 && SmoothNormals)
         {
+            FarIndices = new int[_triangles.Count];
             normals = SubdivideCurves(normals, point, edgeUses);
         }
         int count = _triangles.Count;
@@ -302,6 +307,11 @@ public sealed class HexMesh
             Seam[s++] = new SeamPoint(key, sum, ids.ToArray()) { Applied = sum.Length() > 0.0001f ? sum.Normalized() : Vector3.Up };
         }
         Indices = indices;
+        // Split recorded each parent corner's offset in the fine triangle list.
+        for (int i = 0; i < FarIndices.Length; i++)
+        {
+            FarIndices[i] = indices[FarIndices[i]];
+        }
         BoundsMin = count > 0 ? min : Vector3.Zero;
         BoundsMax = count > 0 ? max : Vector3.Zero;
         _uploaded = false;
@@ -394,7 +404,7 @@ public sealed class HexMesh
     public static int DrawCalls, TrianglesDrawn;
 
     /// <summary>Draw with whatever shader is bound, uploading the last Apply first if needed.</summary>
-    public unsafe void Draw()
+    public unsafe void Draw(bool far = false)
     {
         if (!_uploaded)
         {
@@ -404,18 +414,47 @@ public sealed class HexMesh
         {
             return;
         }
+        bool coarse = far && _farDrawCount > 0;
+        int count = coarse ? _farDrawCount : _drawCount;
         DrawCalls++;
-        TrianglesDrawn += _drawCount / 3;
+        TrianglesDrawn += count / 3;
         Rlgl.EnableVertexArray(_vao);
         if (_ebo != 0)
         {
-            Rlgl.DrawVertexArrayElements(0, _drawCount, null);
+            Rlgl.DrawVertexArrayElements(coarse ? _drawCount : 0, count, null);
         }
         else
         {
             Rlgl.DrawVertexArray(0, _drawCount);
         }
         Rlgl.DisableVertexArray();
+    }
+
+    // Pack the unsplit corners first so far draws don't fetch cache lines full of midpoints.
+    private int[] OrderTerrainVertices()
+    {
+        var order = new int[VertexCount];
+        Array.Fill(order, -1);
+        int next = 0;
+        void Remap(int[] ids)
+        {
+            for (int i = 0; i < ids.Length; i++)
+            {
+                ref int slot = ref order[ids[i]];
+                if (slot < 0)
+                {
+                    slot = next++;
+                }
+                ids[i] = slot;
+            }
+        }
+        Remap(FarIndices);
+        Remap(Indices);
+        foreach (SeamPoint point in Seam)
+        {
+            Remap(point.Ids); // SetSeamNormal patches the GPU copy after upload.
+        }
+        return order;
     }
 
     private unsafe void Upload()
@@ -439,14 +478,16 @@ public sealed class HexMesh
             }
         }
         _drawCount = Indices.Length;
+        _farDrawCount = indexed && FarIndices.Length < _drawCount ? FarIndices.Length : 0;
         _vao = Rlgl.LoadVertexArray();
         Rlgl.EnableVertexArray(_vao);
         if (CompactVertices)
         {
             var packed = new CompactVertex[vertices.Length / FloatsPerVertex];
+            int[] remap = _farDrawCount > 0 ? OrderTerrainVertices() : null;
             for (int i = 0, f = 0; i < packed.Length; i++, f += FloatsPerVertex)
             {
-                packed[i] = new CompactVertex
+                packed[remap == null ? i : remap[i]] = new CompactVertex
                 {
                     Position = new Vector3(vertices[f], vertices[f + 1], vertices[f + 2]),
                     Normal = CompactVertex.PackNormal(vertices[f + 3], vertices[f + 4], vertices[f + 5]),
@@ -468,7 +509,16 @@ public sealed class HexMesh
         }
         if (indexed)
         {
-            ushort[] shorts = Array.ConvertAll(Indices, i => (ushort)i);
+            // Both ranges live in one element buffer. Changing LOD costs only a draw offset.
+            var shorts = new ushort[_drawCount + _farDrawCount];
+            for (int i = 0; i < _drawCount; i++)
+            {
+                shorts[i] = (ushort)Indices[i];
+            }
+            for (int i = 0; i < _farDrawCount; i++)
+            {
+                shorts[_drawCount + i] = (ushort)FarIndices[i];
+            }
             fixed (ushort* p = shorts)
             {
                 _ebo = Rlgl.LoadVertexBufferElement(p, shorts.Length * sizeof(ushort), false);
@@ -504,6 +554,7 @@ public sealed class HexMesh
         // The GPU copy is all that is needed from here on.
         VertexData = Array.Empty<float>();
         Indices = Array.Empty<int>();
+        FarIndices = Array.Empty<int>();
     }
 
     /// <summary>Free the GPU buffers; the mesh re-uploads on its next Apply and Draw.</summary>
@@ -750,10 +801,11 @@ public sealed class HexMesh
         for (int t = 0; t < _triangles.Count; t += 3)
         {
             int a = _triangles[t], b = _triangles[t + 1], c = _triangles[t + 2];
+            // Carry the parent's CCW slots through rotations and recursive splits.
             Split(
-                new Corner(canonical[point[a]], normals[a], _cellWeights[a]),
-                new Corner(canonical[point[b]], normals[b], _cellWeights[b]),
-                new Corner(canonical[point[c]], normals[c], _cellWeights[c]),
+                new Corner(canonical[point[a]], normals[a], _cellWeights[a], t),
+                new Corner(canonical[point[b]], normals[b], _cellWeights[b], t + 2),
+                new Corner(canonical[point[c]], normals[c], _cellWeights[c], t + 1),
                 Shared(a, b), Shared(b, c), Shared(c, a),
                 _cellIndices[a], CurveSubdivisions, vertices, outNormals, triangles, indices, weights);
         }
@@ -768,7 +820,7 @@ public sealed class HexMesh
         return outNormals.ToArray();
     }
 
-    private readonly record struct Corner(Vector3 P, Vector3 N, ColorF W);
+    private readonly record struct Corner(Vector3 P, Vector3 N, ColorF W, int ParentSlot = -1);
 
     private static bool Bent(Corner p, Corner q)
     {
@@ -777,7 +829,7 @@ public sealed class HexMesh
     }
 
     /// <param name="sab">Edge a-b may split (shared inside this mesh); likewise sbc, sca.</param>
-    private static void Split(
+    private void Split(
         Corner a, Corner b, Corner c, bool sab, bool sbc, bool sca, Vector3 cell, int depth,
         List<Vector3> vertices, List<Vector3> normals, List<int> triangles, List<Vector3> indices, List<ColorF> weights)
     {
@@ -788,6 +840,10 @@ public sealed class HexMesh
         if (splits == 0)
         {
             int i = vertices.Count;
+            // Apply swaps the last two corners. Midpoints have no parent slot.
+            if (a.ParentSlot >= 0) FarIndices[a.ParentSlot] = i;
+            if (b.ParentSlot >= 0) FarIndices[b.ParentSlot] = i + 2;
+            if (c.ParentSlot >= 0) FarIndices[c.ParentSlot] = i + 1;
             vertices.Add(a.P); vertices.Add(b.P); vertices.Add(c.P);
             normals.Add(a.N); normals.Add(b.N); normals.Add(c.N);
             weights.Add(a.W); weights.Add(b.W); weights.Add(c.W);

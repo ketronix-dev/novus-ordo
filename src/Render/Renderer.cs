@@ -378,10 +378,12 @@ public sealed unsafe class Renderer : IDisposable
         }
 
         var visible = new List<HexGridChunk>();
+        float chunkProjection = HexMetrics.ChunkSizeX * HexMetrics.InnerDiameter * height * 0.5f * proj.M22;
         foreach (HexGridChunk chunk in grid.Chunks)
         {
-            if (IsVisible(chunk, camera))
+            if (IsVisible(chunk, camera, out float depth))
             {
+                chunk.SelectTerrainLod(chunkProjection / MathF.Max(depth, camera.Near));
                 visible.Add(chunk);
             }
         }
@@ -415,7 +417,7 @@ public sealed unsafe class Renderer : IDisposable
         foreach (HexGridChunk chunk in visible)
         {
             _terrain.Set("u_offset", new Vector3(chunk.OffsetX, 0f, 0f));
-            chunk.Terrain.Draw();
+            chunk.Terrain.Draw(chunk.FarTerrain);
         }
 
         Pass(1);
@@ -634,11 +636,12 @@ public sealed unsafe class Renderer : IDisposable
     }
 
     /// <summary>Cull a chunk whose bounds sit wholly outside the view frustum.</summary>
-    private static bool IsVisible(HexGridChunk chunk, HexMapCamera camera)
+    private static bool IsVisible(HexGridChunk chunk, HexMapCamera camera, out float depth)
     {
         HexMesh t = chunk.Terrain;
         if (t.VertexCount == 0)
         {
+            depth = 0f;
             return true; // not triangulated yet; let the draw sort it out
         }
         Vector3 min = t.BoundsMin, max = t.BoundsMax;
@@ -649,7 +652,7 @@ public sealed unsafe class Renderer : IDisposable
         float radius = (max - min).Length() * 0.5f;
 
         Vector3 v = Raymath.Vector3Transform(center, camera.View);
-        float depth = -v.Z;
+        depth = -v.Z;
         if (depth < -radius || depth > camera.Far + radius)
         {
             return false;

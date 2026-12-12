@@ -139,6 +139,12 @@ log` on `src/HexMapGenerator.cs` shows the pattern.
     - every copy of a point starts from one canonical position, so both
       sides of an edge compute the same bits;
     - each edge is split or not as a whole, so no T-junctions form.
+  - Terrain LOD: `Split` tracks the original corners so the unsplit triangles
+    can use the same welded vertices and stitched normals. `Upload` appends
+    their indices to the same element buffer. `HexGridChunk.SelectTerrainLod`
+    switches to that range below 200 px of projected chunk width and back
+    at 240 px. Only the terrain pass switches; collision, ground probes and
+    shadow baking always use full detail. Zooming never dirties the mesh.
 - `HexMapGenerator.cs`: procedural worldgen. Covers elevation, biomes,
   rivers, and mountain ranges (`CreateMountainRanges`, `PaintRidge`,
   `BuildMountainSectors`), plus small swamp patches (`CreateSwamps`, the mud
@@ -314,7 +320,8 @@ applied identically by every triangulation path that can emit a vertex at that
 position. That is the whole argument for why a shared edge stays shared.
 
 Run `dotnet run -- --check` (try several `--seed` values and `--wrap`) after
-any triangulation change. It does three things:
+any triangulation change. It checks full detail, a checkerboard of both LODs
+and far detail against the same limits. For each surface it:
 
 - welds the terrain vertices;
 - counts open interior edges and edges shared by more than two triangles;

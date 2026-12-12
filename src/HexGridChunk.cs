@@ -32,6 +32,14 @@ public sealed class HexGridChunk
     public static void SetShowGrid(bool show) => ShowGrid = show;
 
     public HexMesh Terrain => _terrain;
+    public bool FarTerrain { get; private set; }
+
+    public void SelectTerrainLod(float widthPixels)
+    {
+        // Keep the previous level between thresholds so small camera moves can't flip it back.
+        FarTerrain = widthPixels < (FarTerrain ? 240f : 200f);
+    }
+
     public HexMesh Rivers => _rivers;
     public HexMesh Roads => _roads;
     public HexMesh Water => _water;
