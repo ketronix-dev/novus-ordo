@@ -77,17 +77,13 @@ void main() {
 	}
 
 	// Water the light travels through, measured straight down.
-	vec3 bed_world = SceneWorldPosAt(u_sceneDepth, refract_uv, u_invProj, u_invView);
-	float thickness = max(0.0, v_worldPos.y - bed_world.y);
+	float thickness;
+	vec3 bed = WaterBed(refract_uv, refract_depth, mix(CAUSTIC_STRENGTH, sea.causticStrength, sea_blend), thickness);
 
 	float depth_fade_here = mix(DEPTH_FADE, sea.depthFade, sea_blend);
 	float min_absorption_here = mix(MIN_ABSORPTION, sea.minAbsorption, sea_blend);
 	float absorbed = 1.0 - exp(-(thickness + sea.shelf * Offshore() * sea_blend) / max(0.01, depth_fade_here));
 	absorbed = mix(min_absorption_here, 1.0, absorbed);
-
-	vec3 bed = textureLod(u_sceneColor, refract_uv, 0.0).rgb;
-	bed += Caustics(v_worldPos.xz, refract_depth, u_noise, u_time)
-		* mix(CAUSTIC_STRENGTH, sea.causticStrength, sea_blend);
 
 	vec3 shallow_here = mix(SHALLOW, sea.shallow, sea_blend);
 	vec3 deep_here = mix(DEEP, sea.deep, sea_blend);

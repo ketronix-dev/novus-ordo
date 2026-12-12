@@ -24,12 +24,10 @@ void main() {
 		refract_depth = depth_below;
 	}
 
-	float thickness = WaterThickness(u_sceneDepth, refract_uv, u_invProj, u_invView, v_worldPos.y);
+	float thickness;
+	vec3 seabed = WaterBed(refract_uv, refract_depth, m.causticStrength, thickness);
 	float absorbed = 1.0 - exp(-(thickness + m.shelf * Offshore()) / max(0.01, m.depthFade));
 	absorbed = mix(m.minAbsorption, 1.0, absorbed);
-
-	vec3 seabed = textureLod(u_sceneColor, refract_uv, 0.0).rgb;
-	seabed += Caustics(v_worldPos.xz, refract_depth, u_noise, u_time) * m.causticStrength;
 
 	vec3 body = SeaBody(seabed, m.shallow, m.deep, absorbed);
 	body += SeaScatter(m.shallow, n, world_view, absorbed);
@@ -37,11 +35,7 @@ void main() {
 	float fresnel = SeaFresnel(n, world_view);
 	vec3 surface = mix(body, SeaReflection(n, world_view), fresnel);
 
-	float surf = Foam(shore, v_worldPos.xz, u_noise, u_time);
-	// Contact foam fades out across the surf so the two don't double up.
-	float contact = DepthIntersectionFoam(depth_below, v_worldPos.xz, u_noise, u_time, m.foamDistance)
-		* (1.0 - smoothstep(0.30, 0.75, shore));
-	float foam = clamp(max(surf, contact), 0.0, 1.0);
+	float foam = ShoreFoam(shore, depth_below, m.foamDistance);
 	surface = mix(surface, FoamLit(m.foam, n), foam);
 
 	// The water fades out over the last fraction of a unit so the waterline

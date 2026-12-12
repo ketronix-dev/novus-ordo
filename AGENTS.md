@@ -47,8 +47,9 @@ deterministic: animation runs on the frame count, not the clock, and the
 pointer is ignored (no hover outline), so two runs of one command give the
 same pixels and `magick compare -metric AE` between before and after counts
 only real changes. On the default map, `--focus 27,16` frames a river mouth
-into the sea, `--focus 61,7` a lake with one, and `--edit --focus 66,13
---zoom 0.88` a swamp. `shots/` is
+into the sea, `--focus 61,7` a lake with one, `--edit --focus 56,14 --zoom 1`
+the surf and caustics on a cape, and `--edit --focus 66,13 --zoom 0.88`
+a swamp. `shots/` is
 git-ignored. `--shot` opens a real window, so it needs a display. Frames are
 capped at 60 FPS (`SetTargetFPS`), with vsync off.
 
@@ -308,6 +309,12 @@ log` on `src/HexMapGenerator.cs` shows the pattern.
    (`LakeSurfaceNormal`). `WaveNormal` reads
    the noise's finite differences baked per wave layer
    (`HexMetrics.BuildWaveSlopeData`); change its scales or steps in both.
+   `WaterBed` reconstructs the refracted floor for absorption and caustics.
+   On shallow sea floors, ties between the two strongest noise channels
+   trace moving light lines, fading in shadow, at depth and in distant
+   views. `ShoreFoam` follows the unrefracted water depth so the surf
+   reaches the bank even where it cuts the shore mesh short. Lakes keep
+   their softer fringe and diffuse light; swamps get neither effect.
 4. Overlays, without depth test: path highlights and the hover outline.
 5. Atmospheric haze (far ground fades to the background colour, nothing
    within 200 units of the eye) and filmic tonemap, into an RGBA8 target.

@@ -36,6 +36,8 @@ uniform int u_waterQuality;
 
 out vec4 fragColor;
 
+const float CHUNK_WIDTH = CHUNK_SIZE_X * 2.0 * OUTER_RADIUS * OUTER_TO_INNER;
+
 // --- Standing water material -------------------------------------------------
 //
 // Sea, shore, estuary and the river's mouth end draw one body of standing
@@ -162,17 +164,6 @@ vec3 SceneWorldPosAt(sampler2D depthTex, vec2 uv, mat4 invProjection, mat4 invVi
 	return (invView * vec4(view.xyz, 1.0)).xyz;
 }
 
-// Vertical thickness of the water column standing over the bed at a screen
-// position -- the argument the absorption below actually wants. Reading the
-// depth straight out of SceneDepthAt instead measures along the view ray, which
-// is longer at grazing angles, so the water would deepen in colour whenever the
-// camera tilted toward the horizon.
-float WaterThickness(
-	sampler2D depthTex, vec2 uv, mat4 invProjection, mat4 invView, float surfaceY
-) {
-	return max(0.0, surfaceY - SceneWorldPosAt(depthTex, uv, invProjection, invView).y);
-}
-
 // Sunlight plus sky light reaching the water column. Taken on a level surface
 // on purpose: the ripples tilt the reflection and the glint, not the light the
 // water body scatters, so the body no longer darkens and brightens with every
@@ -215,8 +206,7 @@ vec3 SeaBody(vec3 bed, vec3 shallow, vec3 deep, float absorbed) {
 	if (g_swamp > 0.0) {
 		// Rafts of duckweed collect in the shallows. Both the open pool and
 		// the shore sample the same slowly drifting patches in world space.
-		vec2 p = (v_worldPos.xz + u_time * vec2(0.024, -0.036))
-			/ (CHUNK_SIZE_X * 2.0 * OUTER_RADIUS * OUTER_TO_INNER);
+		vec2 p = (v_worldPos.xz + u_time * vec2(0.024, -0.036)) / CHUNK_WIDTH;
 		vec2 pools = texture(u_noise, p).bg;
 		float mat = mix(pools.x, texture(u_noise, p * 4.0).r, 0.53);
 		vec2 flecks = texture(u_noise, p * 27.0 + pools * 0.18).gb;
@@ -459,9 +449,8 @@ vec3 FacetNormal(
 	return normalize(mix(vec3(0.0, 1.0, 0.0), n, detail));
 }
 
-// Coastal foam, driven by the shore gradient carried in the mesh UVs.
-// `shore` is 1 at the beach and 0 out to sea.
-float Foam(float shore, vec2 worldXZ, sampler2D noiseTex, float t) {
+// Keep the softer, UV-driven fringe on lakes.
+float LakeFoam(float shore, vec2 worldXZ, sampler2D noiseTex, float t) {
 	vec2 noiseUV = worldXZ * (3.0 * TILING_SCALE) + vec2(t * 0.035, -t * 0.045);
 	vec4 noise = texture(noiseTex, noiseUV);
 
@@ -530,19 +519,67 @@ float DepthIntersectionFoam(
 	return clamp(band, 0.0, 1.0);
 }
 
-// Light focused by the surface onto the sea floor. Two offset noise samples
-// intersected give the characteristic web of bright lines.
-float Caustics(vec2 worldXZ, float depthBelow, sampler2D noiseTex, float t) {
-	if (depthBelow <= 0.02 || u_waterQuality == 0) {
-		return 0.0;
+// The bank can cut the shore strip well before uv.y reaches 1. Follow the
+// actual waterline, using the unrefracted ray so ripples cannot drag the foam.
+float ShoreFoam(float shore, float depthBelow, float foamDist) {
+	float contact = DepthIntersectionFoam(depthBelow, v_worldPos.xz, u_noise, u_time, foamDist)
+		* (1.0 - smoothstep(0.30, 0.75, shore));
+	if (LakeFactor() >= 1.0) {
+		return max(contact, LakeFoam(shore, v_worldPos.xz, u_noise, u_time));
 	}
-	vec2 uv1 = worldXZ * (3.6 * TILING_SCALE) + vec2(t * 0.035, t * 0.02);
-	vec2 uv2 = worldXZ * (4.1 * TILING_SCALE) + vec2(-t * 0.028, t * 0.045);
-	float web = min(texture(noiseTex, uv1).r, texture(noiseTex, uv2).g);
-	web = smoothstep(0.34, 0.60, web);
-	// Brightest just under the surface, fading as the floor drops away, and
-	// gone out on the open sea, whose floor the shelf depth hides.
-	return clamp(web * exp(-depthBelow * 0.8), 0.0, 1.0) * (1.0 - Offshore());
+	float depth = depthBelow * (u_cameraPos.y - v_worldPos.y) / v_viewDepth;
+	vec2 p = v_worldPos.xz / CHUNK_WIDTH;
+	vec2 swell = texture(u_noise, p * 2.0 + vec2(0.009, -0.006) * u_time).rg;
+	vec2 lace = texture(u_noise, p * 17.0 + vec2(-0.031, 0.043) * u_time).ba;
+	// The crest travels towards shallower water, losing coherence along the bank.
+	float phase = depth * 7.0 + u_time * 1.8 + swell.r * 8.0 + lace.x * 2.5;
+	float crest = smoothstep(0.05, 0.98, sin(phase));
+	float fringe = 1.0 - smoothstep(0.05, 0.38, depth);
+	float wash = 1.0 - smoothstep(0.12, 0.85, depth + (lace.y - 0.5) * 0.60);
+	float bubbles = smoothstep(0.32, 0.66, lace.x + (swell.g - 0.5) * 0.8);
+	float foam = (0.30 * fringe + 0.55 * crest * wash) * (0.15 + 0.85 * bubbles);
+	// Match the open-water contact term at the seam, then let the wash replace it.
+	return mix(contact, foam * (1.0 - g_swamp), smoothstep(0.0, 0.22, shore));
+}
+
+// Reconstruct the refracted bed once for both absorption and focused sunlight.
+vec3 WaterBed(vec2 uv, float depthBelow, float strength, out float thickness) {
+	vec3 bed = SceneWorldPosAt(u_sceneDepth, uv, u_invProj, u_invView);
+	thickness = max(0.0, v_worldPos.y - bed.y);
+	vec3 color = textureLod(u_sceneColor, uv, 0.0).rgb;
+	if (u_waterQuality == 0 || strength == 0.0 || depthBelow <= 0.02) {
+		return color;
+	}
+	// Keep the diffuse light on lakes and upstream. Fade to the sea's
+	// focused pattern only as a river actually levels out at its mouth.
+	float marine = 1.0 - smoothstep(0.0, 0.75, abs(v_worldPos.y - u_seaSurfaceY));
+	if (marine < 1.0) {
+		vec2 a = v_worldPos.xz * (3.6 * TILING_SCALE) + u_time * vec2(0.035, 0.02);
+		vec2 b = v_worldPos.xz * (4.1 * TILING_SCALE) + u_time * vec2(-0.028, 0.045);
+		float light = smoothstep(0.34, 0.60, min(texture(u_noise, a).r, texture(u_noise, b).g));
+		float diffuse = light * exp(-depthBelow * 0.8) * (1.0 - Offshore());
+		if (marine == 0.0) {
+			return color + diffuse * strength;
+		}
+		color += diffuse * (1.0 - marine) * strength;
+	}
+
+	// The open sea has a virtual shelf. Fade fine lines before they become
+	// subpixel, and skip both noise taps where the floor is out of sight.
+	float depth = thickness + SEA.shelf * Offshore();
+	float detail = 1.0 - smoothstep(0.08, 0.23, v_viewDepth / u_screenSize.y);
+	float focus = smoothstep(0.06, 0.50, depth) * (1.0 - smoothstep(1.2, 4.5, depth)) * detail;
+	if (focus <= 0.0) {
+		return color;
+	}
+	vec2 p = (bed.xz + u_lightDir.xz * thickness * 0.85) / CHUNK_WIDTH;
+	// Boundaries where two of four drifting fields tie form a connected web.
+	vec4 field = textureLod(u_noise, p * 6.0 + u_time * vec2(0.017, 0.011), 0.0)
+		+ textureLod(u_noise, p * 9.0 + u_time * vec2(-0.013, 0.019), 0.0).gbra;
+	vec2 hi = max(field.xy, field.zw), lo = min(field.xy, field.zw);
+	float gap = max(hi.x, hi.y) - max(min(hi.x, hi.y), max(lo.x, lo.y));
+	float web = 1.0 - smoothstep(0.0, 0.075, gap);
+	return color * (1.0 + 1.6 * strength * web * marine * focus * SunShadow(bed, vec3(0.0, 1.0, 0.0)));
 }
 
 // River surface flow helper.

@@ -26,12 +26,10 @@ void main() {
 		refract_depth = depth_below;
 	}
 
-	float thickness = WaterThickness(u_sceneDepth, refract_uv, u_invProj, u_invView, v_worldPos.y);
+	float thickness;
+	vec3 seabed = WaterBed(refract_uv, refract_depth, m.causticStrength, thickness);
 	float absorbed = 1.0 - exp(-(thickness + m.shelf * Offshore()) / max(0.01, m.depthFade));
 	absorbed = mix(m.minAbsorption, 1.0, absorbed);
-
-	vec3 seabed = textureLod(u_sceneColor, refract_uv, 0.0).rgb;
-	seabed += Caustics(v_worldPos.xz, refract_depth, u_noise, u_time) * m.causticStrength;
 
 	// Silt muddies the river side of the fan, more so in its deeper water.
 	vec3 silted_shallow = mix(m.shallow, SILT, riverness * 0.35);
@@ -45,11 +43,8 @@ void main() {
 	float flow = clamp(River(v_uv2, u_noise, u_time), 0.0, 1.0);
 	surface = mix(surface, surface * 1.15, flow * riverness * 0.5);
 
-	float surf = Foam(shore, v_worldPos.xz, u_noise, u_time);
-	float contact = DepthIntersectionFoam(depth_below, v_worldPos.xz, u_noise, u_time, m.foamDistance)
-		* (1.0 - smoothstep(0.30, 0.75, shore));
 	float churn = flow * riverness * 0.2;
-	float foam = clamp(max(max(surf, contact), churn), 0.0, 1.0);
+	float foam = max(ShoreFoam(shore, depth_below, m.foamDistance), churn);
 	surface = mix(surface, FoamLit(m.foam, n), foam);
 
 	fragColor = WaterOutput(

@@ -28,14 +28,10 @@ void main() {
 
 	// Beer-Lambert: how much of the floor survives the trip up, measured down
 	// the water column rather than along the view ray.
-	float thickness = WaterThickness(u_sceneDepth, refract_uv, u_invProj, u_invView, v_worldPos.y);
+	float thickness;
+	vec3 seabed = WaterBed(refract_uv, refract_depth, m.causticStrength, thickness);
 	float absorbed = 1.0 - exp(-(thickness + m.shelf * Offshore()) / max(0.01, m.depthFade));
 	absorbed = mix(m.minAbsorption, 1.0, absorbed);
-
-	vec3 seabed = textureLod(u_sceneColor, refract_uv, 0.0).rgb;
-
-	// Sunlight focused on the floor, so it belongs on the seabed term.
-	seabed += Caustics(v_worldPos.xz, refract_depth, u_noise, u_time) * m.causticStrength;
 
 	vec3 body = SeaBody(seabed, m.shallow, m.deep, absorbed);
 	body += SeaScatter(m.shallow, n, world_view, absorbed);
