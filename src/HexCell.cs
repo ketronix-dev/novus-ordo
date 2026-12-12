@@ -328,8 +328,22 @@ public class HexCell
     // Older maps can have dry mud. Only a flooded mud bed is swamp water.
     public bool IsSwamp => IsUnderwater && TerrainTypeIndex == 2;
 
-    public float WaterSurfaceY =>
+    private float _swampLift;
+
+    internal float BaseWaterSurfaceY =>
         (_waterLevel + HexMetrics.WaterElevationOffset) * HexMetrics.ElevationStep;
+
+    public float WaterSurfaceY => BaseWaterSurfaceY + _swampLift;
+
+    internal void SetSwampLift(float lift)
+    {
+        if (_swampLift != lift)
+        {
+            _swampLift = lift;
+            RefreshPosition();
+            Refresh();
+        }
+    }
 
     public HexDirection RiverBeginOrEndDirection =>
         _hasIncomingRiver ? _incomingRiver : _outgoingRiver;
@@ -396,13 +410,14 @@ public class HexCell
             if (_terrainTypeIndex != value)
             {
                 bool wasMountain = HexMetrics.IsMountainTerrain(_terrainTypeIndex);
+                bool wasSwamp = IsSwamp;
                 _terrainTypeIndex = value;
                 // The colour lives in the shader data texture: one pixel re-uploads.
                 ShaderData?.RefreshTerrain(this);
-                // But mountains also rise from the height field and shed their trees
-                // (HexGridChunk), so going into or out of mountain re-triangulates.
-                if (wasMountain != HexMetrics.IsMountainTerrain(value))
+                // Peaks and swamp basins also change the mesh.
+                if (wasSwamp != IsSwamp || wasMountain != HexMetrics.IsMountainTerrain(value))
                 {
+                    RefreshPosition();
                     Refresh();
                 }
             }
@@ -456,7 +471,11 @@ public class HexCell
     private void RefreshPosition()
     {
         Vector3 p = Position;
-        p.Y = _elevation * HexMetrics.ElevationStep;
+        if (!IsSwamp)
+        {
+            _swampLift = 0f;
+        }
+        p.Y = _elevation * HexMetrics.ElevationStep + _swampLift;
         if (!IsUnderwater)
         {
             p.Y += (HexMetrics.SampleNoise(p).Y * 2f - 1f) * HexMetrics.ElevationPerturbStrength;

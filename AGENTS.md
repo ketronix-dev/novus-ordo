@@ -164,9 +164,12 @@ log` on `src/HexMapGenerator.cs` shows the pattern.
 - `HexMapGenerator.cs`: procedural worldgen. Covers elevation, biomes,
   rivers, and mountain ranges (`CreateMountainRanges`, `PaintRidge`,
   `BuildMountainSectors`), plus small swamp pools (`CreateSwamps`, on its
-  own random stream). After `NormalizeSeabed`, sink wet grassland by one
-  step, clear of existing water and river channels. Flooded mud (terrain 2)
-  is `HexCell.IsSwamp`: peat, no fish. Dry mud in old saves stays dry.
+  own random stream). After `NormalizeSeabed`, flood wet grassland only
+  where all six banks are at plain level, clear of peaks and open water.
+  `HexGrid.FitSwampsToBanks` raises the bed and water together before
+  triangulation, once per connected pool, using the lowest sampled bank.
+  Flooded mud (terrain 2) is `HexCell.IsSwamp`: peat, no fish. Dry mud in
+  old saves stays dry.
 - `HexTerritory.cs`: faction territory. Each cell has an `Owner` (0 means no
   one, at most `MaxFactions`). The generator's `CreateTerritories` founds 3
   capitals on a default-size map, scaled with area: a house (special feature

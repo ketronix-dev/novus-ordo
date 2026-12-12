@@ -548,9 +548,8 @@ public sealed class HexMapGenerator
     public int SwampSizeMax = 6;
 
     /// <summary>
-    /// Sink small patches of wet, warm grassland by one step. The water mesh
-    /// bridges adjacent cells at one height, so keep a level basin and a bank
-    /// between it and lower ground. Leave existing rivers and lakes alone.
+    /// Flood wet, warm grassland on a level plain. Digging one step beside
+    /// a hill would turn its gentle slope into a two-step cliff.
     /// </summary>
     private void CreateSwamps()
     {
@@ -566,7 +565,8 @@ public sealed class HexMapGenerator
             for (var d = HexDirection.NE; d <= HexDirection.NW; d++)
             {
                 HexCell n = cell.GetNeighbor(d);
-                if (n == null || n.ViewElevation < level || (n.IsUnderwater && !n.IsSwamp))
+                if (n == null || n.ViewElevation != level || HexMetrics.IsMountainTerrain(n.TerrainTypeIndex) ||
+                    (n.IsUnderwater && !n.IsSwamp))
                 {
                     return false;
                 }
@@ -615,8 +615,8 @@ public sealed class HexMapGenerator
                 for (var d = HexDirection.NE; d <= HexDirection.NW; d++)
                 {
                     HexCell next = cell.GetNeighbor(d);
-                    System.Diagnostics.Debug.Assert(next != null && (next.IsUnderwater
-                        ? next.WaterLevel == level : next.Elevation >= level));
+                    System.Diagnostics.Debug.Assert(next != null && next.ViewElevation == level &&
+                        !HexMetrics.IsMountainTerrain(next.TerrainTypeIndex));
                     if (CanFlood(next) && !frontier.Contains(next))
                     {
                         frontier.Add(next);

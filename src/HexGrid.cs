@@ -482,7 +482,65 @@ public sealed class HexGrid
         return _columnOffsets[columnIndex];
     }
 
-    /// <summary>Advance per-frame state: visibility fades, dirty chunks, unit travel.</summary>
+    // Raise the bed and surface together, leaving a shallow pool just below
+    // its lowest bank. Adjacent water fans must share one height across chunks.
+    private void FitSwampsToBanks()
+    {
+        const float clearance = 0.25f;
+        var seen = new HashSet<HexCell>();
+        var pool = ListPool<HexCell>.Get();
+        foreach (HexCell seed in _cells)
+        {
+            if (!seed.IsSwamp || !seen.Add(seed))
+            {
+                continue;
+            }
+            pool.Clear();
+            pool.Add(seed);
+            float rim = seed.WaterLevel * HexMetrics.ElevationStep;
+            float surface = seed.BaseWaterSurfaceY;
+            for (int i = 0; i < pool.Count; i++)
+            {
+                HexCell cell = pool[i];
+                if (cell.HasRiver)
+                {
+                    rim = surface;
+                }
+                for (var d = HexDirection.NE; d <= HexDirection.NW; d++)
+                {
+                    HexCell n = cell.GetNeighbor(d);
+                    if (n == null || n.IsUnderwater)
+                    {
+                        // Keep the standard waterline where painted mud joins open water.
+                        if (n == null || !n.IsSwamp || n.WaterLevel != seed.WaterLevel)
+                        {
+                            rim = surface;
+                        }
+                        else if (seen.Add(n))
+                        {
+                            pool.Add(n);
+                        }
+                        continue;
+                    }
+                    // Sample the land edge where the shore mesh ends, including its relief.
+                    Vector3 a = n.Position + HexMetrics.GetFirstSolidCorner(d.Opposite());
+                    Vector3 b = n.Position + HexMetrics.GetSecondSolidCorner(d.Opposite());
+                    for (int j = 0; j <= 4; j++)
+                    {
+                        Vector3 p = HexMetrics.Perturb(a.Lerp(b, j * 0.25f));
+                        rim = MathF.Min(rim, p.Y + HexMetrics.GroundRelief(p));
+                    }
+                }
+            }
+            float lift = MathF.Max(0f, rim - clearance - surface);
+            foreach (HexCell cell in pool)
+            {
+                cell.SetSwampLift(lift);
+            }
+        }
+        ListPool<HexCell>.Add(pool);
+    }
+
     /// <summary>
     /// Water surface height of the sea: the most common water level among
     /// underwater cells. Water standing higher is a lake (water.glsl's
@@ -655,6 +713,7 @@ public sealed class HexGrid
             // CPU-only; the upload happens at draw). Build the lazily made shared state
             // first, so no thread builds it while another reads it.
             HexMetrics.InitializeNoise();
+            FitSwampsToBanks();
             HexMetrics.EnsureMountainField();
             System.Threading.Tasks.Parallel.ForEach(_chunks, chunk => chunk.Update());
             MeshVersion++;
