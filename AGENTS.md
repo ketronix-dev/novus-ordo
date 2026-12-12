@@ -149,6 +149,10 @@ log` on `src/HexMapGenerator.cs` shows the pattern.
     switches to that range below 200 px of projected chunk width and back
     at 240 px. Only the terrain pass switches; collision, ground probes and
     shadow baking always use full detail. Zooming never dirties the mesh.
+  - After copying collision indices, `Apply` reorders both terrain draw
+    lists for the GPU vertex cache on the chunk workers. The native
+    meshoptimizer library ships with `Alimer.Bindings.MeshOptimizer` via
+    NuGet. Keep this out of the single-threaded first draw.
 - `HexMapGenerator.cs`: procedural worldgen. Covers elevation, biomes,
   rivers, and mountain ranges (`CreateMountainRanges`, `PaintRidge`,
   `BuildMountainSectors`), plus small swamp patches (`CreateSwamps`, the mud

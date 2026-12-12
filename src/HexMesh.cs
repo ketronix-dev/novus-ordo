@@ -334,6 +334,14 @@ public sealed class HexMesh
             BuildBuckets();
         }
 
+        // Reorder only the draw lists, after collision has copied the original
+        // triangle order. Apply runs on chunk workers; Upload is single-threaded.
+        if (CompactVertices)
+        {
+            OptimizeVertexCache(Indices);
+            OptimizeVertexCache(FarIndices);
+        }
+
         ListPool<Vector3>.Add(_vertices);
         ListPool<int>.Add(_triangles);
         if (UseCellData)
@@ -348,6 +356,18 @@ public sealed class HexMesh
         if (UseUv2)
         {
             ListPool<Vector2>.Add(_uv2s);
+        }
+    }
+
+    private unsafe void OptimizeVertexCache(int[] indices)
+    {
+        if (indices.Length == 0)
+        {
+            return;
+        }
+        fixed (int* p = indices)
+        {
+            MeshOptimizer.Meshopt.OptimizeVertexCache((uint*)p, (uint*)p, (nuint)indices.Length, (nuint)VertexCount);
         }
     }
 
