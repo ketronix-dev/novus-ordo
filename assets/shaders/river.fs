@@ -3,9 +3,7 @@
 // Built on the same depth/refraction/fresnel model as the sea, because a flat
 // tinted quad next to a refracting ocean reads as a painted decal. The
 // differences from the sea are the ones a river actually has: it is shallow, so
-// the bed shows through and the palette stays green rather than going navy; it
-// is narrow and fast, so foam collects along the banks and breaks into
-// whitewater instead of forming a surf line.
+// the bed shows through and the palette stays green rather than going navy.
 //
 // Mesh UVs: x runs across the channel (0 and 1 are the banks), y runs
 // downstream. Anything that should follow the current keys off those rather
@@ -17,29 +15,21 @@
 // 0 in the channel, 1 out on open standing water.
 
 // Freshwater palette: a step greener than the sea, at the same brightness.
-const vec3 SHALLOW = vec3(0.1329, 0.7484, 0.5705);  // sRGB (0.40, 0.88, 0.78)
-const vec3 DEEP = vec3(0.0039, 0.1065, 0.1789);     // sRGB (0.05, 0.36, 0.46)
-const vec3 FOAM = vec3(0.8900, 0.9551, 1.0);        // sRGB (0.95, 0.98, 1.0)
+const vec3 SHALLOW = vec3(0.052, 0.335, 0.265);
+const vec3 DEEP = vec3(0.006, 0.093, 0.137);
 // The mouth end crossfades every constant to the standing water's
 // (water.glsl's StandingWater), or a visible step remains exactly on the
 // shared mesh edge.
 
 // A river is a fraction of the sea's depth, so this is correspondingly small.
-const float DEPTH_FADE = 0.30;
+const float DEPTH_FADE = 0.62;
 // A river's bed sits in shadow; letting too much through turns the channel
 // into a black slot.
-const float MIN_ABSORPTION = 0.42;
+const float MIN_ABSORPTION = 0.22;
 const float REFRACTION_STRENGTH = 0.009;
 // Small: a river is chopped up, not swelling.
 const float WAVE_STRENGTH = 0.22;
 const float CAUSTIC_STRENGTH = 0.2;
-// Width of the foam dragging along each bank, as a share of the channel.
-const float BANK_FOAM_WIDTH = 0.20;
-const float WHITEWATER = 0.45;
-// Smaller, shallower facets than the sea: a channel is only a couple of
-// units across.
-const float FACET_SIZE = 0.7;
-const float FACET_RELIEF = 0.16;
 
 void main() {
 	// Either cell can own the mouth quad. A dry mud channel is still a river.
@@ -57,11 +47,13 @@ void main() {
 	float surface_z = v_viewDepth;
 	float depth_below = max(0.0, SceneDepthAt(u_sceneDepth, screen_uv, u_invProj) - surface_z);
 
-	// The surface converges on the sea's too: faceted normals meeting rolling
-	// swells would catch the light differently along the shared edge.
+	// The UVs repeat once per cell. Whole repeats along y keep the current
+	// continuous where one reach ends and the next starts.
+	vec2 ripple = texture(u_waveSlopeB, v_uv * vec2(0.25, 2.0) - vec2(0.0, 0.22 * u_time)).ba;
+	float detail = 1.0 - smoothstep(65.0, 155.0, surface_z);
 	float wave_here = mix(WAVE_STRENGTH, sea.waveStrength, sea_blend);
 	vec3 n = normalize(mix(
-		FacetNormal(v_worldPos.xz, u_noise, u_time, FACET_SIZE, FACET_RELIEF, wave_here, surface_z),
+		vec3(ripple.x * detail, 0.45, ripple.y * detail),
 		OceanSurfaceNormal(v_worldPos.xz, u_noise, u_time, wave_here),
 		sea_blend));
 	vec3 world_view = normalize(u_cameraPos - v_worldPos);
@@ -88,10 +80,9 @@ void main() {
 	vec3 shallow_here = mix(SHALLOW, sea.shallow, sea_blend);
 	vec3 deep_here = mix(DEEP, sea.deep, sea_blend);
 
-	// Two water models, crossfaded: the river keeps the bed multiplied through
-	// its tint, the sea keeps its colour dominant over a faint bed.
+	// Keep the sea's per-channel absorption out of inland reaches at sea level.
 	vec3 tint = mix(shallow_here, deep_here, absorbed);
-	vec3 body_river = mix(bed * WaterTransmittance(tint, absorbed), tint * WaterIncident(), max(absorbed, 0.78));
+	vec3 body_river = mix(bed * WaterTransmittance(tint, absorbed), tint * WaterIncident(), absorbed);
 	vec3 body_sea = SeaBody(bed, shallow_here, deep_here, absorbed);
 	vec3 body = mix(body_river, body_sea, sea_blend);
 	// The estuary and the sea add this too; without it the mouth stays a step darker.
@@ -108,28 +99,19 @@ void main() {
 	vec3 surface = mix(body, SeaReflection(n, world_view), fresnel);
 
 	// Flow streaks, scrolling downstream in UV space so they track the bends.
-	float flow = clamp(River(v_uv, u_noise, u_time), 0.0, 1.0);
-	surface = mix(surface, surface * 1.2, flow * 0.5 * (1.0 - sea_blend));
+	float flow = clamp(River(vec2(v_uv.x * 5.0, v_uv.y), u_noise, u_time * 0.32), 0.0, 1.0);
+	surface *= 1.0 + (flow - 0.35) * 0.42 * detail * (1.0 - sea_blend);
 
-	// Foam gathers along the banks and the flow crests tear into whitewater.
-	// Both die out at the mouth, where the overlay dissolves into standing
-	// water along a ragged edge instead of the mesh's straight last row.
+	// Dissolve the overlay into standing water before the last row.
 	float to_bank = min(v_uv.x, 1.0 - v_uv.x);
 	float side_cut = 1.0 - smoothstep(0.0, 0.46, to_bank);
 	float lateral = 1.0 - side_cut * smoothstep(0.0, 0.4, mouth_fade);
-	float ragged = mouth_fade + (flow - 0.5) * 0.24;
-	float dissolve = (1.0 - smoothstep(-0.08, 0.45, ragged)) * lateral;
-	float bank = 1.0 - smoothstep(BANK_FOAM_WIDTH * 0.55, BANK_FOAM_WIDTH, to_bank);
-	float rapids = smoothstep(1.0 - WHITEWATER * 0.5, 1.0, flow);
-	// Bank foam and whitewater are river things: gone before the mouth, or their
-	// white lines run on into the sea and mark the seam.
-	float foam = clamp(max(bank * (0.35 + flow * 0.65), rapids), 0.0, 1.0) * dissolve
-		* (1.0 - smoothstep(0.4, 0.9, sea_blend));
-	surface = mix(surface, FoamLit(FOAM, n), foam);
+	float ragged = mouth_fade * (1.0 + (flow - 0.5) * 0.6);
+	float dissolve = (1.0 - smoothstep(0.0, 0.45, ragged)) * lateral;
 
 	fragColor = WaterOutput(
 		max(surface, 0.0) * visibility, n,
-		mix(mix(mix(0.4, 0.9, fresnel), mix(0.4, 1.0, fresnel), sea_blend), 0.1, foam) * explored,
-		mix(mix(mix(0.14, 0.26, absorbed), mix(0.03, 0.12, absorbed), sea_blend), 0.65, foam),
-		explored * dissolve);
+		mix(0.4, mix(0.9, 1.0, sea_blend), fresnel) * explored,
+		mix(mix(0.14, 0.26, absorbed), mix(0.03, 0.12, absorbed), sea_blend),
+		explored * dissolve * smoothstep(0.0, 0.18, depth_below));
 }

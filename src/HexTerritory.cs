@@ -147,10 +147,14 @@ public static class HexTerritory
         {
             water = Mathf.Max(water, neighbor.WaterSurfaceY);
         }
-        AddDashes(
-            cell.Position + HexMetrics.GetFirstCorner(d), cell.Position + HexMetrics.GetSecondCorner(d),
-            half * 0.5f, half * 0.5f + 0.5f, owner, other,
-            (p, _) => Mathf.Max(grid.GroundHeight(p) ?? cell.Position.Y, water) + Lift, batch);
+        Vector3 from = cell.Position + HexMetrics.GetFirstCorner(d);
+        Vector3 along = cell.Position + HexMetrics.GetSecondCorner(d) - from;
+        AddDashes(half * 0.5f, half * 0.5f + 0.5f, owner, other, t =>
+        {
+            Vector3 p = HexMetrics.Perturb(from + along * t);
+            p.Y = Mathf.Max(grid.GroundHeight(p) ?? cell.Position.Y, water) + Lift;
+            return p;
+        }, batch);
     }
 
     /// <summary>
@@ -160,53 +164,35 @@ public static class HexTerritory
     /// </summary>
     private static void AddRiver(HexCell cell, int owner, int other, HexGrid grid, OverlayBatch batch)
     {
-        HexDirection i = cell.IncomingRiver, o = cell.OutgoingRiver;
-        Vector3 center = cell.Position;
-        // Same bend points as HexGridChunk.TriangulateWithRiver.
-        Vector3 bend = Mod(o - i, 6) switch
-        {
-            1 => center + HexMetrics.GetSecondSolidCorner(i) / 3f,
-            5 => center + HexMetrics.GetFirstSolidCorner(i) / 3f,
-            2 => center + HexMetrics.GetSolidEdgeMiddle(i.Next()) * (0.25f * HexMetrics.InnerToOuter),
-            4 => center + HexMetrics.GetSolidEdgeMiddle(i.Previous()) * (0.25f * HexMetrics.InnerToOuter),
-            _ => center,
-        };
         float surface = cell.RiverSurfaceY;
-        foreach (HexDirection d in new[] { i, o })
+        foreach (HexDirection d in new[] { cell.IncomingRiver, cell.OutgoingRiver })
         {
-            Vector3 mid = center + (HexMetrics.GetFirstCorner(d) + HexMetrics.GetSecondCorner(d)) * 0.5f;
+            var reach = new HexMetrics.RiverReach(cell, d);
+            Vector3 mid = (HexMetrics.GetFirstCorner(d) + HexMetrics.GetSecondCorner(d)) * 0.5f;
             HexCell n = cell.GetNeighbor(d);
             float atEdge = n == null ? surface : (surface + (n.IsUnderwater ? n.WaterSurfaceY : n.RiverSurfaceY)) * 0.5f;
-            AddDashes(mid, bend, 0f, 1f, owner, other, (p, t) =>
-                Mathf.Max(grid.GroundHeight(p) ?? surface, Mathf.Lerp(atEdge, surface, Mathf.Min(1f, t / HexMetrics.BlendFactor))) + Lift,
-                batch);
+            AddDashes(0f, 1f, owner, other, t =>
+            {
+                Vector3 p = HexMetrics.Perturb(t < HexMetrics.BlendFactor
+                    ? cell.Position + mid * (1f - t)
+                    : reach.Point((1f - t) / HexMetrics.SolidFactor, out _));
+                float y = Mathf.Lerp(atEdge, surface, Mathf.Min(1f, t / HexMetrics.BlendFactor));
+                y += HexMetrics.GroundRelief(p) + HexMetrics.MountainRise(p);
+                p.Y = Mathf.Max(grid.GroundHeight(p) ?? surface, y) + Lift;
+                return p;
+            }, batch);
         }
     }
 
     /// <summary>
-    /// Dashes along from-to, clipped to [clipFrom, clipTo] of it. Ends that sit
+    /// Dashes along a path, clipped to [clipFrom, clipTo]. Ends that sit
     /// on a path corner (t = 0 or 1) get a round cap, so the half-dashes two
     /// segments leave at a shared corner join into one bent dash instead of a
     /// notched chevron.
     /// </summary>
     private static void AddDashes(
-        Vector3 from, Vector3 to, float clipFrom, float clipTo, int owner, int other,
-        Func<Vector3, float, float> height, OverlayBatch batch)
+        float clipFrom, float clipTo, int owner, int other, Func<float, Vector3> point, OverlayBatch batch)
     {
-        Vector3 along = to - from;
-        Vector3 side3 = Vector3.Normalize(new Vector3(along.Z, 0f, -along.X));
-        var side = new Vector2(side3.X, side3.Z);
-
-        // Only the centre line is placed here. The width is applied by the
-        // overlay shader from each vertex's side direction, so the line keeps
-        // a readable on-screen thickness at any zoom (see Renderer).
-        Vector3 Point(float t)
-        {
-            Vector3 p = HexMetrics.Perturb(from + along * t);
-            p.Y = height(p, t);
-            return p;
-        }
-
         const float half = 0.25f / DashesPerEdge;
         var line = new List<Vector3>(StepsPerDash + 1);
         for (int k = 0; k <= DashesPerEdge; k++)
@@ -220,8 +206,10 @@ public static class HexTerritory
             line.Clear();
             for (int s = 0; s <= StepsPerDash; s++)
             {
-                line.Add(Point(Mathf.Lerp(t0, t1, (float)s / StepsPerDash)));
+                line.Add(point(Mathf.Lerp(t0, t1, (float)s / StepsPerDash)));
             }
+            Vector3 along = line[^1] - line[0];
+            Vector2 side = new Vector2(along.Z, -along.X).Normalized();
             ColorF color = Colors[(other == 0 || k % 2 == 0 ? owner : other) - 1];
             // A dark rim under the colour is what keeps red on sand or blue on
             // water legible. Rims go to the batch's under-layer, drawn first,

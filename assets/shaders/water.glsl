@@ -130,16 +130,6 @@ WaterMaterial StandingWater(float swamp) {
 	return MixMaterial(water, SWAMP, swamp);
 }
 
-// --- Stylisation ------------------------------------------------------------
-//
-// Low-poly water gets its look from the *surface*, not from the palette: the
-// swell breaks into flat facets that catch the light in slabs, while the colour
-// underneath stays a smooth shallow-to-deep gradient.
-//
-// Banding the colour as well was tried and removed. The depth it would band is
-// measured along the view ray, so the steps slid across the surface as the
-// camera turned, which read as blue blotches drifting over the water.
-
 // View-space depth of whatever is already drawn behind a screen position. The
 // sampler is a parameter rather than a global so every water surface can share
 // one definition of "how thick is the water here". The depth texture holds the
@@ -332,18 +322,7 @@ vec3 SeaScatter(vec3 shallow, vec3 normal, vec3 view, float absorbed) {
 	return lake + CREST * WaterIncident() * max(g_seaCrest, 0.0) * (0.25 + 1.5 * against);
 }
 
-// Multi-octave height field. Three layers drifting on different headings, so the
-// interference keeps moving instead of scrolling as one sheet.
-float WaveHeight(vec2 worldXZ, sampler2D noiseTex, float t) {
-	vec2 uv1 = worldXZ * (2.5 * TILING_SCALE) + vec2(t * 0.025, t * 0.015);
-	vec2 uv2 = worldXZ * (4.3 * TILING_SCALE) + vec2(-t * 0.018, t * 0.032);
-	vec2 uv3 = worldXZ * (7.9 * TILING_SCALE) + vec2(t * 0.041, -t * 0.027);
-	return texture(noiseTex, uv1).r * 0.55
-		+ texture(noiseTex, uv2).g * 0.30
-		+ texture(noiseTex, uv3).b * 0.15;
-}
-
-// Surface normal by central differences on that field, plus a fine ripple layer
+// Surface normal by central differences on three waves, plus a fine ripple layer
 // sampled at a much smaller step. The coarse layer gives the swell its shape;
 // the fine one is what catches the light and makes the surface glitter instead
 // of looking like tinted glass.
@@ -353,7 +332,6 @@ float WaveHeight(vec2 worldXZ, sampler2D noiseTex, float t) {
 // steps and scales here must match HexMetrics.BuildWaveSlopeData.
 vec3 WaveNormal(vec2 worldXZ, float t, float strength) {
 	const float e = 0.7;
-	// WaveHeight's three layers, with its weights and drift.
 	vec2 uv1 = worldXZ * (2.5 * TILING_SCALE) + vec2(t * 0.025, t * 0.015);
 	vec2 uv2 = worldXZ * (4.3 * TILING_SCALE) + vec2(-t * 0.018, t * 0.032);
 	vec2 uv3 = worldXZ * (7.9 * TILING_SCALE) + vec2(t * 0.041, -t * 0.027);
@@ -367,86 +345,6 @@ vec3 WaveNormal(vec2 worldXZ, float t, float strength) {
 	slope += texture(u_waveSlopeB, ripple_uv).ba * 2.5;
 
 	return normalize(vec3(slope.x * strength, 1.0, slope.y * strength));
-}
-
-// Chop at the scale of a single facet.
-//
-// Deliberately not WaveHeight: TILING_SCALE puts that field's features tens of
-// world units apart, so two corners one facet apart sample almost the same
-// value and every pane comes out dead level. The facets need relief of their
-// own, at their own scale, or the faceting is invisible.
-float FacetHeight(vec2 worldXZ, sampler2D noiseTex, float t) {
-	vec2 uv1 = worldXZ * (33.0 * TILING_SCALE) + vec2(t * 0.030, t * 0.022);
-	vec2 uv2 = worldXZ * (57.0 * TILING_SCALE) + vec2(-t * 0.026, t * 0.034);
-	return texture(noiseTex, uv1).r * 0.65 + texture(noiseTex, uv2).g * 0.35;
-}
-
-// Flat-shaded triangle facets, the defining feature of low-poly water.
-//
-// The plane is cut into a grid of quads, each split along its diagonal, and the
-// corners are lifted onto a height field. Every fragment then takes the normal
-// of the whole triangle it lands in, so the surface reads as a mesh of flat
-// panes rather than a smooth swell -- which is exactly what a triangulated
-// low-poly water plane gives you, except the facet size is set by `cellSize`
-// here instead of by however finely the water mesh happened to be cut.
-//
-// `relief` is the height of the chop in world units, and it is what controls how
-// hard the panes catch the light. `swell` folds in the long wave so the facets
-// still ride the large-scale shape rather than sitting on a flat sheet.
-//
-// `viewDepth` is distance from the camera. Once a facet is smaller than a pixel
-// the normal flips between neighbouring pixels and the sea crawls with speckle,
-// so the facets flatten out with distance. Nothing is lost: faceting is a
-// silhouette-scale effect that cannot be resolved out there anyway.
-vec3 FacetNormal(
-	vec2 worldXZ, sampler2D noiseTex, float t,
-	float cellSize, float relief, float swell, float viewDepth
-) {
-	// Rotate the grid off the world axes before cutting it up. Left aligned, the
-	// panes line up with the map's X/Z and read as tidy rows of squares rather
-	// than as an irregular mesh.
-	const vec2 ROT = vec2(0.8660254, 0.5);   // 30 degrees
-	vec2 spun = vec2(
-		worldXZ.x * ROT.x - worldXZ.y * ROT.y,
-		worldXZ.x * ROT.y + worldXZ.y * ROT.x);
-
-	vec2 grid = spun / cellSize;
-	vec2 base = floor(grid);
-	vec2 frac = grid - base;
-
-	// Lower-left or upper-right triangle of this quad.
-	vec2 a = base;
-	vec2 b = base + vec2(1.0, 0.0);
-	vec2 c = base + vec2(0.0, 1.0);
-	if (frac.x + frac.y >= 1.0) {
-		a = base + vec2(1.0, 1.0);
-	}
-
-	// Corners in world units, not grid units: mixing grid-space x/z with
-	// world-space height would make the facets steepen as cellSize shrinks.
-	vec2 wa = a * cellSize;
-	vec2 wb = b * cellSize;
-	vec2 wc = c * cellSize;
-
-	vec3 pa = vec3(wa.x, FacetHeight(wa, noiseTex, t) * relief
-		+ WaveHeight(wa, noiseTex, t) * swell, wa.y);
-	vec3 pb = vec3(wb.x, FacetHeight(wb, noiseTex, t) * relief
-		+ WaveHeight(wb, noiseTex, t) * swell, wb.y);
-	vec3 pc = vec3(wc.x, FacetHeight(wc, noiseTex, t) * relief
-		+ WaveHeight(wc, noiseTex, t) * swell, wc.y);
-
-	// The two triangles wind opposite ways, so one of them comes out pointing
-	// into the water; flip it rather than special-casing the corner order.
-	vec3 n = normalize(cross(pc - pa, pb - pa));
-	n *= sign(n.y);
-
-	// The corners were laid out in the spun frame, so the normal came back in it
-	// too. Undo the rotation or every pane is lit as though it faced 30 degrees
-	// away from where it actually does.
-	n.xz = vec2(n.x * ROT.x + n.z * ROT.y, -n.x * ROT.y + n.z * ROT.x);
-
-	float detail = 1.0 - smoothstep(70.0, 190.0, viewDepth);
-	return normalize(mix(vec3(0.0, 1.0, 0.0), n, detail));
 }
 
 // Keep the softer, UV-driven fringe on lakes.

@@ -291,71 +291,8 @@ public static class HexMetrics
         return FeatureThresholds[level];
     }
 
-    // River channel depth and water surface, expressed as elevation offsets.
-    public const float StreamBedElevationOffset = -1.75f;
-
-    /// <summary>
-    /// How far the channel's shoulders follow its floor down, as a fraction of
-    /// the full drop.
-    ///
-    /// An edge carries five vertices, and carving a river used to move only the
-    /// middle one: the profile went bank, bank, floor, bank, bank, so the entire
-    /// 5.25-unit descent happened across a single segment. That is a cliff, and a
-    /// cliff announces exactly how deep the channel is and precisely where it
-    /// starts -- the two things a riverbank should not do.
-    ///
-    /// Pulling the shoulders partway down turns that one segment into two, and
-    /// because they move less than half the distance the descent starts gently
-    /// and steepens toward the middle. The bank then has no edge to find: the
-    /// ground tilts before there is anything to see.
-    ///
-    /// 0.5 makes V1-V2-V3 collinear in height, and that is precisely what is not
-    /// wanted: a bank of constant gradient is a straight ramp, and it reads as
-    /// one. A bank should be a curve, which means the gradient has to change
-    /// along it.
-    ///
-    /// The value is set by where the waterline sits, and nothing else. The bed
-    /// is StreamBedElevationOffset (-1.75) below the cell and the surface is
-    /// WaterElevationOffset (-0.5), so the water meets the bank at
-    ///
-    ///     1.5 / 5.25 = 0.286
-    ///
-    /// of the way down. V2 is the only crease in the whole profile, and putting
-    /// it near that fraction lays the crease exactly along the waterline: a
-    /// shelf running to the water's edge and a wall dropping from it. That is
-    /// what made the channel look cut with a chisel, and 0.28 -- which this was
-    /// briefly set to -- is the worst available value for precisely that reason.
-    ///
-    /// The shoulder must therefore sit below the waterline -- but only just
-    /// below, and that second half is what took longest to see. This was 0.55
-    /// for a while, which buried the shoulder 2.89 units down. The bank's curve
-    /// is drawn between the top and the shoulder, so pushing the shoulder deep
-    /// stretched the curve over a range four times taller than the part anyone
-    /// can see: the gentle head of it was spent in the first third, and the
-    /// waterline landed on a segment falling at 64 degrees. The bank was curved
-    /// exactly as specified and still looked cut, because the curve was scaled
-    /// to the channel rather than to the visible face.
-    ///
-    /// With the river surface at RiverElevationOffset the water meets the bank
-    /// 0.143 of the way down, so 0.2 puts the shoulder just under it. The curve
-    /// then spans very nearly the visible face and nothing else, and its three
-    /// segments fall at roughly 14, 37 and 52 degrees -- gentle at the top,
-    /// steepening into the water, which is the shape asked for.
-    ///
-    /// The rule to keep: this should track RiverElevationOffset /
-    /// StreamBedElevationOffset (the waterline's depth as a fraction of the
-    /// channel), landing a little under it. Raising the water without lowering
-    /// this puts the steep part back on show.
-    ///
-    /// Note this changes no X or Z: the water surface spans V2..V4 horizontally,
-    /// so easing the shoulders reshapes the ground under and beside the channel
-    /// while the river's width stays exactly what it was. Widening the bank
-    /// further is not this constant's job -- the span V1..V3 is fixed by
-    /// SolidFactor. That is what CarveRiverValleys does, by lowering the cells
-    /// around the channel so the descent continues outward past V1.
-    ///
-    /// </summary>
-    public const float StreamBankEase = 0.15f;
+    // Depth below the local water surface, including where it meets a lake.
+    public const float StreamDepth = 1.35f;
 
     /// <summary>
     /// Curvature of the riverbank. 1 is a straight ramp; above 1 the bank
@@ -365,13 +302,45 @@ public static class HexMetrics
     public const float BankCurvePower = 2.6f;
 
     /// <summary>
-    /// Half the channel's width, as a fraction of the solid edge: V2 sits here
-    /// and V4 mirrors it, so the water spans 2x this and each bank gets the
-    /// rest. Raising it narrows the river and widens the bank in one move, which
-    /// is the only way to buy the bank more horizontal run without touching the
-    /// hexagon itself.
+    /// Inset of V2 and V4 from the corners, as a fraction of the solid edge.
     /// </summary>
-    public const float ChannelHalfWidth = 0.3f;
+    public const float BankInset = 0.3f;
+    public const float ChannelHalfWidth = OuterRadius * SolidFactor * (0.5f - BankInset);
+
+    /// <summary>One half of a through-channel, shared by the bed, water and territory line.</summary>
+    public readonly struct RiverReach
+    {
+        public readonly bool Straight, Tight, Right;
+        private readonly Vector3 _center, _edge, _across, _bendAcross, _pivot;
+        private readonly float _radius;
+
+        public RiverReach(HexCell cell, HexDirection d)
+        {
+            _center = cell.Position;
+            _edge = GetSolidEdgeMiddle(d);
+            _across = (GetSecondCorner(d) - GetFirstCorner(d)).Normalized();
+            Straight = cell.HasRiverThroughEdge(d.Opposite());
+            if (Straight) return;
+
+            // Tangency to both edge normals puts the centre of the circle
+            // at the shared corner (120° turn) or one edge beyond (60°).
+            Right = cell.HasRiverThroughEdge(d.Next()) || cell.HasRiverThroughEdge(d.Next2());
+            Tight = cell.HasRiverThroughEdge(d.Next()) || cell.HasRiverThroughEdge(d.Previous());
+            Vector3 axis = Tight
+                ? (Right ? GetSecondSolidCorner(d) : GetFirstSolidCorner(d))
+                : GetSolidEdgeMiddle(Right ? d.Next() : d.Previous());
+            _pivot = _center + axis * (Tight ? 1f : 2f);
+            _bendAcross = axis.Normalized() * (Right ? 1f : -1f);
+            _radius = OuterRadius * SolidFactor * (Tight ? 0.5f : 1.5f) * (Right ? -1f : 1f);
+        }
+
+        // t runs from the middle of the bend to the solid edge.
+        public Vector3 Point(float t, out Vector3 side)
+        {
+            side = Straight ? _across : _bendAcross.Lerp(_across, t).Normalized();
+            return Straight ? _center + _edge * t : _pivot + side * _radius;
+        }
+    }
 
     /// <summary>
     /// How far the bank has dropped at fraction <paramref name="s"/> of the way
@@ -385,27 +354,6 @@ public static class HexMetrics
     /// <summary>
     /// How far below its cell a river's surface sits. Split from
     /// WaterElevationOffset, which still governs lakes and the sea.
-    ///
-    /// This is the control over how steep a riverbank looks, and it is the only
-    /// one that is not fighting the hexagon. What the eye judges is the drop
-    /// from the bank top to the waterline, not to the bed: everything under the
-    /// water is invisible. That drop was WaterElevationOffset -- half a step,
-    /// 1.5 units -- falling across the bank's 1.375 units of horizontal run,
-    /// which is 47 degrees, and no reshaping of the bank could soften it because
-    /// the run is fixed by the hexagon's geometry and the river's width.
-    ///
-    /// Raising the water instead shortens the exposed drop directly. At -0.25
-    /// the visible face is 0.75 units over the same run: about 29 degrees, and
-    /// the curved points added to the bank finally fall on ground that can be
-    /// seen. The bed is untouched, so the channel is as deep as it ever was --
-    /// the river simply sits higher in it, which is what a river in a worn
-    /// valley does anyway.
-    ///
-    /// Kept separate from the sea deliberately: raising WaterElevationOffset
-    /// would have done the same job and also lifted every coastline on the map.
-    ///
-    /// Must stay above StreamBedElevationOffset, or the surface drops beneath
-    /// its own bed.
     /// </summary>
     public const float RiverElevationOffset = -0.35f;
 

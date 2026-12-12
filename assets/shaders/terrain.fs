@@ -16,6 +16,7 @@
 in vec3 v_worldPos;
 in vec3 v_normal;
 in vec3 v_weights;
+in float v_bank;
 in vec4 v_cell0;
 in vec4 v_cell1;
 in vec4 v_cell2;
@@ -116,6 +117,14 @@ void main() {
 	float snow_face = smoothstep(SNOW_SLOPE_MIN, SNOW_SLOPE_MAX, up);
 	c = mix(c, SNOW * vis, snow_height * snow_face);
 
+	// Damp earth follows the carved lip, broken up by the terrain's own grain.
+	float bank = 0.0;
+	if (v_bank > 0.35) {
+		float grain = textureLod(u_terrain0, v_worldPos.xz * (8.0 * TILING_SCALE), 0.0).b;
+		bank = smoothstep(0.62, 1.08, v_bank + (grain - 0.5) * 0.50);
+		c = mix(c, vec3(0.140, 0.109, 0.060) * (0.55 + grain) * vis, bank * 0.62);
+	}
+
 	vec3 grid = vec3(1.0);
 	if (u_showGrid != 0) {
 		vec2 grid_uv = v_worldPos.xz;
@@ -136,6 +145,7 @@ void main() {
 	roughness = mix(roughness, ROCK_ROUGHNESS, rocky);
 	detail = mix(detail, ROCK_DETAIL, rocky);
 	roughness = mix(roughness, SNOW_ROUGHNESS, snow_height * snow_face);
+	roughness = mix(roughness, 0.58, bank);
 	detail = mix(detail, SNOW_DETAIL, snow_height * snow_face);
 	if (u_detailOn == 0) {
 		detail = 0.0;

@@ -2194,7 +2194,7 @@ public sealed class HexMapGenerator
     /// Grade the ground around each river so the bank keeps descending past the
     /// cell the water is in.
     ///
-    /// StreamBankEase shapes the channel's own cross-section, but it can only
+    /// CarveStreamBed shapes the channel's own cross-section, but it can only
     /// work within the span V1..V3 -- half a solid edge, fixed by SolidFactor.
     /// A bank confined to that span is as wide as the constant can make it, and
     /// the descent still has to arrive at full terrain height by V1, because V1
@@ -2212,7 +2212,7 @@ public sealed class HexMapGenerator
     /// ends of the profile tangent: it departs the riverside cells gently and
     /// arrives at untouched terrain gently, so the valley has no rim to find.
     /// That curve across the rings, plus the concave channel from
-    /// StreamBankEase, is the whole bank shape.
+    /// CarveStreamBed, is the whole bank shape.
     ///
     /// Two things are never lowered. Cells carrying a river keep their elevation,
     /// because the river's course was solved against those heights and the water

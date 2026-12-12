@@ -2,35 +2,17 @@
 namespace NovusOrdo;
 
 /// <summary>
-/// Seven vertices along a cell edge, ordered clockwise: V1, VA, V2, V3, V4, VB,
-/// V5. The middle vertex (V3) lets us carve a river channel down the center of
-/// an edge.
-///
-/// VA and VB were added to give the riverbank a shape. With five points the
-/// span from the bank top (V1) to the bed (V3) held exactly one intermediate
-/// vertex, so each bank was two straight segments with a single crease, and no
-/// choice of height for that crease produces a curve -- it only moves where the
-/// crease sits. VA and VB are that missing degree of freedom.
-///
-/// They are named rather than numbered on purpose. Renumbering the run to
-/// V1..V7 would have touched every one of the eighty-odd V-references across
-/// the triangulation, and every one of those is a chance to transpose two
-/// indices in a way that still compiles and quietly emits a folded triangle.
-/// Inserting under new names leaves all existing references meaning exactly
-/// what they meant before, and confines the change to the handful of places
-/// that walk the edge in order.
-///
-/// The river's width is unaffected, which is the point of putting the new
-/// points outboard of V2 and V4: the water quads span V2..V4 and never see
-/// them. They subdivide the bank only.
+/// Eleven vertices along a cell edge, clockwise. Water spans V2 to V4
+/// over the bed at V3. Three intermediate vertices shape each bank.
 /// </summary>
 public struct EdgeVertices
 {
     public Vector3 V1, VA, VA2, VA3, V2, V3, V4, VB3, VB2, VB, V5;
+    public float Channel; // Wetness at V2..V4, fading to zero across a mouth.
 
     public EdgeVertices(Vector3 corner1, Vector3 corner2)
     {
-        const float b = HexMetrics.ChannelHalfWidth;
+        const float b = HexMetrics.BankInset;
         V1 = corner1;
         VA = corner1.Lerp(corner2, b * 0.25f);
         VA2 = corner1.Lerp(corner2, b * 0.5f);
@@ -41,21 +23,6 @@ public struct EdgeVertices
         VB3 = corner1.Lerp(corner2, 1f - b * 0.75f);
         VB2 = corner1.Lerp(corner2, 1f - b * 0.5f);
         VB = corner1.Lerp(corner2, 1f - b * 0.25f);
-        V5 = corner2;
-    }
-
-    public EdgeVertices(Vector3 corner1, Vector3 corner2, float outerStep)
-    {
-        V1 = corner1;
-        VA = corner1.Lerp(corner2, outerStep * 0.25f);
-        VA2 = corner1.Lerp(corner2, outerStep * 0.5f);
-        VA3 = corner1.Lerp(corner2, outerStep * 0.75f);
-        V2 = corner1.Lerp(corner2, outerStep);
-        V3 = corner1.Lerp(corner2, 0.5f);
-        V4 = corner1.Lerp(corner2, 1f - outerStep);
-        VB3 = corner1.Lerp(corner2, 1f - outerStep * 0.75f);
-        VB2 = corner1.Lerp(corner2, 1f - outerStep * 0.5f);
-        VB = corner1.Lerp(corner2, 1f - outerStep * 0.25f);
         V5 = corner2;
     }
 
@@ -76,29 +43,14 @@ public struct EdgeVertices
     /// </summary>
     public void CarveStreamBed(float streamBedY, float surfaceY)
     {
-        float shoulder = Mathf.Max(streamBedY + 0.3f, surfaceY - 0.25f);
+        // The water ends at V2/V4. Bury its edges in the bank, even after
+        // the terrain's curved subdivision rounds the lip.
+        float shoulder = surfaceY + 0.18f;
+        Channel = 1f;
         V3.Y = streamBedY;
         V2.Y = shoulder;
         V4.Y = shoulder;
 
-        // The bank's shape. VA and VA2 sit at a third and two thirds along the
-        // bank horizontally, and their heights come from a power law rather than
-        // from tuned constants:
-        //
-        //     drop(s) = s ^ BankCurvePower
-        //
-        // with s measured from the bank top. A power above 1 leaves the top
-        // nearly level and steepens towards the water -- concave, flattening
-        // outward, which is the profile of a worn bank and the shape that was
-        // asked for. Exactly 1 is a straight ramp.
-        //
-        // The reason there are two points per bank and not one is that the
-        // proportions were already right with one: a single midpoint at the
-        // quadratic's 0.25 puts the bank at 75% height halfway along, which is
-        // what the target profile does. It still looked cut, because three
-        // points describe two straight segments and no choice of height makes a
-        // polyline of two segments read as a curve. The fix for that is more
-        // points, not a better constant.
         VA.Y = Mathf.Lerp(V1.Y, V2.Y, HexMetrics.BankDrop(0.25f));
         VA2.Y = Mathf.Lerp(V1.Y, V2.Y, HexMetrics.BankDrop(0.5f));
         VA3.Y = Mathf.Lerp(V1.Y, V2.Y, HexMetrics.BankDrop(0.75f));
@@ -110,6 +62,7 @@ public struct EdgeVertices
     public static EdgeVertices TerraceLerp(EdgeVertices a, EdgeVertices b, int step)
     {
         EdgeVertices result;
+        result.Channel = Mathf.Lerp(a.Channel, b.Channel, step * HexMetrics.HorizontalTerraceStepSize);
         result.V1 = HexMetrics.TerraceLerp(a.V1, b.V1, step);
         result.VA = HexMetrics.TerraceLerp(a.VA, b.VA, step);
         result.VA2 = HexMetrics.TerraceLerp(a.VA2, b.VA2, step);

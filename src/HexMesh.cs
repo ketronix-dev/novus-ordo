@@ -73,10 +73,10 @@ public sealed class HexMesh
             return Bits(x) | Bits(y) << 10 | Bits(z) << 20;
         }
 
-        public static uint PackWeights(float r, float g, float b)
+        public static uint PackWeights(float r, float g, float b, float bank)
         {
             static uint Byte(float v) => (uint)Mathf.RoundToInt(Math.Clamp(v, 0f, 1f) * 255f);
-            return Byte(r) | Byte(g) << 8 | Byte(b) << 16;
+            return Byte(r) | Byte(g) << 8 | Byte(b) << 16 | Byte(bank) << 24;
         }
     }
 
@@ -268,6 +268,8 @@ public sealed class HexMesh
                     ColorF w = _cellWeights[i];
                     r[6] = ci.X; r[7] = ci.Y; r[8] = ci.Z;
                     r[9] = w.R; r[10] = w.G; r[11] = w.B;
+                    // Terrain uses the spare weight byte for wet riverbanks.
+                    if (CompactVertices) r[12] = 1f - w.A;
                 }
                 if (UseUv)
                 {
@@ -512,7 +514,7 @@ public sealed class HexMesh
                     Position = new Vector3(vertices[f], vertices[f + 1], vertices[f + 2]),
                     Normal = CompactVertex.PackNormal(vertices[f + 3], vertices[f + 4], vertices[f + 5]),
                     Cell0 = (uint)vertices[f + 6], Cell1 = (uint)vertices[f + 7], Cell2 = (uint)vertices[f + 8],
-                    Weights = CompactVertex.PackWeights(vertices[f + 9], vertices[f + 10], vertices[f + 11]),
+                    Weights = CompactVertex.PackWeights(vertices[f + 9], vertices[f + 10], vertices[f + 11], vertices[f + 12]),
                 };
             }
             fixed (CompactVertex* p = packed)

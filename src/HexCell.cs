@@ -272,8 +272,7 @@ public class HexCell
                (_hasOutgoingRiver && _outgoingRiver == direction);
     }
 
-    public float StreamBedY =>
-        (_elevation + HexMetrics.StreamBedElevationOffset) * HexMetrics.ElevationStep;
+    public float StreamBedY => RiverSurfaceY - HexMetrics.StreamDepth;
 
     public float RiverSurfaceY
     {

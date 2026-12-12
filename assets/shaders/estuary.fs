@@ -43,8 +43,7 @@ void main() {
 	float flow = clamp(River(v_uv2, u_noise, u_time), 0.0, 1.0);
 	surface = mix(surface, surface * 1.15, flow * riverness * 0.5);
 
-	float churn = flow * riverness * 0.2;
-	float foam = max(ShoreFoam(shore, depth_below, m.foamDistance), churn);
+	float foam = ShoreFoam(shore, depth_below, m.foamDistance) * (1.0 - riverness);
 	surface = mix(surface, FoamLit(m.foam, n), foam);
 
 	fragColor = WaterOutput(

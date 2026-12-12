@@ -47,7 +47,8 @@ deterministic: animation runs on the frame count, not the clock, and the
 pointer is ignored (no hover outline), so two runs of one command give the
 same pixels and `magick compare -metric AE` between before and after counts
 only real changes. On the default map, `--focus 27,16` frames a river mouth
-into the sea, `--focus 61,7` a lake with one, `--edit --focus 56,14 --zoom 1`
+into the sea, `--focus 61,7` a lake with one, `--edit --focus 61,8 --zoom 1`
+two sharp river turns, `--edit --focus 56,14 --zoom 1`
 the surf and caustics on a cape, and `--edit --focus 66,13 --zoom 0.88`
 a swamp. `shots/` is
 git-ignored. `--shot` opens a real window, so it needs a display. Frames are
@@ -114,14 +115,19 @@ log` on `src/HexMapGenerator.cs` shows the pattern.
   mountain height field.
 - `HexGridChunk.cs`: **all mesh triangulation**. Covers terrain, terraces,
   rivers, roads, water, shore, estuary and walls. It owns six `HexMesh`
-  layers per chunk.
+  layers per chunk. `HexMetrics.RiverReach` gives both halves of a through
+  channel the same centre and tangent. Sample the bed, water and territory
+  line along it. The water ends under the bank at V2 and V4. Never copy
+  the lowered corner of a tight bend to the far edge of a connection:
+  its intermediate points must match the neighbour's own fan.
 - `HexMesh.cs`: CPU mesh builder plus upload. The vertex layout is 16
   interleaved floats: position, normal, cell indices, cell weights, uv, uv2.
   Winding is flipped at `Apply` so that GL front faces are CCW. `Apply`
   also welds bit-identical vertex records (about 3.9x fewer vertices) and
   draws through a 16-bit index buffer. The terrain (`CompactVertices`)
   uploads 32 bytes a vertex instead: 10-bit packed normal, integer cell
-  indices, 8-bit weights, no uvs; the CPU copy keeps the float layout. Terrain is vertex-bound, so this
+  indices, 8-bit weights with wet-bank mask in the fourth byte, no uvs;
+  the CPU copy keeps the float layout. Terrain is vertex-bound, so this
   matters more than any fragment-side saving.
   - Smooth normals are pooled per position, then averaged over two passes of
     neighbours. Points on a chunk's open boundary are left out of the
@@ -347,28 +353,13 @@ and far detail against the same limits. For each surface it:
 - counts open interior edges and edges shared by more than two triangles;
 - counts face-down land triangles.
 
-Compare against the baseline before your change. The current map already
-has known defects:
-
-- a few dozen open edges at lake cells (water above elevation) that have
-  rivers in and out;
-- on a wrapping map, a few face-down slivers where `SampleNoise` blends
-  across the wrap seam (terrain still draws with culling off). The
-  thousands that ran along every 333-unit line before were the CPU noise
-  tile's seam; `HexMetrics.SeamlessNoise` removed them.
-
-Don't make those numbers worse. Pass the baseline as `--max-open` and
-`--max-facedown`: `--check` then exits 1 only when the map is worse than
-it (or has an edge shared by more than two triangles). Without them any
-defect fails, which every current map has. Curve subdivision raises the face-down
-count without adding any: it moves only Y, so a child triangle faces the
-same way as its parent, and splitting one sliver yields several. The
-current baseline therefore includes subdivision, with interior open edges /
-face-down triangles of:
-
-- 320/0 on the default map (105x75);
-- 580/0 with `--seed 1234`;
-- 380/26 with `--wrap`.
+Use zero tolerance (plain `--check`) on the default map and `--seed 1234`.
+Both have zero open interior edges, over-shared edges and face-down triangles
+at all three LOD configurations. With `--wrap --max-facedown 26`, the same
+edge limits apply, but `SampleNoise` still folds a few slivers where it
+blends across the wrap seam. The wrapped face-down counts are 26/9/9
+(full/mixed/far): subdivision only moves Y, so splitting one folded sliver
+can yield several. Terrain still draws with culling off.
 
 `--size` only takes effect together with `--seed`.
 
