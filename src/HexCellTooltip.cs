@@ -101,6 +101,10 @@ public sealed class HexCellTooltip
 
     private static string Headline(HexCell cell)
     {
+        if (cell.IsSwamp)
+        {
+            return "Swamp";
+        }
         if (cell.IsUnderwater)
         {
             int depth = cell.WaterLevel - cell.Elevation;
@@ -206,7 +210,7 @@ public sealed class HexCellTooltip
     /// <summary>Colour of the accent bar: the cell's own terrain, at a glance.</summary>
     private static ColorF Swatch(HexCell cell)
     {
-        if (cell.IsUnderwater)
+        if (cell.IsUnderwater && !cell.IsSwamp)
         {
             return WaterSwatch;
         }

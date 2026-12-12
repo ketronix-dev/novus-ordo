@@ -19,6 +19,7 @@ in vec4 v_cell1;
 in vec4 v_cell2;
 in float v_viewDepth;
 in vec4 v_resource;
+in float v_swamp;
 
 uniform sampler2D u_noise;
 // WaveNormal's finite differences of u_noise, baked per wave layer
@@ -80,6 +81,13 @@ const WaterMaterial LAKE = WaterMaterial(
 	vec3(0.9114, 0.9551, 1.0),
 	3.0, 0.25, 0.010, 0.26, 0.25, 0.08, 0.0);
 
+// Peat darkens even a shallow pool. No breaking surf or focused light on the bed.
+const WaterMaterial SWAMP = WaterMaterial(
+	vec3(0.150, 0.164, 0.047),
+	vec3(0.018, 0.062, 0.040),
+	vec3(0.145, 0.184, 0.045),
+	1.05, 0.11, 0.003, 0.0, 0.0, 0.42, 0.0);
+
 // Water surface height of the sea (HexGrid.SeaSurfaceY).
 uniform float u_seaSurfaceY;
 
@@ -95,11 +103,11 @@ WaterMaterial MixMaterial(WaterMaterial a, WaterMaterial b, float t) {
 // How far above its mean the long waves lift the surface here, about -0.3..0.6;
 // set by OceanSurfaceNormal on the sea (0 on lakes) for SeaScatter's crests.
 float g_seaCrest = 0.0;
+float g_swamp = 0.0;
 
-// 0 for the sea, 1 for a lake: water standing a level (3 units) or more above
-// the sea's surface.
+// Swamps use the calm freshwater model even when painted at sea level.
 float LakeFactor() {
-	return smoothstep(1.0, 2.0, v_worldPos.y - u_seaSurfaceY);
+	return max(g_swamp, smoothstep(1.0, 2.0, v_worldPos.y - u_seaSurfaceY));
 }
 
 // Distance from land (HexGrid.OffshoreData, world units), and the rect it covers.
@@ -113,12 +121,11 @@ float Offshore() {
 	return smoothstep(4.0, 55.0, d) * (1.0 - LakeFactor());
 }
 
-// The material of the standing water at this fragment: lake where the surface
-// stands a water level (3 units) or more above the sea. Water surfaces are
-// flat and every mesh of one body sits at its level, so sea, shore, estuary
-// and a river's mouth all pick the same material at a shared edge.
-WaterMaterial StandingWater() {
-	return MixMaterial(SEA, LAKE, LakeFactor());
+// Height distinguishes lake from sea; a flooded mud bed takes priority over both.
+WaterMaterial StandingWater(float swamp) {
+	g_swamp = swamp;
+	WaterMaterial water = MixMaterial(SEA, LAKE, LakeFactor());
+	return MixMaterial(water, SWAMP, swamp);
 }
 
 // --- Stylisation ------------------------------------------------------------
@@ -205,6 +212,19 @@ vec3 WaterTransmittance(vec3 tint, float absorbed) {
 // taken as 1.5 m and the light crosses the column twice.
 vec3 SeaBody(vec3 bed, vec3 shallow, vec3 deep, float absorbed) {
 	vec3 tint = mix(shallow, deep, absorbed);
+	if (g_swamp > 0.0) {
+		// Rafts of duckweed collect in the shallows. Both the open pool and
+		// the shore sample the same slowly drifting patches in world space.
+		vec2 p = (v_worldPos.xz + u_time * vec2(0.024, -0.036))
+			/ (CHUNK_SIZE_X * 2.0 * OUTER_RADIUS * OUTER_TO_INNER);
+		vec2 pools = texture(u_noise, p).bg;
+		float mat = mix(pools.x, texture(u_noise, p * 4.0).r, 0.53);
+		vec2 flecks = texture(u_noise, p * 27.0 + pools * 0.18).gb;
+		float cover = smoothstep(0.62, 0.69, mat + (flecks.x - 0.5) * 0.52 + (1.0 - absorbed) * 0.5);
+		vec3 leaves = mix(vec3(0.081, 0.130, 0.023), vec3(0.310, 0.366, 0.058), flecks.y);
+		tint *= 1.0 + (pools.y - 0.5) * g_swamp;
+		tint = mix(tint, leaves, cover * g_swamp);
+	}
 	vec3 lake = mix(bed * WaterTransmittance(tint, absorbed), tint * WaterIncident(), absorbed);
 	float lakeness = LakeFactor();
 	if (lakeness >= 1.0) {
@@ -223,7 +243,7 @@ vec3 SeaBody(vec3 bed, vec3 shallow, vec3 deep, float absorbed) {
 float SeaFresnel(vec3 normal, vec3 view) {
 	// Scaled below physical: at full strength the sky glare washed the sea out.
 	// The sea, darker since its shelf depth, takes nearly the physical amount.
-	float REFLECTION = mix(0.9, 0.55, LakeFactor());
+	float REFLECTION = mix(mix(0.9, 0.55, LakeFactor()), 0.95, g_swamp);
 	return REFLECTION * (0.02 + 0.98 * pow(1.0 - clamp(dot(normal, view), 0.0, 1.0), 5.0));
 }
 
@@ -488,7 +508,7 @@ float Foam(float shore, vec2 worldXZ, sampler2D noiseTex, float t) {
 	// lowered, it became the brightest thing on the coast by itself: wherever its
 	// sine peaked near the waterline it reached pure white, which put a crisp
 	// bright ring back around every lake that the softened band had just removed.
-	return clamp(max(band * 0.42, max(surge * band * 0.72, lace * 0.38)), 0.0, 1.0);
+	return clamp(max(band * 0.42, max(surge * band * 0.72, lace * 0.38)), 0.0, 1.0) * (1.0 - g_swamp);
 }
 
 // Foam where the water surface meets geometry poking through it. `foamDist` must
@@ -591,7 +611,7 @@ vec3 LakeSurfaceNormal(vec2 worldXZ, float t, float strength) {
 vec3 OceanSurfaceNormal(vec2 worldXZ, sampler2D noiseTex, float t, float strength) {
 	float footprint = max(length(dFdx(worldXZ)), length(dFdy(worldXZ)));
 	float lakeness = LakeFactor();
-	vec3 lake = LakeSurfaceNormal(worldXZ, t, strength);
+	vec3 lake = LakeSurfaceNormal(worldXZ, t * (1.0 - 0.75 * g_swamp), strength);
 	if (lakeness >= 1.0) {
 		return lake;
 	}
@@ -624,7 +644,7 @@ vec4 WaterOutput(vec3 radiance, vec3 n, float specular, float roughness, float a
 	// burned white blotches into the sea.
 	// Compressed softly so the sparkle keeps its shape instead of clipping flat.
 	// The sea, darker and under wind, takes a brighter glitter path.
-	float glintMax = mix(0.85, 0.5, LakeFactor());
+	float glintMax = mix(mix(0.85, 0.5, LakeFactor()), 0.16, g_swamp);
 	vec3 glint = Shade(vec3(0.0), n, v_worldPos, specular, roughness, 1.0);
 	return vec4(ResourceView(radiance + glint / (1.0 + glint) * glintMax, v_resource), alpha);
 }

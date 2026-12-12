@@ -4,7 +4,7 @@
 const vec3 SILT = vec3(0.0732, 0.1706, 0.1473);    // sRGB (0.30, 0.45, 0.42)
 
 void main() {
-	WaterMaterial m = StandingWater();
+	WaterMaterial m = StandingWater(v_swamp);
 	vec2 screen_uv = ScreenUV();
 	float visibility = mix(0.25, 1.0, v_cell0.x * v_weights.r + v_cell1.x * v_weights.g);
 	float explored = v_cell0.y * v_weights.r + v_cell1.y * v_weights.g;

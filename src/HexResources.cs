@@ -54,7 +54,7 @@ public static class HexResources
     private static bool Lowland(HexCell c) => Land(c) && !IsMountain(c);
     private static bool Grass(HexCell c) => Land(c) && c.TerrainTypeIndex == 1;
     private static bool Sand(HexCell c) => Land(c) && c.TerrainTypeIndex == 0;
-    private static bool Swamp(HexCell c) => Land(c) && c.TerrainTypeIndex == 2;
+    private static bool Swamp(HexCell c) => c.TerrainTypeIndex == 2;
     private static bool Forest(HexCell c) => Grass(c) && c.PlantLevel >= 2;
     private static bool Hill(HexCell c) => Lowland(c) && c.Elevation >= c.WaterLevel + 2;
     private static bool NearMountain(HexCell c) => Lowland(c) && Any(c, IsMountain);
@@ -87,7 +87,7 @@ public static class HexResources
     public static readonly ResourceType[] Types =
     {
         new("Зерно", F, C, Srgb(0.95f, 0.82f, 0.25f), 3, 5, (c, t, m) => Grass(c) && c.PlantLevel <= 1 && !NearMountain(c) && t >= Cold, true, Produced: true),
-        new("Риба", F, C, Srgb(0.55f, 0.85f, 1.00f), 2, 4, (c, t, m) => c.IsUnderwater, true, Coverage: FishCoverage),
+        new("Риба", F, C, Srgb(0.55f, 0.85f, 1.00f), 2, 4, (c, t, m) => c.IsUnderwater && !c.IsSwamp, true, Coverage: FishCoverage),
         new("Худоба", F, C, Srgb(0.95f, 0.95f, 0.90f), 2, 4, (c, t, m) => Grass(c) && c.PlantLevel <= 1, true, Produced: true),
         new("Дичина", F, C, Srgb(0.60f, 0.38f, 0.20f), 2, 4, (c, t, m) => Forest(c), true, Coverage: GameCoverage),
         new("Сіль", F, N, Srgb(0.85f, 0.85f, 0.95f), 1, 2, (c, t, m) => Sand(c)),

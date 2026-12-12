@@ -18,7 +18,7 @@ public sealed class EditorPanel
     private static readonly string[] TerrainNames = { "Sand", "Grass", "Swamp", "Stone", "Snow", "None" };
     private static readonly Color[] TerrainColors =
     {
-        new(217, 199, 128, 255), new(82, 153, 77, 255), new(128, 97, 66, 255),
+        new(217, 199, 128, 255), new(82, 153, 77, 255), new(172, 194, 110, 255),
         new(140, 140, 148, 255), new(230, 235, 245, 255),
     };
     private static readonly string[] Modes = { "—", "Yes", "No" };
@@ -84,6 +84,14 @@ public sealed class EditorPanel
             {
                 _terrain = index;
                 _editor.SetTerrainTypeIndex(index);
+                if (index == 2 && _applyElevation && _applyWater && _water <= _elevation)
+                {
+                    // Start the swamp brush flooded; both sliders stay editable.
+                    _elevation = Math.Min(_elevation, 5);
+                    _water = _elevation + 1;
+                    _editor.SetElevation(_elevation);
+                    _editor.SetWaterLevel(_water);
+                }
             }
         }
         y += 60;

@@ -47,7 +47,8 @@ deterministic: animation runs on the frame count, not the clock, and the
 pointer is ignored (no hover outline), so two runs of one command give the
 same pixels and `magick compare -metric AE` between before and after counts
 only real changes. On the default map, `--focus 27,16` frames a river mouth
-into the sea and `--focus 61,7` a lake with one. `shots/` is
+into the sea, `--focus 61,7` a lake with one, and `--edit --focus 66,13
+--zoom 0.88` a swamp. `shots/` is
 git-ignored. `--shot` opens a real window, so it needs a display. Frames are
 capped at 60 FPS (`SetTargetFPS`), with vsync off.
 
@@ -155,8 +156,10 @@ log` on `src/HexMapGenerator.cs` shows the pattern.
     NuGet. Keep this out of the single-threaded first draw.
 - `HexMapGenerator.cs`: procedural worldgen. Covers elevation, biomes,
   rivers, and mountain ranges (`CreateMountainRanges`, `PaintRidge`,
-  `BuildMountainSectors`), plus small swamp patches (`CreateSwamps`, the mud
-  terrain, on its own random stream).
+  `BuildMountainSectors`), plus small swamp pools (`CreateSwamps`, on its
+  own random stream). After `NormalizeSeabed`, sink wet grassland by one
+  step, clear of existing water and river channels. Flooded mud (terrain 2)
+  is `HexCell.IsSwamp`: peat, no fish. Dry mud in old saves stays dry.
 - `HexTerritory.cs`: faction territory. Each cell has an `Owner` (0 means no
   one, at most `MaxFactions`). The generator's `CreateTerritories` founds 3
   capitals on a default-size map, scaled with area: a house (special feature
@@ -287,8 +290,10 @@ log` on `src/HexMapGenerator.cs` shows the pattern.
    The four water shaders meet along shared mesh edges. Any shading
    difference between them shows as a seam, so shared maths lives in
    `water.glsl`, and so do the standing water's constants (`WaterMaterial`,
-   read through `StandingWater()`; the river crossfades its own into them
-   towards the mouth). `StandingWater()` picks the calmer, greener `LAKE`
+   read through `StandingWater`; the river crossfades its own into them
+   towards the mouth). `SWAMP` takes priority over height: `hex.vs` blends
+   the mud mask between water cells and keeps it up to the bank. Duckweed
+   drifts in world space across open water and shore. Otherwise, use `LAKE`
    where the surface stands a water level above `HexGrid.SeaSurfaceY` (the
    most common water level); a lake at sea level shades as sea. The river
    calls it too, so a reach upstream of a sea mouth, already above sea

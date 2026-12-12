@@ -323,6 +323,10 @@ public sealed class Hud
     /// <summary>The mockup's terrain name and colour for a cell.</summary>
     private static (string Name, Color Color) Terrain(HexCell cell)
     {
+        if (cell.IsSwamp)
+        {
+            return ("Болото", C("#556c42"));
+        }
         if (cell.IsUnderwater)
         {
             return cell.WaterLevel - cell.Elevation > 1 ? ("Глибоке море", C("#1d5672")) : ("Мілководдя", C("#2b7a92"));
@@ -331,7 +335,7 @@ public sealed class Hud
         {
             0 => ("Пустеля", C("#cfb877")),
             1 => cell.PlantLevel >= 2 ? ("Ліс", C("#4a8a3e")) : ("Луки", C("#64a04a")),
-            2 => ("Болото", C("#6e6d3d")),
+            2 => ("Заболочена земля", C("#6e6d3d")),
             3 => ("Гори", C("#8d8f94")),
             _ => ("Сніжні вершини", C("#e3e5e9")),
         };

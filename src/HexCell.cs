@@ -326,6 +326,9 @@ public class HexCell
 
     public bool IsUnderwater => _waterLevel > _elevation;
 
+    // Older maps can have dry mud. Only a flooded mud bed is swamp water.
+    public bool IsSwamp => IsUnderwater && TerrainTypeIndex == 2;
+
     public float WaterSurfaceY =>
         (_waterLevel + HexMetrics.WaterElevationOffset) * HexMetrics.ElevationStep;
 

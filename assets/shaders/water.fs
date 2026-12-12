@@ -5,7 +5,7 @@
 //   - Crisp, aerated white seafoam
 
 void main() {
-	WaterMaterial m = StandingWater();
+	WaterMaterial m = StandingWater(v_swamp);
 	vec2 screen_uv = ScreenUV();
 	float visibility = mix(0.25, 1.0, dot(vec3(v_cell0.x, v_cell1.x, v_cell2.x), v_weights));
 	float explored = dot(vec3(v_cell0.y, v_cell1.y, v_cell2.y), v_weights);

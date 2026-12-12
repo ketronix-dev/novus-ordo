@@ -42,7 +42,9 @@ const float FACET_SIZE = 0.7;
 const float FACET_RELIEF = 0.16;
 
 void main() {
-	WaterMaterial sea = StandingWater();
+	// Either cell can own the mouth quad. A dry mud channel is still a river.
+	bool mud = round(v_cell0.w) == 2.0 || round(v_cell1.w) == 2.0;
+	WaterMaterial sea = StandingWater(mud ? v_uv2.y : 0.0);
 	vec2 screen_uv = ScreenUV();
 	float visibility = mix(0.25, 1.0, v_cell0.x * v_weights.r + v_cell1.x * v_weights.g);
 	float explored = v_cell0.y * v_weights.r + v_cell1.y * v_weights.g;

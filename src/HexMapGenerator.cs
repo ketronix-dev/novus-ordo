@@ -346,8 +346,6 @@ public sealed class HexMapGenerator
         CreateMountainRanges();
         CapMountains();
         RestrictSnowPeaks();
-        // Before FlattenToBiomes, which sinks them to the swamp's low plateau.
-        CreateSwamps();
         FlattenToBiomes();
         SmoothElevations();
         CreateRivers();
@@ -374,6 +372,7 @@ public sealed class HexMapGenerator
         CarveRiverValleys();
         ClearPlantsAlongRivers();
         NormalizeSeabed();
+        CreateSwamps(); // After river routing and the pass that paints submerged beds sand.
         CreateResources();
         CreateTerritories(); // after resources: a capital only takes a bare or building-resource cell
 
@@ -549,17 +548,31 @@ public sealed class HexMapGenerator
     public int SwampSizeMax = 6;
 
     /// <summary>
-    /// Scatter small swamp patches (the mud terrain) over wet, not-cold
-    /// grassland: a seed cell, then a few random neighbours. Draws from its own
-    /// random stream, so adding swamps leaves the rest of a seed's map (hills,
-    /// rivers, lakes) exactly as it was.
+    /// Sink small patches of wet, warm grassland by one step. The water mesh
+    /// bridges adjacent cells at one height, so keep a level basin and a bank
+    /// between it and lower ground. Leave existing rivers and lakes alone.
     /// </summary>
     private void CreateSwamps()
     {
         var rng = new Rng { Seed = (ulong)Seed ^ 0x5A3Bul };
-        bool Wet(int i, HexCell cell) =>
-            cell != null && !cell.IsUnderwater && cell.TerrainTypeIndex == 1 &&
-            _climate[i].Moisture >= MoistureBands[1] && DetermineTemperature(cell) >= TemperatureBands[0];
+        int level = WaterLevel + BiomeBaseStep(1);
+        bool CanFlood(HexCell cell)
+        {
+            if (cell.TerrainTypeIndex != 1 || cell.Elevation != level || cell.IsUnderwater || cell.HasRiver ||
+                _climate[cell.Index].Moisture < MoistureBands[1] || DetermineTemperature(cell) < TemperatureBands[0])
+            {
+                return false;
+            }
+            for (var d = HexDirection.NE; d <= HexDirection.NW; d++)
+            {
+                HexCell n = cell.GetNeighbor(d);
+                if (n == null || n.ViewElevation < level || (n.IsUnderwater && !n.IsSwamp))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
 
         var candidates = new List<HexCell>();
         int land = 0;
@@ -567,7 +580,7 @@ public sealed class HexMapGenerator
         {
             HexCell cell = Grid.GetCellByIndex(i);
             land += cell.IsUnderwater ? 0 : 1;
-            if (Wet(i, cell))
+            if (CanFlood(cell))
             {
                 candidates.Add(cell);
             }
@@ -580,7 +593,7 @@ public sealed class HexMapGenerator
             HexCell seed = candidates[pick];
             candidates[pick] = candidates[^1];
             candidates.RemoveAt(candidates.Count - 1);
-            if (seed.TerrainTypeIndex != 1)
+            if (seed.IsSwamp)
             {
                 continue; // already swallowed by an earlier patch
             }
@@ -594,11 +607,17 @@ public sealed class HexMapGenerator
                 frontier[f] = frontier[^1];
                 frontier.RemoveAt(frontier.Count - 1);
                 cell.TerrainTypeIndex = 2;
-                cell.PlantLevel = 1;
+                cell.PlantLevel = 0;
+                cell.IsHill = false;
+                cell.WaterLevel = level;
+                cell.Elevation = level - 1;
+                System.Diagnostics.Debug.Assert(cell.IsSwamp && !cell.HasRiver);
                 for (var d = HexDirection.NE; d <= HexDirection.NW; d++)
                 {
                     HexCell next = cell.GetNeighbor(d);
-                    if (next != null && next.TerrainTypeIndex == 1 && Wet(next.Index, next))
+                    System.Diagnostics.Debug.Assert(next != null && (next.IsUnderwater
+                        ? next.WaterLevel == level : next.Elevation >= level));
+                    if (CanFlood(next) && !frontier.Contains(next))
                     {
                         frontier.Add(next);
                     }

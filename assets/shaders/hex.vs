@@ -21,6 +21,7 @@ out vec4 v_cell1;
 out vec4 v_cell2;
 out float v_viewDepth;
 out vec4 v_resource; // resource view: the three cells' values, blended by weight
+out float v_swamp;
 
 void main() {
 	vec3 world = a_position + u_offset;
@@ -32,6 +33,10 @@ void main() {
 	v_cell0 = hex_get_cell_data(a_cellIndices.x);
 	v_cell1 = hex_get_cell_data(a_cellIndices.y);
 	v_cell2 = hex_get_cell_data(a_cellIndices.z);
+	// In standing water, terrain 2 is a mud bed. Dry shore vertices (uv.y = 1)
+	// inherit the water cell's material, not the biome on the bank.
+	vec3 mud = vec3(equal(round(vec3(v_cell0.w, v_cell1.w, v_cell2.w)), vec3(2.0)));
+	v_swamp = a_uv.y == 1.0 ? mud.x : dot(mud, a_cellWeights);
 	// Blended here: a triangle's three vertices share their cell indices, so this
 	// interpolates exactly like blending per fragment by v_weights.
 	v_resource = hex_get_resource(a_cellIndices.x) * a_cellWeights.x
