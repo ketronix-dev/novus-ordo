@@ -12,6 +12,7 @@
 in vec3 v_worldPos;
 in vec3 v_normal;
 in vec3 v_weights;
+in float v_bank;
 in vec2 v_uv;
 in vec2 v_uv2;
 in vec4 v_cell0;
@@ -115,6 +116,15 @@ float LakeFactor() {
 // Distance from land (HexGrid.OffshoreData, world units), and the rect it covers.
 uniform sampler2D u_offshore;
 uniform vec4 u_offshoreRect;
+
+// Signed distance to the nearest lake outline (LakeShapes; negative inside,
+// 64 far from any lake). A lake's water is a flat lattice clipped to it here,
+// so the shore is smooth whatever the mesh under it.
+uniform sampler2D u_lakeField;
+uniform vec4 u_lakeRect;
+float LakeShore(vec2 xz) {
+	return texture(u_lakeField, (xz - u_lakeRect.xy) / u_lakeRect.zw).r;
+}
 
 // 0 along the coast, 1 on the open sea from about three cells out; 0 on lakes.
 // Read by world position, so every water mesh agrees on a shared edge.

@@ -71,6 +71,8 @@ public sealed unsafe class Renderer : IDisposable
     private uint _offshore;
     private int _offshoreVersion = -1;
     private Vector4 _offshoreRect;
+    private uint _lakeField;
+    private int _lakeVersion = -1;
     public static readonly string[] TimedPasses = { "terrain", "features", "roads", "copy", "water", "borders", "overlay", "tonemap", "fxaa", "ui" };
     public const int UiPass = 9;
 
@@ -340,6 +342,7 @@ public sealed unsafe class Renderer : IDisposable
     {
         _seaSurfaceY = grid.SeaSurfaceY;
         UploadOffshore(grid);
+        UploadLakeField();
         int width = Raylib.GetRenderWidth(), height = Raylib.GetRenderHeight();
         if (width <= 0 || height <= 0)
         {
@@ -586,6 +589,28 @@ public sealed unsafe class Renderer : IDisposable
         _offshoreRect = grid.OffshoreRect;
     }
 
+    /// <summary>Re-upload the lake outlines' distance field (LakeShapes) after it was rebuilt.</summary>
+    private void UploadLakeField()
+    {
+        if (LakeShapes.Version == _lakeVersion || LakeShapes.GpuData.Length == 0)
+        {
+            return;
+        }
+        _lakeVersion = LakeShapes.Version;
+        if (_lakeField != 0)
+        {
+            Rlgl.UnloadTexture(_lakeField);
+        }
+        fixed (Half* p = LakeShapes.GpuData)
+        {
+            _lakeField = Rlgl.LoadTexture(p, LakeShapes.Width, LakeShapes.Height, PixelFormat.UncompressedR16, 1);
+        }
+        Rlgl.TextureParameters(_lakeField, GlMinFilter, GlLinear);
+        Rlgl.TextureParameters(_lakeField, GlMagFilter, GlLinear);
+        Rlgl.TextureParameters(_lakeField, GlTextureWrapS, HexMetrics.Wrapping ? GlRepeat : GlClampToEdge);
+        Rlgl.TextureParameters(_lakeField, GlTextureWrapT, GlClampToEdge);
+    }
+
     private void DrawWater(ShaderProgram program, List<HexGridChunk> chunks, Func<HexGridChunk, HexMesh> mesh)
     {
         program.Use();
@@ -602,6 +627,8 @@ public sealed unsafe class Renderer : IDisposable
         program.Set("u_seaSurfaceY", _seaSurfaceY);
         program.Texture("u_offshore", _offshore);
         program.Set("u_offshoreRect", _offshoreRect);
+        program.Texture("u_lakeField", _lakeField);
+        program.Set("u_lakeRect", LakeShapes.Rect);
         foreach (HexGridChunk chunk in chunks)
         {
             program.Set("u_offset", new Vector3(chunk.OffsetX, 0f, 0f));
@@ -677,7 +704,7 @@ public sealed unsafe class Renderer : IDisposable
     {
         ReleaseTargets();
         _bakeMaps.Dispose();
-        foreach (uint tex in new[] { _terrain0, _terrain1, _noise, _waveSlopeA, _waveSlopeB, _gridCoordinates, _detailSlope, _cellData, _resourceData, _offshore })
+        foreach (uint tex in new[] { _terrain0, _terrain1, _noise, _waveSlopeA, _waveSlopeB, _gridCoordinates, _detailSlope, _cellData, _resourceData, _offshore, _lakeField })
         {
             if (tex != 0)
             {

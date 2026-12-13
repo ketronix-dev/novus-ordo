@@ -347,6 +347,11 @@ public sealed class HexGrid
             float width = HexMetrics.WrapSize * HexMetrics.InnerDiameter;
             y = GroundHeightLocal(p.X + width, p.Z) ?? GroundHeightLocal(p.X - width, p.Z);
         }
+        // Over a lake, the water surface: territory borders run across it.
+        if (y is float ground && LakeShapes.Sample(p.X, p.Z, out float surface, out _) < 0f)
+        {
+            return MathF.Max(ground, surface);
+        }
         return y;
     }
 
@@ -720,6 +725,7 @@ public sealed class HexGrid
             HexMetrics.InitializeNoise();
             FitSwampsToBanks();
             HexMetrics.EnsureMountainField();
+            LakeShapes.Build(this);
             System.Threading.Tasks.Parallel.ForEach(_chunks, chunk => chunk.Update());
             MeshVersion++;
             StitchTerrainSeams();

@@ -170,6 +170,25 @@ log` on `src/HexMapGenerator.cs` shows the pattern.
   triangulation, once per connected pool, using the lowest sampled bank.
   Flooded mud (terrain 2) is `HexCell.IsSwamp`: peat, no fish. Dry mud in
   old saves stays dry.
+- `LakeShapes.cs`: lake shorelines that ignore the hex grid. Lakes stay
+  per-cell water in the data (`HexCell.IsLake`, set on every
+  `HexGrid.Update`: same-level non-swamp water that never reaches the rim);
+  only the drawing follows a world-space signed-distance field (texel
+  InnerDiameter/16), built before triangulation: discs on the lake cells
+  joined by bands, bent by two scales of noise, with a channel to each river
+  mouth. `HexMesh.Place` and `Midpoint` pass ground meshes through
+  `LakeShapes.Apply` (a pure function of position): inside the outline the
+  ground sinks under the surface, outside it slopes up to the bank, fading
+  out between 4 and 10 units above the surface so mountains keep their
+  shape. Keep its height gradient below ~3 per unit or `--check` finds
+  cracks (copies of one vertex differ by ~3e-4 in X/Z). A lake's water is one
+  flat lattice (`AddSurface`, InnerDiameter/8 squares) instead of the hex
+  water, shore and estuary meshes; `LakeShore()` in `water.glsl` clips it to
+  the outline per pixel, and `river.fs` hides the stretch of a river under a
+  lake. Territory borders run over the water (`HexGrid.GroundHeight`), and
+  no props stand within 2.5 units of the outline. The generator's
+  `GrowLakes` makes every lake 3-4 cells and lowers its banks to the water
+  level.
 - `HexTerritory.cs`: faction territory. Each cell has an `Owner` (0 means no
   one, at most `MaxFactions`). The generator's `CreateTerritories` founds 3
   capitals on a default-size map, scaled with area: a house (special feature

@@ -32,6 +32,10 @@ const float WAVE_STRENGTH = 0.22;
 const float CAUSTIC_STRENGTH = 0.2;
 
 void main() {
+	// The stretch of a river under a lake's surface.
+	if (LakeShore(v_worldPos.xz) < -0.6) {
+		discard;
+	}
 	// Either cell can own the mouth quad. A dry mud channel is still a river.
 	bool mud = round(v_cell0.w) == 2.0 || round(v_cell1.w) == 2.0;
 	WaterMaterial sea = StandingWater(mud ? v_uv2.y : 0.0);

@@ -640,6 +640,10 @@ public sealed class HexMesh
         {
             p.Y += HexMetrics.MountainRise(p);
         }
+        if (ApplyGroundRelief)
+        {
+            p.Y = LakeShapes.Apply(p);
+        }
         return p;
     }
 
@@ -941,6 +945,8 @@ public sealed class HexMesh
         // Capped so a near-vertical normal can't throw the vertex off the slope.
         float limit = 0.25f * MathF.Sqrt((p.P.X - q.P.X) * (p.P.X - q.P.X) + (p.P.Z - q.P.Z) * (p.P.Z - q.P.Z));
         m.Y += Math.Clamp(((onP + onQ) * 0.5f - m.Y) * CurveBow, -limit, limit);
+        // The bow can lift a point near a lake back over the water; reshape it like its ends.
+        m.Y = LakeShapes.Apply(m);
         Vector3 n = p.N + q.N;
         var w = new ColorF(
             (p.W.R + q.W.R) * 0.5f, (p.W.G + q.W.G) * 0.5f, (p.W.B + q.W.B) * 0.5f, (p.W.A + q.W.A) * 0.5f);

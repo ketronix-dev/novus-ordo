@@ -176,6 +176,8 @@ public sealed class HexGridChunk
             Triangulate(d, cell);
         }
 
+        LakeShapes.AddSurface(cell, _water);
+
         // Nothing stands on a mountain. Beyond being what a bare rock summit
         // should look like, features are placed at the cell's own elevation
         // while the peak above them is raised by MountainRise, so anything left
@@ -235,7 +237,8 @@ public sealed class HexGridChunk
             TriangulateConnection(direction, cell, e);
         }
 
-        if (cell.IsUnderwater)
+        // A lake's water is one lattice clipped to its outline (LakeShapes), not per-hex fans.
+        if (cell.IsUnderwater && !cell.IsLake)
         {
             TriangulateWater(direction, cell, center);
         }

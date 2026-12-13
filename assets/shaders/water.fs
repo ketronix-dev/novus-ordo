@@ -5,6 +5,10 @@
 //   - Crisp, aerated white seafoam
 
 void main() {
+	// Lake lattice (weight alpha 0) beyond its outline.
+	if (v_bank < 0.5 && LakeShore(v_worldPos.xz) > 0.0) {
+		discard;
+	}
 	WaterMaterial m = StandingWater(v_swamp);
 	vec2 screen_uv = ScreenUV();
 	float visibility = mix(0.25, 1.0, dot(vec3(v_cell0.x, v_cell1.x, v_cell2.x), v_weights));

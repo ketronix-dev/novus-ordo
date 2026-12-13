@@ -332,6 +332,9 @@ public class HexCell
     // Older maps can have dry mud. Only a flooded mud bed is swamp water.
     public bool IsSwamp => IsUnderwater && TerrainTypeIndex == 2;
 
+    /// <summary>Water of an inland lake, not the sea or a swamp. Set by <see cref="LakeShapes.Build"/>.</summary>
+    public bool IsLake { get; internal set; }
+
     private float _swampLift;
 
     internal float BaseWaterSurfaceY =>

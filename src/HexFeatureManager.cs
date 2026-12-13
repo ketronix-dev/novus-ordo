@@ -127,6 +127,10 @@ public sealed class HexFeatureManager
 
         Vector3 size = mesh.Value;
         Vector3 p = HexMetrics.Perturb(position);
+        if (LakeShapes.Sample(p.X, p.Z, out _, out _) < 2.5f)
+        {
+            return; // in a lake, or on the bank sloping into one
+        }
         p.Y += size.Y * 0.5f; // origin at bottom
         (Vector3 right, Vector3 back) = YawAxes(360f * hash.E);
         AddBox(p, size, right, back, material);
