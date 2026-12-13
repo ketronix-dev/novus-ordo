@@ -73,7 +73,7 @@ public sealed class HexFeatureManager
 
     public void AddFeature(HexCell cell, Vector3 position)
     {
-        if (cell.IsSpecial)
+        if (cell.IsSpecial || cell.HasFarmBuilding)
         {
             return;
         }

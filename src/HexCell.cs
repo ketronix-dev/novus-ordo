@@ -94,6 +94,8 @@ public class HexCell
 
     /// <summary>The chunk this cell belongs to; refreshes route through it.</summary>
     public HexGridChunk Chunk;
+    /// <summary>Runtime building occupies this cell; not part of the saved map.</summary>
+    public bool HasFarmBuilding { get; internal set; }
 
     private readonly HexCell[] _neighbors = new HexCell[6];
 

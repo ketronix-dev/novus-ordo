@@ -36,6 +36,7 @@ public sealed unsafe class Renderer : IDisposable
     private static readonly ColorF UnitColor = new(0f, 0f, 1f);
 
     private readonly ShaderProgram _terrain, _road, _water, _estuary, _river, _lit;
+    private readonly FarmModels _farms = new();
     private readonly ShaderProgram _sceneCopy, _tonemap, _overlay, _fxaa;
     private readonly ShaderProgram[] _sceneShaders;
 
@@ -337,8 +338,9 @@ public sealed unsafe class Renderer : IDisposable
     }
 
     /// <summary>Render the map into the window. Call between BeginDrawing and the 2D UI.</summary>
-    public void Render(HexGrid grid, HexMapCamera camera, float time)
+    public void Render(HexGrid grid, HexMapCamera camera, float time, Economy economy = null)
     {
+        _farms.Update(grid, economy);
         _seaSurfaceY = grid.SeaSurfaceY;
         UploadOffshore(grid);
         UploadLakeField();
@@ -350,7 +352,7 @@ public sealed unsafe class Renderer : IDisposable
         Rlgl.DrawRenderBatchActive();
         if (Shadows)
         {
-            _bakeMaps.Update(grid, LightDirection);
+            _bakeMaps.Update(grid, LightDirection, _farms);
         }
         EnsureTargets(width, height);
         UploadCellData(grid.CellShaderData);
@@ -428,6 +430,7 @@ public sealed unsafe class Renderer : IDisposable
         _lit.Texture("u_cellData", _cellData);
         _lit.Texture("u_gridCoordinates", _gridCoordinates);
         _lit.Set("u_model", Matrix4x4.Identity);
+        _lit.Set("u_buildRise", 0f);
         _lit.Set("u_fog", 1);
         _bakeMaps.Bind(_lit, Shadows);
         foreach (HexGridChunk chunk in visible)
@@ -435,6 +438,7 @@ public sealed unsafe class Renderer : IDisposable
             _lit.Set("u_offset", new Vector3(chunk.OffsetX, 0f, 0f));
             chunk.Features.Mesh.Draw();
         }
+        _farms.Draw(grid, _lit, true);
         Rlgl.EnableBackfaceCulling();
         _lit.Set("u_fog", 0);
         _lit.Set("u_offset", Vector3.Zero);
@@ -701,6 +705,7 @@ public sealed unsafe class Renderer : IDisposable
 
     public void Dispose()
     {
+        _farms.Dispose();
         ReleaseTargets();
         _bakeMaps.Dispose();
         foreach (uint tex in new[] { _terrain0, _terrain1, _noise, _waveSlopeA, _waveSlopeB, _gridCoordinates, _detailSlope, _cellData, _resourceData, _offshore, _lakeField })

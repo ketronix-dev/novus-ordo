@@ -350,7 +350,7 @@ public sealed class Hud
     {
         foreach ((int cell, int b) in _economy.Built)
         {
-            Marker(camera, cell, b, 1f);
+            if (b != Economy.Farm) Marker(camera, cell, b, 1f);
         }
         foreach (Construction c in _economy.Queue)
         {
@@ -361,7 +361,7 @@ public sealed class Hud
     private void Marker(HexMapCamera camera, int cellIndex, int building, float progress)
     {
         HexCell cell = _grid.GetCellByIndex(cellIndex);
-        Vector3 p = cell.Position + new Vector3(cell.Chunk?.OffsetX ?? 0f, 3f, 0f);
+        Vector3 p = cell.Position + new Vector3(cell.Chunk?.OffsetX ?? 0f, building == Economy.Farm ? 8f : 3f, 0f);
         if (!camera.WorldToScreen(p, out Vector2 s, out float ppu))
         {
             return;

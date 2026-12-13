@@ -87,6 +87,7 @@ public sealed class Economy
         new("Дорога", Categories[2], "stone-path", 40, new[] { (Stone, 10) }, 1, Array.Empty<(int, int)>(), Income: 5),
         new("Склад", Categories[2], "warehouse", 200, new[] { (Wood, 40) }, 4, Array.Empty<(int, int)>(), Income: 15),
     };
+    public static readonly int Farm = Array.FindIndex(Buildings, b => b.Name == "Ферма");
 
     public double Money;
     public readonly float[] Stock = new float[HexResources.Types.Length];
@@ -109,6 +110,27 @@ public sealed class Economy
     /// <summary>Start over on a fresh map.</summary>
     public void Reset(HexGrid grid)
     {
+        if (_grid != null)
+        {
+            foreach ((int index, int building) in Built)
+            {
+                if (building == Farm && index < _grid.CellCountXValue * _grid.CellCountZValue)
+                {
+                    HexCell old = _grid.GetCellByIndex(index);
+                    old.HasFarmBuilding = false;
+                    old.Chunk?.Refresh();
+                }
+            }
+            foreach (Construction construction in Queue)
+            {
+                if (construction.Building == Farm && construction.Cell < _grid.CellCountXValue * _grid.CellCountZValue)
+                {
+                    HexCell cell = _grid.GetCellByIndex(construction.Cell);
+                    cell.HasFarmBuilding = false;
+                    cell.Chunk?.Refresh();
+                }
+            }
+        }
         _grid = grid;
         Money = 1250;
         Array.Clear(Stock);
@@ -222,6 +244,31 @@ public sealed class Economy
         {
             return "Лише на луках";
         }
+        if (building == Farm && (cell.HasRiver || cell.HasRoads))
+        {
+            return "Фермі потрібен гекс без річки та дороги";
+        }
+        if (building == Farm)
+        {
+            float low = float.MaxValue, high = float.MinValue;
+            for (int x = -6; x <= 6; x += 2)
+            {
+                for (int z = -5; z <= 5; z += 2)
+                {
+                    Vector3 p = cell.Position + new Vector3(x, 0f, z);
+                    HexCell under = _grid.GetCell(p);
+                    float? ground = _grid.GroundHeight(p);
+                    if (under == null || under.IsUnderwater || ground == null ||
+                        LakeShapes.Sample(p.X, p.Z, out _, out _) < 1f)
+                    {
+                        return "Фермі потрібен сухий берег";
+                    }
+                    low = MathF.Min(low, ground.Value);
+                    high = MathF.Max(high, ground.Value);
+                }
+            }
+            if (high - low > 4f) return "Схил надто крутий для ферми";
+        }
         if (Money < b.Money)
         {
             return $"Бракує {Math.Floor(b.Money - Money + 1):0} крон";
@@ -249,6 +296,11 @@ public sealed class Economy
             Stock[t] -= n;
         }
         Queue.Add(new Construction { Cell = cell.Index, Building = building });
+        if (building == Farm)
+        {
+            cell.HasFarmBuilding = true;
+            cell.Chunk?.Refresh();
+        }
         Notify(b.Name + ": будівництво почато.", new Color(240, 207, 122, 255));
         return true;
     }
@@ -264,6 +316,12 @@ public sealed class Economy
             Stock[t] += n;
         }
         Queue.RemoveAt(index);
+        if (c.Building == Farm)
+        {
+            HexCell cell = _grid.GetCellByIndex(c.Cell);
+            cell.HasFarmBuilding = false;
+            cell.Chunk?.Refresh();
+        }
         Notify(b.Name + ": скасовано, витрати повернуто.", new Color(182, 168, 138, 255));
     }
 

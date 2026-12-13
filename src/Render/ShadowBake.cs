@@ -26,6 +26,7 @@ public sealed unsafe class ShadowBake : IDisposable
     private readonly ShaderProgram _bake = new("bake.vs", "bake.fs");
     private Target _sun, _top;
     private int _version = -1;
+    private int _farmVersion = -1;
     private Vector4 _rect;
     private Vector2 _y, _slope;
     private bool _wrapping;
@@ -37,13 +38,14 @@ public sealed unsafe class ShadowBake : IDisposable
     }
 
     /// <summary>Re-bake if the meshes changed since the last bake. Leaves the default framebuffer bound.</summary>
-    public void Update(HexGrid grid, Vector3 lightDir)
+    public void Update(HexGrid grid, Vector3 lightDir, FarmModels farms)
     {
-        if (grid.MeshVersion == _version)
+        if (grid.MeshVersion == _version && farms.Version == _farmVersion)
         {
             return;
         }
         _version = grid.MeshVersion;
+        _farmVersion = farms.Version;
         _slope = new Vector2(lightDir.X / lightDir.Y, lightDir.Z / lightDir.Y);
 
         float yMin = float.MaxValue, yMax = float.MinValue;
@@ -92,8 +94,8 @@ public sealed unsafe class ShadowBake : IDisposable
         _bake.Use();
         _bake.Set("u_bakeRect", _rect);
         _bake.Set("u_bakeY", _y);
-        Draw(grid, _sun, _slope, mapWidth);
-        Draw(grid, _top, Vector2.Zero, mapWidth);
+        Draw(grid, _sun, _slope, mapWidth, farms);
+        Draw(grid, _top, Vector2.Zero, mapWidth, farms);
         Rlgl.DisableFramebuffer();
         int mips = 1;
         Rlgl.GenTextureMipmaps(_top.Color, _top.Width, _top.Height, PixelFormat.UncompressedR16, &mips);
@@ -101,7 +103,7 @@ public sealed unsafe class ShadowBake : IDisposable
         Rlgl.TextureParameters(_sun.Color, GlWrapS, _wrapping ? GlRepeat : GlClampToEdge);
     }
 
-    private void Draw(HexGrid grid, Target target, Vector2 slope, float mapWidth)
+    private void Draw(HexGrid grid, Target target, Vector2 slope, float mapWidth, FarmModels farms)
     {
         Rlgl.EnableFramebuffer(target.Fbo);
         Rlgl.Viewport(0, 0, target.Width, target.Height);
@@ -117,6 +119,7 @@ public sealed unsafe class ShadowBake : IDisposable
                 chunk.Terrain.Draw();
                 chunk.Features.Mesh.Draw();
             }
+            farms.DrawBake();
         }
     }
 

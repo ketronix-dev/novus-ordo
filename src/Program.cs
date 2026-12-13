@@ -199,7 +199,7 @@ public static class Game
             bench?.Lap("update");
             Raylib.BeginDrawing();
             // A shot animates by frame, not wall clock, so the same command draws the same image.
-            renderer.Render(grid, camera, options.ShotPath != null ? frame / 60f : (float)(Raylib.GetTime() % 3600.0));
+            renderer.Render(grid, camera, options.ShotPath != null ? frame / 60f : (float)(Raylib.GetTime() % 3600.0), fly ? economy : null);
             bench?.Lap("render");
             renderer.Timer?.Begin(Renderer.UiPass);
             DrawLabels(grid, camera);

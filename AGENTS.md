@@ -246,6 +246,16 @@ log` on `src/HexMapGenerator.cs` shows the pattern.
   fading notices. The player is faction 1 (blue, as in the mockup; every map has it); a building needs a hex of its
   territory (and a resource or grassland for most kinds). Costs and yields
   are placeholders from the UI mockup; none of it is saved with the map.
+- `Render/FarmModels.cs`: completed economy farms use the Blender asset in
+  `assets/models/`. `create_farm.py` generates the editable blend, GLB, preview
+  and per-part JSON used by the renderer. Buildings sit level on sampled
+  terrain, foundations extend down, and fields follow terrain vertices.
+  Construction reveals four cached stages as queue progress advances; only
+  finished farms enter the static shadow bake. Farm placement rejects water,
+  rivers, roads and slopes over 4 units; the mesh
+  rebuilds when terrain changes and contributes to the baked shadows. Run
+  `dotnet run --project tools/FarmCheck` with a display to check construction,
+  a slope, the wrapping seam, terrain edits and reset.
 - `Render/`:
   - `Renderer` runs the frame pipeline.
   - `ShaderProgram` loads GLSL and handles uniforms.

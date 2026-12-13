@@ -9,6 +9,7 @@ layout(location = 4) in vec2 a_uv;
 
 uniform mat4 u_model;          // placement (identity for chunk meshes)
 uniform vec3 u_offset;         // wrap-column shift
+uniform float u_buildRise;    // construction stages rise from the ground
 uniform int u_fog;             // 0 = always visible (border, units)
 uniform sampler2D u_gridCoordinates;
 
@@ -21,6 +22,7 @@ out float v_explored;
 
 void main() {
 	vec3 world = (u_model * vec4(a_position, 1.0)).xyz + u_offset;
+	world.y += u_buildRise;
 	v_worldPos = world;
 	v_normal = mat3(u_model) * a_normal;
 	v_albedo = a_albedo;
