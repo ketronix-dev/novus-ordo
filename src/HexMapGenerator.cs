@@ -361,6 +361,7 @@ public sealed class HexMapGenerator
         // After the lake passes: draining a lake that a river ran through raises
         // its cells one at a time, and a link whose downstream cell rose first is
         // dropped as uphill, cutting the river in two.
+        GrowLakes(); // before JoinRiverEnds: draining a lake can cut a river through it
         JoinRiverEnds();
         CarveRiverValleys();
         ClearPlantsAlongRivers();
@@ -2421,6 +2422,140 @@ public sealed class HexMapGenerator
                 $"Rivers cover {totalBudget - riverBudget} of the {totalBudget} cells " +
                 $"RiverPercentage asked for; RiverOriginSpacing ({RiverOriginSpacing}) " +
                 "left too few legal sources. Lower it or lower RiverPercentage.");
+        }
+    }
+
+    /// <summary>Fewest cells a lake may have; smaller ones are grown, or drained if they cannot grow.</summary>
+    public int MinLakeCells = 3;
+
+    /// <summary>
+    /// Grow every lake smaller than <see cref="MinLakeCells"/> to 3-4 cells.
+    ///
+    /// A river stuck in a hollow pools into that one cell, and so does the
+    /// lake a river occasionally widens on its way, so every lake came out a
+    /// single hex: a round pond once the shore is smoothed. Each small lake
+    /// floods shore cells one at a time, always one touching the most cells
+    /// of the lake already, so it grows into a compact cluster rather than a
+    /// cross or a chain. A shore cell floods only when it stands exactly at
+    /// the water level (its bed then drops one step, no pit) and every
+    /// neighbour either belongs to this lake or stands at least that high, so
+    /// the water never meets the sea or a lake at another level and never
+    /// spills; mountains stay dry. A river through a flooded cell keeps
+    /// flowing: lowering a cell never makes its links run uphill. A lake with
+    /// no room to reach the minimum is drained. Own random stream, so the rest
+    /// of a seeded map stays as it was.
+    /// </summary>
+    private void GrowLakes()
+    {
+        var rng = new Rng { Seed = (ulong)Seed ^ 0x1A4Eul };
+        var lake = new List<HexCell>();
+        var shore = new List<HexCell>();
+        var seen = new bool[_cellCount];
+        for (int i = 0; i < _cellCount; i++)
+        {
+            HexCell start = Grid.GetCellByIndex(i);
+            if (seen[i] || !start.IsUnderwater)
+            {
+                continue;
+            }
+
+            int level = start.WaterLevel;
+            lake.Clear();
+            lake.Add(start);
+            seen[i] = true;
+            for (int head = 0; head < lake.Count; head++)
+            {
+                for (HexDirection d = HexDirection.NE; d <= HexDirection.NW; d++)
+                {
+                    HexCell n = lake[head].GetNeighbor(d);
+                    if (n != null && !seen[n.Index] && n.IsUnderwater && n.WaterLevel == level)
+                    {
+                        seen[n.Index] = true;
+                        lake.Add(n);
+                    }
+                }
+            }
+            if (lake.Count >= MinLakeCells)
+            {
+                continue; // the sea, or a lake big enough already
+            }
+
+            int target = MinLakeCells + rng.RandiRange(0, 1);
+            while (lake.Count < target)
+            {
+                shore.Clear();
+                int most = 0;
+                foreach (HexCell cell in lake)
+                {
+                    for (HexDirection d = HexDirection.NE; d <= HexDirection.NW; d++)
+                    {
+                        HexCell n = cell.GetNeighbor(d);
+                        if (n == null || shore.Contains(n) || !CanFlood(n, level))
+                        {
+                            continue;
+                        }
+                        int touching = 0;
+                        for (HexDirection e = HexDirection.NE; e <= HexDirection.NW; e++)
+                        {
+                            HexCell m = n.GetNeighbor(e);
+                            if (m != null && m.IsUnderwater && m.WaterLevel == level)
+                            {
+                                touching++;
+                            }
+                        }
+                        if (touching > most)
+                        {
+                            most = touching;
+                            shore.Clear();
+                        }
+                        if (touching == most)
+                        {
+                            shore.Add(n);
+                        }
+                    }
+                }
+                if (shore.Count == 0)
+                {
+                    break;
+                }
+
+                HexCell flooded = shore[rng.RandiRange(0, shore.Count - 1)];
+                flooded.WaterLevel = level;
+                flooded.Elevation = level - 1;
+                seen[flooded.Index] = true;
+                lake.Add(flooded);
+            }
+
+            if (lake.Count < MinLakeCells)
+            {
+                foreach (HexCell cell in lake)
+                {
+                    DrainCell(cell.Index);
+                }
+            }
+        }
+
+        static bool CanFlood(HexCell cell, int level)
+        {
+            if (cell.IsUnderwater || cell.Elevation != level ||
+                HexMetrics.IsMountainTerrain(cell.TerrainTypeIndex))
+            {
+                return false;
+            }
+            for (HexDirection d = HexDirection.NE; d <= HexDirection.NW; d++)
+            {
+                HexCell n = cell.GetNeighbor(d);
+                if (n == null)
+                {
+                    return false;
+                }
+                bool sameLake = n.IsUnderwater && n.WaterLevel == level;
+                if (!sameLake && (n.IsUnderwater || n.Elevation < level))
+                {
+                    return false;
+                }
+            }
+            return true;
         }
     }
 
