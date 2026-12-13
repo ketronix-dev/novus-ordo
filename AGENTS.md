@@ -1,7 +1,12 @@
 # AGENTS.md
 
 Hex-map strategy prototype in C# 14 / .NET 10 on **Raylib-cs 8.1.0**
-(raylib 6). No game engine: the app owns its loop, its renderer (custom VAOs and
+(raylib 6).
+
+**Setting: a post-apocalyptic game.** Survivors rebuild on the ruins of a
+modern world, so buildings, props and UI art should look like modern
+technology salvaged and cobbled together by hand (mismatched panels,
+rust, patches, things slightly off true), not historical or pristine. No game engine: the app owns its loop, its renderer (custom VAOs and
 framebuffers through `Rlgl`), and an immediate-mode UI drawn with raylib 2D.
 
 It began as a port of Catlike Coding's Unity "Hex Map" tutorial (27 stages).
@@ -253,10 +258,12 @@ log` on `src/HexMapGenerator.cs` shows the pattern.
   `assets/models/` (`blender -b --python assets/models/create_farm.py`
   regenerates the blend, GLB, preview and per-part JSON). A hex is
   kilometres across, so the farm is a strategy-game tile: a patchwork of
-  crop fields over the whole hex (rows of wheat, barley, greens, sprouts,
-  furrows; an orchard, a pasture with sheep), a miniature farmstead
-  (house, gambrel barn, silo, shed, haystacks, fence) and a track to the
-  hex edge. Each part's `group` is `ground` (every vertex follows the
+  crop fields over the whole hex (patchy rows of wheat, barley, greens,
+  sprouts, furrows; an orchard, a pasture with sheep, polytunnels, fields
+  gone to scrub), a miniature post-apocalyptic farmstead (shipping
+  container house with a lean-to, quonset hangar, solar panels, a wind
+  turbine on a lattice mast, raised water tank, dead tractor, scrap fence)
+  and a track to the hex edge. Each part's `group` is `ground` (every vertex follows the
   terrain), `prop` (rigid, on the ground under its origin) or a building
   name: all of a building's parts stand level on the highest ground under
   its footprint, and foundations extend down.

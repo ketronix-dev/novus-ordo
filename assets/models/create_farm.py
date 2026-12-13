@@ -2,7 +2,11 @@
 
 A hex is several kilometres across, so the farm reads like a strategy-game
 tile: a patchwork of fields over the whole hex, crops in rows, a miniature
-farmstead in the middle and a track out to the edge. Every object carries
+farmstead in the middle and a track out to the edge. The game is set after
+an apocalypse, so the farm is modern kit cobbled together from salvage:
+container house, quonset hangar, solar panels, a wind turbine on a
+home-made mast, polytunnels, a dead tractor, a scrap fence, fields gone
+patchy or wild. Every object carries
 custom properties the renderer reads from farm.json:
 - group: "ground" (each vertex follows the terrain), "prop" (rigid, set on
   the ground under its origin) or a building name (rigid, all its parts on
@@ -36,14 +40,21 @@ def material(name, color, roughness=0.85):
     return mat
 
 
-plaster = material("Lime plaster", (0.74, 0.66, 0.50))
-timber = material("Dark timber", (0.20, 0.11, 0.06))
-roof_red = material("Terracotta roof", (0.42, 0.11, 0.06))
-barn_red = material("Barn red", (0.46, 0.09, 0.05))
-barn_roof = material("Slate roof", (0.20, 0.19, 0.19), 0.6)
-trim = material("White trim", (0.80, 0.78, 0.72))
-stone = material("Field stone", (0.36, 0.33, 0.27))
-silo_metal = material("Silo", (0.52, 0.53, 0.50), 0.45)
+timber = material("Salvaged timber", (0.24, 0.15, 0.08))
+concrete = material("Cracked concrete", (0.42, 0.41, 0.38))
+galvanised = material("Galvanised steel", (0.50, 0.52, 0.52), 0.4)
+dark_steel = material("Dark steel", (0.09, 0.09, 0.09), 0.5)
+rust = material("Rust", (0.30, 0.12, 0.05), 0.8)
+rust_orange = material("Container orange", (0.50, 0.20, 0.07), 0.7)
+faded_blue = material("Faded container blue", (0.12, 0.22, 0.32), 0.7)
+army_green = material("Container green", (0.17, 0.24, 0.12), 0.7)
+trim = material("Off-white plastic", (0.78, 0.77, 0.72), 0.5)
+tank_green = material("Tank plastic", (0.10, 0.20, 0.11), 0.5)
+solar = material("Solar cells", (0.03, 0.05, 0.10), 0.25)
+solar_old = material("Faded solar cells", (0.08, 0.12, 0.18), 0.35)
+tunnel_film = material("Polytunnel film", (0.70, 0.74, 0.72), 0.3)
+tunnel_patch = material("Polytunnel patch", (0.52, 0.56, 0.50), 0.4)
+weeds = material("Weeds", (0.24, 0.36, 0.12))
 yard = material("Packed earth", (0.44, 0.33, 0.20))
 road = material("Cart track", (0.50, 0.40, 0.26))
 hay = material("Hay", (0.70, 0.52, 0.20))
@@ -59,6 +70,8 @@ crops = {
     "young": (material("Young field", (0.36, 0.26, 0.13)), material("Sprouts", (0.42, 0.58, 0.16)), 0.38, 0.16, 0.08),
     "ploughed": (material("Ploughed earth", (0.30, 0.18, 0.09)), material("Furrow ridge", (0.40, 0.25, 0.13)), 0.34, 0.18, 0.07),
     "orchard": (material("Orchard grass", (0.27, 0.44, 0.13)), None, 0, 0, 0),
+    "fallow": (material("Overgrown field", (0.33, 0.34, 0.15)), None, 0, 0, 0),
+    "tunnels": (material("Tunnel soil", (0.28, 0.18, 0.10)), None, 0, 0, 0),
     "pasture": (material("Pasture", (0.34, 0.52, 0.17)), None, 0, 0, 0),
 }
 
@@ -79,6 +92,13 @@ def box(name, location, size, mat, group, stage, rotation=0.0, foundation=False)
     bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
     obj.data.materials.append(mat)
     return tag(obj, group, stage, foundation)
+
+
+def beam(name, a, b, width, mat, group, stage):
+    delta = Vector(b) - Vector(a)
+    obj = box(name, (Vector(a) + Vector(b)) / 2, (width, width, delta.length), mat, group, stage)
+    obj.rotation_euler = delta.to_track_quat("Z", "Y").to_euler()
+    return obj
 
 
 def mesh(name, vertices, faces, mat, group, stage, closed=True):
@@ -264,88 +284,157 @@ HEX = [(9.4 * math.cos(math.radians(90 + 60 * k) - TURN), 9.4 * math.sin(math.ra
 YARD = (-4.3, 0.7, -1.9, 2.5)  # u0, u1, v0, v1: the farmstead, with the track leaving east along v = 0
 
 # --- Farmstead --------------------------------------------------------------
+# After the collapse: modern kit, salvaged and bolted together by hand. Nothing
+# is quite square, panels do not match, some are missing.
 patch("Farmyard", [(YARD[0], YARD[2]), (YARD[1], YARD[2]), (YARD[1], YARD[3]), (YARD[0], YARD[3])], 0.03, yard)
 
-# Farmhouse, front to -v (the usual camera side).
-hx, hy = -2.9, -0.7
-box("Foundation house", (hx, hy, 0.12), (2.5, 1.7, 0.24), stone, "house", 0, foundation=True)
-box("House walls", (hx, hy, 0.85), (2.3, 1.5, 1.25), plaster, "house", 1)
-prism("House gables", [(hy - 0.75, 1.47), (hy + 0.75, 1.47), (hy, 2.27)], hx - 1.15, hx + 1.15, plaster, "house", 1)
-for s in (-1, 1):
-    # Each roof pitch is a slab from the eave to the ridge.
-    prism("House roof", [(hy + s * 0.98, 1.30), (hy + s * 0.98, 1.42), (hy, 2.40), (hy, 2.28)],
-          hx - 1.32, hx + 1.32, roof_red, "house", 2)
-box("Chimney", (hx - 0.6, hy + 0.35, 2.25), (0.32, 0.32, 0.9), stone, "house", 2)
-box("Front door", (hx + 0.45, hy - 0.76, 0.65), (0.42, 0.06, 0.75), timber, "house", 1)
-for x in (hx - 0.65, hx - 0.05):
-    box("Window", (x, hy - 0.76, 0.98), (0.36, 0.05, 0.36), timber, "house", 1)
-    box("Window sill", (x, hy - 0.79, 0.78), (0.44, 0.06, 0.06), trim, "house", 1)
 
-# Barn with a gambrel roof, gable to the front.
-bx, by = -0.75, 1.15
-box("Foundation barn", (bx, by, 0.12), (2.2, 3.0, 0.24), stone, "barn", 0, foundation=True)
-box("Barn walls", (bx, by, 0.92), (2.0, 2.8, 1.40), barn_red, "barn", 1)
-prism("Barn gables", [(bx - 1.0, 1.60), (bx - 0.72, 2.18), (bx, 2.55), (bx + 0.72, 2.18), (bx + 1.0, 1.60)],
-      by - 1.4, by + 1.4, barn_red, "barn", 1, along_y=True)
-for s in (-1, 1):
-    prism("Barn roof lower", [(bx + s * 1.18, 1.50), (bx + s * 1.18, 1.62), (bx + s * 0.80, 2.30), (bx + s * 0.80, 2.18)],
-          by - 1.55, by + 1.55, barn_roof, "barn", 2, along_y=True)
-    prism("Barn roof upper", [(bx + s * 0.86, 2.18), (bx + s * 0.86, 2.30), (bx, 2.68), (bx, 2.56)],
-          by - 1.55, by + 1.55, barn_roof, "barn", 2, along_y=True)
-box("Barn door", (bx, by - 1.42, 0.78), (1.0, 0.06, 1.12), timber, "barn", 1)
-for angle in (0.84, -0.84):
-    box("Barn door brace", (bx, by - 1.46, 0.78), (0.07, 0.04, 1.45), trim, "barn", 1, rotation=0)
-    bpy.context.object.rotation_euler.y = angle
-box("Barn door lintel", (bx, by - 1.46, 1.37), (1.1, 0.05, 0.08), trim, "barn", 1)
-box("Hayloft door", (bx, by - 1.42, 1.92), (0.5, 0.06, 0.42), timber, "barn", 1)
+def askew(obj, amount=0.06):
+    """Knock a part slightly off true."""
+    obj.rotation_euler.x += rng.uniform(-amount, amount)
+    obj.rotation_euler.y += rng.uniform(-amount, amount)
+    obj.rotation_euler.z += rng.uniform(-amount, amount) * 2
+    return obj
 
-# Silo beside the barn.
-sx, sy = 0.25, 1.85
-box("Foundation silo", (sx, sy, 0.10), (1.05, 1.05, 0.20), stone, "silo", 0, foundation=True)
-bpy.ops.mesh.primitive_cylinder_add(vertices=14, radius=0.45, depth=2.6, location=(sx, sy, 1.5))
-bpy.context.object.name = "Silo body"
-bpy.context.object.data.materials.append(silo_metal)
-tag(bpy.context.object, "silo", 1)
-for z in (0.7, 1.4, 2.1):
-    bpy.ops.mesh.primitive_torus_add(major_segments=14, minor_segments=4, location=(sx, sy, z),
-                                     major_radius=0.46, minor_radius=0.035)
-    bpy.context.object.name = "Silo hoop"
-    bpy.context.object.data.materials.append(timber)
-    tag(bpy.context.object, "silo", 1)
-bpy.ops.mesh.primitive_uv_sphere_add(segments=14, ring_count=6, radius=0.47, location=(sx, sy, 2.8))
-dome = bpy.context.object
-dome.name = "Silo dome"
-dome.scale.z = 0.6
-bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
-dome.data.materials.append(barn_roof)
-tag(dome, "silo", 2)
 
-# Woodshed with a lean-to roof.
-wx, wy = -3.75, 1.65
-box("Foundation shed", (wx, wy, 0.10), (1.1, 0.95, 0.20), stone, "shed", 0, foundation=True)
-box("Shed walls", (wx, wy, 0.58), (1.0, 0.85, 0.80), timber, "shed", 1)
-prism("Shed roof", [(wy - 0.58, 0.95), (wy - 0.58, 1.05), (wy + 0.58, 1.30), (wy + 0.58, 1.20)],
-      wx - 0.62, wx + 0.62, roof_red, "shed", 2)
+def cylinder(name, location, radius, depth, mat, group, stage, vertices=12, axis=None):
+    bpy.ops.mesh.primitive_cylinder_add(vertices=vertices, radius=radius, depth=depth, location=location)
+    obj = bpy.context.object
+    obj.name = name
+    if axis == "x":
+        obj.rotation_euler.y = math.pi / 2
+    elif axis == "y":
+        obj.rotation_euler.x = math.pi / 2
+    obj.data.materials.append(mat)
+    return tag(obj, group, stage)
 
-# Haystacks and a fence round the yard.
-for x, y, r in ((-1.0, -1.25, 0.42), (-0.25, -1.4, 0.36), (0.25, -0.75, 0.40), (-4.0, 0.35, 0.34)):
-    bpy.ops.mesh.primitive_cone_add(vertices=10, radius1=r, radius2=r * 0.25, depth=r * 2.1,
-                                    location=(x, y, r * 1.05))
-    bpy.context.object.name = "Haystack"
-    bpy.context.object.data.materials.append(hay)
+
+def arc(cx, h0, radius, a0, a1, count):
+    return [(cx + math.cos(a) * radius, h0 + math.sin(a) * radius)
+            for a in (a0 + (a1 - a0) * k / count for k in range(count + 1))]
+
+
+# Shipping containers turned into a house: two side by side, a third dropped
+# on top at an angle, a lean-to of mismatched sheeting along the front.
+cx, cy = -3.1, -0.55
+box("Foundation containers", (cx, cy, 0.08), (2.7, 2.2, 0.16), concrete, "containers", 0, foundation=True)
+for k, (dy, mat) in enumerate(((-0.5, rust_orange), (0.5, faded_blue))):
+    box("Container", (cx, cy + dy, 0.66), (2.45, 0.96, 1.0), mat, "containers", 1)
+    for x in (-0.9, -0.45, 0.0, 0.45, 0.9):
+        box("Container rib", (cx + x, cy + dy - 0.49 * (1 if k == 0 else -1), 0.66), (0.05, 0.03, 0.96),
+            mat, "containers", 1)
+    box("Container doors", (cx + 1.235, cy + dy, 0.66), (0.03, 0.86, 0.92), dark_steel, "containers", 1)
+top = box("Container", (cx + 0.2, cy + 0.05, 1.67), (2.45, 0.96, 1.0), army_green, "containers", 2, rotation=0.13)
+askew(top, 0.02)
+box("Window hole", (cx - 0.4, cy - 0.99, 0.75), (0.5, 0.04, 0.38), dark_steel, "containers", 1)
+for z in (0.66, 0.84):
+    askew(box("Window board", (cx - 0.4, cy - 1.02, z), (0.62, 0.04, 0.09), timber, "containers", 1), 0.12)
+box("Cut door", (cx + 0.55, cy - 0.99, 0.6), (0.42, 0.04, 0.8), timber, "containers", 1)
+for x in (-1.1, 1.0):
+    askew(box("Lean-to post", (cx + x, cy - 1.55, 0.55), (0.07, 0.07, 1.1), timber, "containers", 1))
+for k, (x, mat) in enumerate(((-0.75, rust), (0.0, galvanised), (0.7, rust_orange))):
+    sheet = box("Lean-to sheet", (cx + x, cy - 1.3, 1.12), (0.78, 0.75, 0.04), mat, "containers", 2)
+    sheet.rotation_euler.x = -0.32 + rng.uniform(-0.05, 0.05)
+    askew(sheet, 0.03)
+box("Ladder", (cx - 1.25, cy + 0.15, 1.05), (0.04, 0.32, 1.8), dark_steel, "containers", 1)
+
+# Quonset hangar of corrugated steel, one patch of rusty sheet and a door
+# that came off something else.
+qx, qy, qr = -1.0, 1.25, 1.05
+box("Foundation hangar", (qx, qy, 0.08), (2.3, 2.9, 0.16), concrete, "hangar", 0, foundation=True)
+shell = arc(qx, 0.16, qr, 0, math.pi, 12)
+prism("Hangar shell", shell, qy - 1.35, qy + 1.35, galvanised, "hangar", 1, along_y=True)
+patch_arc = arc(qx, 0.16, qr + 0.025, 0.75, 1.45, 3) + arc(qx, 0.16, qr - 0.01, 1.45, 0.75, 3)
+prism("Hangar patch", patch_arc, qy - 0.3, qy + 0.55, rust, "hangar", 2, along_y=True)
+patch_arc = arc(qx, 0.16, qr + 0.025, 2.0, 2.6, 3) + arc(qx, 0.16, qr - 0.01, 2.6, 2.0, 3)
+prism("Hangar patch", patch_arc, qy + 0.6, qy + 1.3, faded_blue, "hangar", 2, along_y=True)
+askew(box("Hangar door", (qx, qy - 1.37, 0.62), (1.05, 0.05, 0.95), rust_orange, "hangar", 1), 0.03)
+for x in (-0.5, 0.5):
+    box("Hangar vent", (qx + x * 0.9, qy - 1.37, 0.95), (0.18, 0.05, 0.18), dark_steel, "hangar", 1)
+
+# Solar array on scaffold legs: one panel gone, one replacement at the wrong tilt.
+for k in range(4):
+    px, py = -3.9 + k * 0.62, 1.6
+    group = f"solar{k}"
+    box(f"Foundation {group}", (px, py, 0.05), (0.5, 0.5, 0.1), concrete, group, 0, foundation=True)
+    for dy, h in ((0.18, 0.55), (-0.18, 0.3)):
+        askew(box("Solar leg", (px, py + dy, h / 2 + 0.1), (0.04, 0.04, h), galvanised, group, 1), 0.04)
+    if k == 2:
+        frame = box("Empty solar frame", (px, py, 0.55), (0.56, 0.62, 0.03), galvanised, group, 2)
+        frame.rotation_euler.x = 0.55
+        continue
+    panel = box("Solar panel", (px, py, 0.55), (0.56, 0.62, 0.04), solar if k != 3 else solar_old, group, 2)
+    panel.rotation_euler.x = 0.55 if k != 3 else 0.85
+    askew(panel, 0.03)
+
+# A small wind turbine on a home-made lattice mast, one blade not like the others.
+tx, ty, mast = 0.15, 2.05, 2.9
+box("Foundation turbine", (tx, ty, 0.06), (0.7, 0.7, 0.12), concrete, "turbine", 0, foundation=True)
+feet = [(tx + 0.3 * math.cos(a), ty + 0.3 * math.sin(a)) for a in (0.3, 2.4, 4.5)]
+for fx, fy in feet:
+    beam("Mast leg", (fx, fy, 0.1), (tx, ty, mast), 0.05, galvanised, "turbine", 1)
+for h in (0.8, 1.6, 2.3):
+    t = (h - 0.1) / (mast - 0.1)
+    ring = [(fx + (tx - fx) * t, fy + (ty - fy) * t) for fx, fy in feet]
+    for a, b in zip(ring, ring[1:] + ring[:1]):
+        beam("Mast brace", (*a, h), (*b, h), 0.03, rust, "turbine", 1)
+box("Nacelle", (tx, ty + 0.05, mast + 0.05), (0.18, 0.5, 0.18), trim, "turbine", 2)
+box("Tail fin", (tx, ty + 0.42, mast + 0.12), (0.02, 0.3, 0.22), rust_orange, "turbine", 2)
+for k in range(3):
+    angle = k * math.tau / 3 + 0.4
+    blade = box("Blade", (tx + math.cos(angle) * 0.42, ty - 0.22, mast + 0.05 + math.sin(angle) * 0.42),
+                (0.84, 0.03, 0.12), trim if k != 1 else rust_orange, "turbine", 2)
+    blade.rotation_euler.y = -angle
+
+# Water: a raised tank and salvaged IBC totes.
+wx, wy = 0.05, -1.05
+box("Foundation tank", (wx, wy, 0.06), (0.95, 0.95, 0.12), concrete, "tank", 0, foundation=True)
+for dx, dy in ((-0.33, -0.33), (0.33, -0.33), (-0.33, 0.33), (0.33, 0.33)):
+    askew(box("Tank leg", (wx + dx, wy + dy, 0.4), (0.06, 0.06, 0.6), timber, "tank", 1), 0.05)
+box("Tank stand", (wx, wy, 0.72), (0.85, 0.85, 0.06), timber, "tank", 1)
+cylinder("Water tank", (wx, wy, 1.2), 0.42, 0.9, tank_green, "tank", 2)
+for x, y, z in ((-0.85, -1.45, 0.24), (-0.4, -1.5, 0.24), (-0.62, -1.47, 0.72)):
+    askew(box("IBC tote", (x, y, z), (0.42, 0.42, 0.46), trim, "prop", 3), 0.04)
+    box("IBC cage", (x, y, z + 0.235), (0.44, 0.44, 0.02), galvanised, "prop", 3)
+
+# A dead tractor by the gate and a stack of tyres.
+rx, ry = -1.6, -1.45
+askew(box("Tractor body", (rx, ry, 0.42), (0.95, 0.42, 0.32), rust, "prop", 3), 0.04)
+box("Tractor cab", (rx - 0.18, ry, 0.78), (0.42, 0.4, 0.42), rust_orange, "prop", 3)
+for dx, r in ((-0.3, 0.27), (0.38, 0.17)):
+    for dy in (-0.27, 0.27):
+        cylinder("Tractor wheel", (rx + dx, ry + dy, r), r, 0.12, dark_steel, "prop", 3, axis="y")
+for k in range(3):
+    bpy.ops.mesh.primitive_torus_add(major_segments=10, minor_segments=4, location=(-0.95, 0.35, 0.07 + k * 0.13),
+                                     major_radius=0.2, minor_radius=0.07)
+    bpy.context.object.name = "Tyre"
+    bpy.context.object.data.materials.append(dark_steel)
     tag(bpy.context.object, "prop", 3)
+
+# Fence of whatever was to hand: posts at uneven spacing, sheets of three
+# kinds at uneven heights, gaps patched with wire.
 fence = [(YARD[0], YARD[2]), (YARD[1], YARD[2]), (YARD[1], -0.45), None, (YARD[1], 0.95), (YARD[1], YARD[3]),
          (YARD[0], YARD[3]), (YARD[0], YARD[2])]
 for a, b in zip(fence, fence[1:]):
     if a is None or b is None:
         continue  # the gate onto the track
-    for z in (0.22, 0.42):
-        strip("Fence rail", a, b, 0.06, z, 0.05, timber, stage=3)
     length = math.dist(a, b)
-    for k in range(int(length / 0.9) + 1):
-        t = k * 0.9 / length if length else 0
-        box("Fence post", (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, 0.26), (0.08, 0.08, 0.52),
-            timber, "prop", 3)
+    t = 0.0
+    while t < length - 0.1:
+        step = min(rng.uniform(0.55, 0.9), length - t)
+        p = (a[0] + (b[0] - a[0]) * t / length, a[1] + (b[1] - a[1]) * t / length)
+        q = (a[0] + (b[0] - a[0]) * (t + step) / length, a[1] + (b[1] - a[1]) * (t + step) / length)
+        askew(box("Fence post", (p[0], p[1], 0.3), (0.06, 0.06, 0.6), timber, "prop", 3), 0.08)
+        m = ((p[0] + q[0]) / 2, (p[1] + q[1]) / 2)
+        if rng.random() < 0.75:
+            h = rng.uniform(0.32, 0.5)
+            sheet = box("Fence sheet", (m[0], m[1], h / 2 + 0.04), (step * 0.95, 0.03, h),
+                        rng.choice((rust, galvanised, rust_orange, faded_blue)), "prop", 3,
+                        rotation=math.atan2(q[1] - p[1], q[0] - p[0]))
+            askew(sheet, 0.05)
+        else:
+            strip("Fence wire", p, q, 0.015, 0.35, 0.015, galvanised, stage=3)
+        t += step
 
 # The cart track, from the gate to the edge of the hex.
 track = line_through(ccw(HEX), (YARD[1], 0.25), (1, 0))
@@ -358,7 +447,8 @@ def area_of(polygon):
 
 # --- Fields -----------------------------------------------------------------
 PLOT_U, PLOT_V, GAP = 3.3, 2.6, 0.32
-kinds = ["orchard", "pasture"] + ["wheat"] * 4 + ["barley"] * 2 + ["greens"] * 2 + ["young"] * 2 + ["ploughed"] * 3
+kinds = (["orchard", "pasture", "tunnels", "tunnels", "fallow", "fallow"] + ["wheat"] * 3 + ["barley"] * 2
+         + ["greens"] * 2 + ["young"] + ["ploughed"] * 2)
 rng.shuffle(kinds)
 plots = []
 for i in range(-4, 4):
@@ -401,6 +491,35 @@ for n, (polygon, along_u) in enumerate(plots):
                 x += 0.8
             y += 0.8
         continue
+    if kind == "fallow":
+        # Left to go wild: scrub and the odd sapling.
+        for k in range(9):
+            x, y = rng.uniform(min(xs), max(xs)), rng.uniform(min(ys), max(ys))
+            if inside(inner, (x, y), 0.1):
+                bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=1, radius=rng.uniform(0.12, 0.24), location=(x, y, 0.1))
+                bpy.context.object.name = "Scrub"
+                bpy.context.object.data.materials.append(weeds)
+                tag(bpy.context.object, "prop", 3)
+        continue
+    if kind == "tunnels":
+        # Polytunnels along the field, their film patched where it tore.
+        lo = min(ys) if along_u else min(xs)
+        hi = max(ys) if along_u else max(xs)
+        t = lo + 0.5
+        while t < hi - 0.4:
+            span = line_through(ccw(inner), (0, t) if along_u else (t, 0), direction)
+            if span and math.dist(*span) > 1.2:
+                # Ground group: a long tunnel bends with the field instead of floating over a dip.
+                axis = 0 if along_u else 1
+                lo_t, hi_t = sorted((span[0][axis] + 0.1, span[1][axis] - 0.1))
+                prism("Tunnel film", arc(t, 0.04, 0.38, 0, math.pi, 8), lo_t, hi_t, tunnel_film, "ground", 1,
+                      along_y=not along_u)
+                for k in range(2):
+                    at = rng.uniform(lo_t + 0.2, hi_t - 0.5)
+                    piece = arc(t, 0.04, 0.395, 1.1, 2.0, 2) + arc(t, 0.04, 0.37, 2.0, 1.1, 2)
+                    prism("Tunnel patch", piece, at, at + 0.3, tunnel_patch, "ground", 1, along_y=not along_u)
+            t += 0.95
+        continue
     if kind == "pasture":
         cx, cy = sum(xs) / len(xs), sum(ys) / len(ys)
         for k in range(5):
@@ -417,7 +536,16 @@ for n, (polygon, along_u) in enumerate(plots):
         origin = (0, t) if along_u else (t, 0)
         span = line_through(ccw(inner), origin, direction)
         if span:
-            strip(f"Row {kind}", span[0], span[1], width, 0.05, height, row)
+            # Rows come up patchy: hand sowing and failed seed leave gaps.
+            (ax, ay), (bx2, by2) = span
+            length = math.dist(span[0], span[1])
+            s0 = 0.0
+            while s0 < length:
+                s1 = min(length, s0 + rng.uniform(0.8, 2.6))
+                if rng.random() < 0.85:
+                    strip(f"Row {kind}", (ax + (bx2 - ax) * s0 / length, ay + (by2 - ay) * s0 / length),
+                          (ax + (bx2 - ax) * s1 / length, ay + (by2 - ay) * s1 / length), width, 0.05, height, row)
+                s0 = s1 + rng.uniform(0.0, 0.25)
         t += spacing
 
 # Turn the layout frame back, so the fields sit at an angle to the hex.
@@ -450,7 +578,7 @@ for obj in bpy.context.scene.objects:
 
 # Group everything into one object with material slots for convenient import.
 bpy.ops.object.select_all(action="SELECT")
-bpy.context.view_layer.objects.active = bpy.data.objects["House walls"]
+bpy.context.view_layer.objects.active = bpy.data.objects["Hangar shell"]
 bpy.ops.object.convert(target="MESH")
 bpy.ops.object.join()
 farm = bpy.context.object
