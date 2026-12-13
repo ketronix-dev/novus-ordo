@@ -356,13 +356,11 @@ and far detail against the same limits. For each surface it:
 - counts open interior edges and edges shared by more than two triangles;
 - counts face-down land triangles.
 
-Use zero tolerance (plain `--check`) on the default map and `--seed 1234`.
-Both have zero open interior edges, over-shared edges and face-down triangles
-at all three LOD configurations. With `--wrap --max-facedown 26`, the same
-edge limits apply, but `SampleNoise` still folds a few slivers where it
-blends across the wrap seam. The wrapped face-down counts are 26/9/9
-(full/mixed/far): subdivision only moves Y, so splitting one folded sliver
-can yield several. Terrain still draws with culling off.
+Use zero tolerance (plain `--check`) on the default map and `--seed 1234`,
+both with and without `--wrap`. All four have zero open interior edges,
+over-shared edges and face-down triangles at all three LOD configurations.
+Keep the full noise cross-fade from 0.5 to 1.5 cell widths at the wrap seam:
+cutting it short folds narrow triangles.
 
 `--size` only takes effect together with `--seed`.
 

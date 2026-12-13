@@ -409,6 +409,7 @@ public sealed unsafe class Renderer : IDisposable
         _terrain.Texture("u_terrain1", _terrain1);
         _terrain.Texture("u_gridTex", _gridTexture.Id);
         _terrain.Texture("u_detailSlope", _detailSlope);
+        _terrain.Texture("u_noise", _noise);
         _terrain.Set("u_detailOn", Detail ? 1 : 0);
         _terrain.Set("u_terrainTints", _terrainTints);
         _terrain.Set("u_showGrid", HexGridChunk.ShowGrid ? 1 : 0);

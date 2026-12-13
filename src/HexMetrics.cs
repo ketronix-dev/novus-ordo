@@ -96,14 +96,14 @@ public static class HexMetrics
     /// (no crease at the foot) while keeping a corner at the apex (a sharp
     /// summit). Higher is a narrower spire and a deeper saddle between peaks.
     /// </summary>
-    private const float MountainFalloff = 3.0f;
+    private const float MountainFalloff = 2.35f;
 
     /// <summary>
     /// Rounds the summit: the distance fed to the profile is softened within
     /// about this share of MountainRadius of the apex (a smooth |x|), so the
     /// cone's corner becomes a cap. The foot is untouched.
     /// </summary>
-    private const float MountainApexRounding = 0.12f;
+    private const float MountainApexRounding = 0.065f;
 
     /// <summary>Radius over which a river flattens the range into a pass.</summary>
     private const float MountainRiverCarve = 10f;
@@ -114,7 +114,7 @@ public static class HexMetrics
     private const float MountainRidgeAmount = 0.60f;
 
     // Peak height per cell (0 = not a mountain), the cell's XZ centre, and
-    // whether it carries a river. Flat arrays indexed like HexGrid's own cell
+    // whether a river passes through. Flat arrays indexed like HexGrid's own cell
     // array; rebuilt by HexGrid whenever the map changes.
     private static float[] _mountainPeak;
     private static bool[] _mountainRiver;
@@ -169,7 +169,7 @@ public static class HexMetrics
         int centerZ = coords.Z;
         int centerX = coords.X + centerZ / 2;
 
-        float rise = 0f;
+        float highest = 0f, total = 0f;
         float carve = 1f;
 
         // A 3x3 offset window covers all six hex neighbours at either row
@@ -185,25 +185,35 @@ public static class HexMetrics
             for (int dx = -1; dx <= 1; dx++)
             {
                 int x = centerX + dx;
+                if (Wrapping)
+                {
+                    if (x < 0) x += _mountainCountX;
+                    else if (x >= _mountainCountX) x -= _mountainCountX;
+                }
                 if (x < 0 || x >= _mountainCountX)
                 {
                     continue;
                 }
                 int i = x + z * _mountainCountX;
+                float peak = _mountainPeak[i];
+                if (peak == 0f && !_mountainRiver[i]) continue;
 
                 Vector2 c = _mountainCenter[i];
-                float distance = new Vector2(position.X - c.X, position.Z - c.Y).Length();
+                float deltaX = position.X - c.X;
+                if (Wrapping)
+                {
+                    float width = _mountainCountX * InnerDiameter;
+                    if (deltaX > width * 0.5f) deltaX -= width;
+                    else if (deltaX < -width * 0.5f) deltaX += width;
+                }
+                float distance = new Vector2(deltaX, position.Z - c.Y).Length();
 
-                float peak = _mountainPeak[i];
                 if (peak > 0f && distance < MountainRadius)
                 {
-                    // Max, not sum: overlapping cones then meet along a crease
-                    // rather than piling up, and that crease is the ridgeline.
+                    // Let overlapping shoulders lift saddles between summits.
                     float cone = peak * Mathf.Pow(1f - SoftDistance(distance / MountainRadius), MountainFalloff);
-                    if (cone > rise)
-                    {
-                        rise = cone;
-                    }
+                    highest = MathF.Max(highest, cone);
+                    total += cone;
                 }
 
                 if (_mountainRiver[i] && distance < MountainRiverCarve)
@@ -221,7 +231,7 @@ public static class HexMetrics
             }
         }
 
-        if (rise <= 0f)
+        if (highest <= 0f)
         {
             return 0f;
         }
@@ -229,8 +239,8 @@ public static class HexMetrics
         // Ridged noise: 1 - |2n-1| peaks along the curve where the channel
         // crosses its midpoint, so it creases into lines rather than blobs.
         // That is what turns smooth cones into rock with sharp arêtes.
-        Vector4 noise = SampleBilinear(
-            position.X * MountainNoiseScale, position.Z * MountainNoiseScale);
+        float rise = Mathf.Lerp(highest, total, 0.72f);
+        Vector4 noise = SampleGroundNoise(position, MountainNoiseScale);
         float ridge = 1f - Mathf.Abs(noise.X * 2f - 1f);
         float detail = 1f - MountainRidgeAmount + MountainRidgeAmount * ridge;
 
@@ -306,21 +316,67 @@ public static class HexMetrics
     /// </summary>
     public const float BankInset = 0.3f;
     public const float ChannelHalfWidth = OuterRadius * SolidFactor * (0.5f - BankInset);
+    public const int RiverTaperCells = 2;
 
-    /// <summary>One half of a through-channel, shared by the bed, water and territory line.</summary>
+    // Both halves of a straight reach and their dry fans share one off-axis midpoint.
+    public static Vector3 RiverCenter(HexCell cell)
+    {
+        Vector3 center = cell.Position;
+        if (cell.HasRiverBeginOrEnd)
+        {
+            return center - GetSolidEdgeMiddle(cell.RiverBeginOrEndDirection) / 3f;
+        }
+        HexDirection d = cell.OutgoingRiver;
+        if (cell.IncomingRiver != d.Opposite()) return center;
+        return center + (GetSecondSolidCorner(d) - GetFirstSolidCorner(d)) * ((SampleHashGrid(center).D - 0.5f) * 0.36f);
+    }
+
+    /// <summary>One reach from the cell interior to the edge, shared by bed, water and border.</summary>
     public readonly struct RiverReach
     {
         public readonly bool Straight, Tight, Right;
+        public readonly float EdgeWidth;
         private readonly Vector3 _center, _edge, _across, _bendAcross, _pivot;
-        private readonly float _radius;
+        private readonly float _radius, _centerWidth;
+        private readonly float _sway, _phase;
+
+        // Follow the channel, not the hex radius: a bend can bring both ends close together.
+        private static int StepsToTip(HexCell cell, bool upstream)
+        {
+            for (int i = 0; i <= RiverTaperCells && cell != null && !cell.IsUnderwater; i++)
+            {
+                if (upstream ? !cell.HasIncomingRiver : !cell.HasOutgoingRiver) return i;
+                cell = cell.GetNeighbor(upstream ? cell.IncomingRiver : cell.OutgoingRiver);
+            }
+            return RiverTaperCells + 1;
+        }
 
         public RiverReach(HexCell cell, HexDirection d)
         {
             _center = cell.Position;
             _edge = GetSolidEdgeMiddle(d);
             _across = (GetSecondCorner(d) - GetFirstCorner(d)).Normalized();
+            bool upstream = cell.HasIncomingRiver && cell.IncomingRiver == d;
+            int ahead = StepsToTip(cell, upstream), behind = StepsToTip(cell, !upstream);
+            // Reach full width at the far edge two cells from a dry tip. On short
+            // streams the two tapers meet at the narrowest of the two profiles.
+            const float edge = SolidFactor * 0.5f;
+            static float Width(float distance) => Mathf.Lerp(0.18f, 1f, MathF.Min(distance / (RiverTaperCells + edge), 1f));
+            _centerWidth = Width(Math.Min(ahead, behind));
+            EdgeWidth = Width(MathF.Min(ahead - edge, behind + edge));
+            if (cell.HasRiverBeginOrEnd)
+            {
+                HexHash hash = SampleHashGrid(_center);
+                _sway = (hash.A < 0.5f ? -1f : 1f) * (0.68f + hash.B * 0.16f);
+                _phase = hash.C * 0.9f;
+                return;
+            }
             Straight = cell.HasRiverThroughEdge(d.Opposite());
-            if (Straight) return;
+            if (Straight)
+            {
+                _pivot = RiverCenter(cell);
+                return;
+            }
 
             // Tangency to both edge normals puts the centre of the circle
             // at the shared corner (120° turn) or one edge beyond (60°).
@@ -334,11 +390,20 @@ public static class HexMetrics
             _radius = OuterRadius * SolidFactor * (Tight ? 0.5f : 1.5f) * (Right ? -1f : 1f);
         }
 
-        // t runs from the middle of the bend to the solid edge.
+        // t runs from the bend or dry tip to the solid edge. Scale the
+        // cross-section as the stream narrows, with no kink at the join.
         public Vector3 Point(float t, out Vector3 side)
         {
-            side = Straight ? _across : _bendAcross.Lerp(_across, t).Normalized();
-            return Straight ? _center + _edge * t : _pivot + side * _radius;
+            if (_sway != 0f)
+            {
+                float envelope = MathF.Sin(MathF.PI * t);
+                float offset = _sway * MathF.Sin(MathF.Tau * t + _phase) * envelope * envelope;
+                side = _across * (EdgeWidth * Mathf.SmoothStep(0f, 1f, t));
+                return _center + _edge * ((4f * t - 1f) / 3f) + _across * offset;
+            }
+            Vector3 normal = Straight ? _across : _bendAcross.Lerp(_across, t).Normalized();
+            side = normal * Mathf.Lerp(_centerWidth, EdgeWidth, t);
+            return Straight ? _pivot.Lerp(_center, Mathf.SmoothStep(0f, 1f, t)) + _edge * t : _pivot + normal * _radius;
         }
     }
 
@@ -598,45 +663,27 @@ public static class HexMetrics
     {
         InitializeNoise();
 
-        float n = ReliefSample(position.X, position.Z);
-
-        // Same seam treatment SampleNoise uses, for the same reason.
-        if (Wrapping && position.X < InnerDiameter)
-        {
-            float wrapped = ReliefSample(position.X + WrapSize * InnerDiameter, position.Z);
-            n = Mathf.Lerp(wrapped, n, Mathf.Clamp(position.X * (1f / InnerDiameter) - 0.5f, 0f, 1f));
-        }
-
-        return n * ReliefStrength;
-    }
-
-    private static float ReliefSample(float x, float z)
-    {
-        Vector4 broad = SampleBilinear(x * ReliefScale, z * ReliefScale);
-        Vector4 detail = SampleBilinear(x * ReliefDetailScale, z * ReliefDetailScale);
-        return Mathf.Lerp(broad.Y * 2f - 1f, detail.W * 2f - 1f, ReliefDetailWeight);
+        Vector4 broad = SampleGroundNoise(position, ReliefScale);
+        Vector4 detail = SampleGroundNoise(position, ReliefDetailScale);
+        return Mathf.Lerp(broad.Y * 2f - 1f, detail.W * 2f - 1f, ReliefDetailWeight) * ReliefStrength;
     }
 
     /// <summary>Sample four noise channels at a world position (XZ plane).</summary>
     public static Vector4 SampleNoise(Vector3 position)
     {
         InitializeNoise();
-        Vector4 sample = SampleBilinear(position.X * NoiseScale, position.Z * NoiseScale);
+        return SampleGroundNoise(position, NoiseScale);
+    }
 
-        // On a wrapping map the noise must agree across the seam. Rather than
-        // forcing the noise to tile (which would need a much coarser scale), blend
-        // into the west edge's sample across the width of one cell. Offset by half
-        // a cell so the transition stays clear of negative X coordinates.
-        if (Wrapping && position.X < InnerDiameter)
-        {
-            Vector4 sample2 = SampleBilinear(
-                (position.X + WrapSize * InnerDiameter) * NoiseScale,
-                position.Z * NoiseScale);
-            // Clamped: west of half a cell it must be exactly the east sample,
-            // or the seam's two copies of a vertex perturb apart and crack.
-            sample = sample2.Lerp(sample, Mathf.Clamp(position.X * (1f / InnerDiameter) - 0.5f, 0f, 1f));
-        }
-        return sample;
+    private static Vector4 SampleGroundNoise(Vector3 position, float scale)
+    {
+        Vector4 sample = SampleBilinear(position.X * scale, position.Z * scale);
+        // The first half-cell duplicates the east edge. Complete the entire
+        // cross-fade: cutting it off at one diameter folds narrow triangles.
+        const float start = InnerDiameter * 0.5f, end = start + InnerDiameter;
+        if (!Wrapping || position.X >= end) return sample;
+        Vector4 east = SampleBilinear((position.X + WrapSize * InnerDiameter) * scale, position.Z * scale);
+        return east.Lerp(sample, Mathf.SmoothStep(start, end, position.X));
     }
 
     private static Vector4 SampleBilinear(float u, float v)

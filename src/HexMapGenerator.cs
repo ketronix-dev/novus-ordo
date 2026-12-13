@@ -113,26 +113,20 @@ public sealed class HexMapGenerator
     /// river *cells*, not of rivers, so raising it buys longer rivers as readily
     /// as it buys more of them.
     /// </summary>
-    public int RiverPercentage = 20;
+    public int RiverPercentage = 15;
 
     /// <summary>
-    /// How many cells apart two river sources must be. Spacing the sources out is
-    /// what stops rivers from braiding into a delta across a single wet highland;
-    /// it costs nothing in total river coverage, which <see cref="RiverPercentage"/>
-    /// controls independently.
+    /// Keep new springs this many steps clear of every existing channel.
     /// </summary>
-    public int RiverOriginSpacing = 2;
+    public int RiverOriginSpacing = 3;
 
     /// <summary>
-    /// Extra weight a downhill step gets when a river picks its next cell,
-    /// against 1 for a level one. Lowering it lets rivers meander across the
-    /// flats instead of running straight down the fall line, which is the one
-    /// lever that meaningfully lengthens an individual river.
+    /// Extra preference for a downhill step over a level one.
     /// </summary>
     public int RiverDownhillBias = 1;
 
     /// <summary>Chance a river carves a lake where the terrain allows it.</summary>
-    public float ExtraLakeProbability = 0.18f;
+    public float ExtraLakeProbability = 0.08f;
 
     // --- Biome terracing ----------------------------------------------------
 
@@ -230,11 +224,6 @@ public sealed class HexMapGenerator
 
     private List<ClimateData> _climate = new();
     private List<ClimateData> _nextClimate = new();
-
-    private readonly List<HexDirection> _flowDirections = new();
-
-    /// <summary>Scratch disc of cells around a candidate river source. Reused per candidate.</summary>
-    private readonly List<HexCell> _originSpacingDisc = new();
 
     /// <summary>Start coordinates of every range placed so far this generation.</summary>
     private readonly List<HexCoordinates> _rangeStarts = new();
@@ -369,6 +358,10 @@ public sealed class HexMapGenerator
         // Last of the land passes: DrainCell repaints a biome onto every cell it
         // lifts, plant level included, so clearing the channels before the lake
         // work simply had the trees put back a moment later.
+        // After the lake passes: draining a lake that a river ran through raises
+        // its cells one at a time, and a link whose downstream cell rose first is
+        // dropped as uphill, cutting the river in two.
+        JoinRiverEnds();
         CarveRiverValleys();
         ClearPlantsAlongRivers();
         NormalizeSeabed();
@@ -2214,7 +2207,7 @@ public sealed class HexMapGenerator
     /// That curve across the rings, plus the concave channel from
     /// CarveStreamBed, is the whole bank shape.
     ///
-    /// Two things are never lowered. Cells carrying a river keep their elevation,
+    /// Mountain ridges and cells carrying a river keep their elevation,
     /// because the river's course was solved against those heights and the water
     /// must still run downhill. And no cell is taken below the river it is being
     /// graded towards, nor below its own water level -- otherwise the grading
@@ -2256,7 +2249,8 @@ public sealed class HexMapGenerator
             for (var dir = HexDirection.NE; dir <= HexDirection.NW; dir++)
             {
                 HexCell neighbor = cell.GetNeighbor(dir);
-                if (neighbor == null || neighbor.IsUnderwater || neighbor.HasRiver)
+                if (neighbor == null || neighbor.IsUnderwater || neighbor.HasRiver ||
+                    HexMetrics.IsMountainTerrain(neighbor.TerrainTypeIndex))
                 {
                     continue;
                 }
@@ -2340,51 +2334,79 @@ public sealed class HexMapGenerator
     }
 
     /// <summary>
-    /// Seed rivers in cells that are both high and wet, then let them run downhill.
-    /// Candidates are weighted by entering the pool up to four times, which biases
-    /// origins towards the best spots without the cost of a real weighted pick.
+    /// Trace drainage inland from open water, then seed the wet high ground.
     /// </summary>
     private void CreateRivers()
     {
-        List<HexCell> riverOrigins = ListPool<HexCell>.Get();
+        var drainage = new int[_cellCount];
+        var clearance = new int[_cellCount];
+        Array.Fill(drainage, _cellCount);
+        Array.Fill(clearance, _cellCount);
+        var queue = new Queue<HexCell>();
         for (int i = 0; i < _cellCount; i++)
         {
             HexCell cell = Grid.GetCellByIndex(i);
             if (cell.IsUnderwater)
             {
-                continue;
+                drainage[i] = 0;
+                queue.Enqueue(cell);
             }
+        }
+        Spread(drainage, uphillOnly: true);
 
-            ClimateData data = _climate[i];
-            float weight = data.Moisture * (cell.Elevation - WaterLevel) /
-                (ElevationMaximum - WaterLevel);
-            if (weight > 0.75f)
+        var origins = new List<(HexCell cell, float score)>();
+        for (int i = 0; i < _cellCount; i++)
+        {
+            HexCell cell = Grid.GetCellByIndex(i);
+            float weight = _climate[i].Moisture * (cell.Elevation - WaterLevel);
+            if (weight > 0.8f && drainage[i] >= 2)
             {
-                riverOrigins.Add(cell);
-                riverOrigins.Add(cell);
+                // Prefer long runs inland, but don't reward closed basins for having no outlet.
+                int run = drainage[i] == _cellCount ? 2 : Math.Min(drainage[i], 10);
+                origins.Add((cell, weight * _rng.RandfRange(0.5f, 1.5f) * run));
             }
-            if (weight > 0.5f)
+        }
+        origins.Sort((a, b) => b.score.CompareTo(a.score));
+
+        int totalBudget = Mathf.RoundToInt(_landCells * RiverPercentage * 0.01f);
+        int riverBudget = totalBudget;
+        // Give empty regions their first river before filling smaller gaps.
+        for (int pass = 2; pass >= 1 && riverBudget > 0; pass--)
+        {
+            foreach (var (origin, _) in origins)
             {
-                riverOrigins.Add(cell);
-            }
-            if (weight > 0.25f)
-            {
-                riverOrigins.Add(cell);
+                if (riverBudget <= 0) break;
+                if (drainage[origin.Index] < 2 * pass || clearance[origin.Index] <= pass * RiverOriginSpacing)
+                {
+                    continue;
+                }
+                riverBudget -= CreateRiver(origin, drainage, clearance);
+                for (HexCell c = origin; c.HasRiver && clearance[c.Index] > 0; c = c.GetNeighbor(c.OutgoingRiver))
+                {
+                    clearance[c.Index] = 0;
+                    queue.Enqueue(c);
+                    if (!c.HasOutgoingRiver) break;
+                }
+                Spread(clearance, uphillOnly: false);
             }
         }
 
-        int riverBudget = Mathf.RoundToInt(_landCells * RiverPercentage * 0.01f);
-        while (riverBudget > 0 && riverOrigins.Count > 0)
+        void Spread(int[] distance, bool uphillOnly)
         {
-            int index = _rng.RandiRange(0, riverOrigins.Count - 1);
-            int lastIndex = riverOrigins.Count - 1;
-            HexCell origin = riverOrigins[index];
-            riverOrigins[index] = riverOrigins[lastIndex];
-            riverOrigins.RemoveAt(lastIndex);
-
-            if (!origin.HasRiver && IsRiverOriginClear(origin, RiverOriginSpacing))
+            while (queue.TryDequeue(out HexCell cell))
             {
-                riverBudget -= CreateRiver(origin);
+                int next = distance[cell.Index] + 1;
+                if (!uphillOnly && next > Math.Max(3, 2 * RiverOriginSpacing)) continue;
+                for (var d = HexDirection.NE; d <= HexDirection.NW; d++)
+                {
+                    HexCell n = cell.GetNeighbor(d);
+                    if (n == null || distance[n.Index] <= next || (uphillOnly && n.Elevation < cell.ViewElevation))
+                    {
+                        continue;
+                    }
+                    distance[n.Index] = next;
+                    queue.Enqueue(n);
+                }
             }
         }
 
@@ -2393,7 +2415,6 @@ public sealed class HexMapGenerator
         // legal sources before it runs out of budget. Only say something when the
         // settings are so far apart that the map is nothing like what was asked
         // for, and name the knob that is actually binding.
-        int totalBudget = Mathf.RoundToInt(_landCells * RiverPercentage * 0.01f);
         if (riverBudget * 2 > totalBudget)
         {
             Console.Error.WriteLine(
@@ -2401,68 +2422,83 @@ public sealed class HexMapGenerator
                 $"RiverPercentage asked for; RiverOriginSpacing ({RiverOriginSpacing}) " +
                 "left too few legal sources. Lower it or lower RiverPercentage.");
         }
-
-        ListPool<HexCell>.Add(riverOrigins);
     }
 
     /// <summary>
-    /// True when nothing within <paramref name="radius"/> steps of
-    /// <paramref name="origin"/> disqualifies it as a river source.
+    /// Join a river that ends on dry land to a river that starts in the cell next
+    /// to it, so the map shows one long river instead of two with a one-hex gap.
     ///
-    /// Walking the neighbour links outwards, rather than comparing coordinates,
-    /// keeps this correct on wrapping maps without special-casing the seam.
-    /// Note the asymmetry: another river anywhere in the disc rules the cell out,
-    /// but open water only does so immediately adjacent. Pushing the water test
-    /// out to the full radius would forbid river sources anywhere near a coast,
-    /// which on a small or archipelagic map is most of the land.
+    /// CreateRiver already flows into a neighbouring source when it can, but only
+    /// downhill: a river stuck in a cell whose way down is taken (the lower
+    /// neighbour already has the other river's incoming link) ends there, beside
+    /// that river's source one step up. Lowering the source to the end's level
+    /// opens the link; it is done only when the source's own outflow stays valid
+    /// (its next cell is no higher than the end), and by at most one step, so no
+    /// pit or cliff appears. A source that is the stuck river's own origin is
+    /// skipped: linking it would close the river into a loop.
+    ///
+    /// Two ends or two sources side by side are left apart: a cell holds one
+    /// incoming and one outgoing link, so joining them would mean reversing a
+    /// whole river, uphill.
     /// </summary>
-    private bool IsRiverOriginClear(HexCell origin, int radius)
+    private void JoinRiverEnds()
     {
-        _originSpacingDisc.Clear();
-        _originSpacingDisc.Add(origin);
-
-        int ringStart = 0;
-        for (int step = 0; step < radius; step++)
+        for (int i = 0; i < _cellCount; i++)
         {
-            int ringEnd = _originSpacingDisc.Count;
-            for (int i = ringStart; i < ringEnd; i++)
+            HexCell end = Grid.GetCellByIndex(i);
+            if (end.IsUnderwater || !end.HasIncomingRiver || end.HasOutgoingRiver)
             {
-                for (HexDirection d = HexDirection.NE; d <= HexDirection.NW; d++)
+                continue;
+            }
+
+            HexCell origin = end;
+            while (origin.HasIncomingRiver)
+            {
+                origin = origin.GetNeighbor(origin.IncomingRiver);
+            }
+
+            for (HexDirection d = HexDirection.NE; d <= HexDirection.NW; d++)
+            {
+                HexCell source = end.GetNeighbor(d);
+                if (source == null || source.IsUnderwater || source.HasIncomingRiver || !source.HasOutgoingRiver)
                 {
-                    HexCell neighbor = _originSpacingDisc[i].GetNeighbor(d);
-                    if (neighbor == null || _originSpacingDisc.Contains(neighbor))
+                    continue;
+                }
+                if (source == origin)
+                {
+                    continue;
+                }
+
+                if (source.Elevation > end.Elevation)
+                {
+                    HexCell next = source.GetNeighbor(source.OutgoingRiver);
+                    bool outflowStays = next.Elevation <= end.Elevation || source.WaterLevel == next.Elevation;
+                    if (source.Elevation - end.Elevation > 1 || !outflowStays)
                     {
                         continue;
                     }
-                    if (neighbor.HasRiver || (step == 0 && neighbor.IsUnderwater))
-                    {
-                        return false;
-                    }
-                    _originSpacingDisc.Add(neighbor);
+                    source.Elevation = end.Elevation;
                 }
-            }
 
-            if (ringEnd == _originSpacingDisc.Count)
-            {
-                break; // ran out of map before running out of radius
+                end.SetOutgoingRiver(d);
+                break;
             }
-            ringStart = ringEnd;
         }
-
-        return true;
     }
 
     /// <summary>Run a river downhill from its origin. Returns how many cells it covers.</summary>
-    private int CreateRiver(HexCell origin)
+    private int CreateRiver(HexCell origin, int[] drainage, int[] clearance)
     {
         int length = 1;
         HexCell cell = origin;
         HexDirection direction = HexDirection.NE;
+        bool justTurned = false;
 
         while (!cell.IsUnderwater)
         {
             int minNeighborElevation = int.MaxValue;
-            _flowDirections.Clear();
+            float best = float.NegativeInfinity;
+            HexDirection heading = direction;
 
             for (HexDirection d = HexDirection.NE; d <= HexDirection.NW; d++)
             {
@@ -2493,25 +2529,30 @@ public sealed class HexMapGenerator
                     return length;
                 }
 
-                if (delta < 0)
+                // The shortest downhill route guides the current across flats.
+                // Allow lateral steps but avoid curling back along the last reach.
+                if (length > 1 && (d == direction.Next2() || d == direction.Previous2()))
                 {
-                    // Prefer flowing downhill. How strongly is what decides river
-                    // length: a steep preference sends the river straight down the
-                    // fall line to the sea, a shallow one lets it wander the flats.
-                    for (int w = 0; w < RiverDownhillBias; w++)
-                    {
-                        _flowDirections.Add(d);
-                    }
+                    continue;
                 }
-                // Water has momentum, so avoid sharp turns.
-                if (length == 1 || (d != direction.Next2() && d != direction.Previous2()))
+                int space = clearance[neighbor.Index];
+                if (!neighbor.IsUnderwater && !HasRoom(neighbor))
                 {
-                    _flowDirections.Add(d);
+                    continue;
                 }
-                _flowDirections.Add(d);
+                float score = _rng.RandfRange(0f, 4f)
+                    + Math.Clamp(drainage[cell.Index] - drainage[neighbor.Index], -2, 1) * 0.95f
+                    + (delta < 0 ? RiverDownhillBias : 0)
+                    + (justTurned && d == direction ? 2f : 0f)
+                    - Math.Max(0, 4 - space);
+                if (score > best)
+                {
+                    best = score;
+                    heading = d;
+                }
             }
 
-            if (_flowDirections.Count == 0)
+            if (float.IsNegativeInfinity(best))
             {
                 if (length == 1)
                 {
@@ -2530,7 +2571,9 @@ public sealed class HexMapGenerator
                 break;
             }
 
-            direction = _flowDirections[_rng.RandiRange(0, _flowDirections.Count - 1)];
+            // Carry the new heading out of a bend instead of tracing a staircase.
+            justTurned = length > 1 && direction != heading;
+            direction = heading;
             cell.SetOutgoingRiver(direction);
             length += 1;
 
@@ -2546,6 +2589,19 @@ public sealed class HexMapGenerator
         }
 
         return length;
+
+        // Also check the unfinished river: it isn't in the clearance field yet.
+        // Leave a dry hex between channels, except when flowing into another spring.
+        bool HasRoom(HexCell candidate)
+        {
+            for (var d = HexDirection.NE; d <= HexDirection.NW; d++)
+            {
+                HexCell n = candidate.GetNeighbor(d);
+                if (n == null || n == cell || !n.HasRiver) continue;
+                if (n == origin || n.HasIncomingRiver || n.Elevation > candidate.Elevation) return false;
+            }
+            return true;
+        }
     }
 
     /// <summary>

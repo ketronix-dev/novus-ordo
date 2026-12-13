@@ -146,7 +146,8 @@ public sealed class HexGrid
             HexCell cell = _cells[i];
             Vector3 position = cell.Position;
             center[i] = new Vector2(position.X, position.Z);
-            river[i] = cell.HasIncomingRiver || cell.HasOutgoingRiver;
+            // Only a through-channel needs a pass. A spring starts on the flank.
+            river[i] = cell.HasIncomingRiver && cell.HasOutgoingRiver;
 
             if (cell.IsUnderwater || !HexMetrics.IsMountainTerrain(cell.TerrainTypeIndex))
             {
@@ -165,12 +166,16 @@ public sealed class HexGrid
             }
 
             HexHash hash = HexMetrics.SampleHashGrid(position);
-            // 0.65x scales every peak down by the same 35% without changing the
-            // shape of the range -- enclosed summits are still taller than the
-            // ends, and the per-cell hash still spreads neighbouring heights.
-            const float heightScale = 0.65f;
-            peak[i] = (10f + enclosing / 6f * 10f + hash.A * 7f) * heightScale;
-            center[i] += new Vector2(hash.B - 0.5f, hash.C - 0.5f) * (2f * HexMetrics.MountainApexJitter);
+            peak[i] = 7f + enclosing * 1.25f + hash.A * hash.A * 8f;
+            Vector2 offset = new(hash.B - 0.5f, hash.C - 0.5f);
+            offset *= 2f * HexMetrics.MountainApexJitter;
+            if (cell.HasRiverBeginOrEnd)
+            {
+                // Put the summit on dry ground just behind the tapered tip.
+                Vector3 summit = HexMetrics.Perturb(HexMetrics.RiverCenter(cell));
+                offset = new Vector2(summit.X, summit.Z) - center[i];
+            }
+            center[i] += offset * (HexMetrics.MountainApexJitter / MathF.Max(offset.Length(), HexMetrics.MountainApexJitter));
         }
 
         HexMetrics.SetMountainField(peak, river, center, _cellCountX, _cellCountZ);

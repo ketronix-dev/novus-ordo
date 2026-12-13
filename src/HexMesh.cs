@@ -388,6 +388,26 @@ public sealed class HexMesh
     /// <summary>Boundary points from the last Apply (smooth-normal meshes only).</summary>
     public SeamPoint[] Seam { get; private set; } = Array.Empty<SeamPoint>();
 
+    // Fifteen tightly spaced channel rows shrink the normal filter to a
+    // fraction of the surrounding fan. Sample the uncut slope at fan scale.
+    public void SmoothSpringNormals(Vector3 center)
+    {
+        float[] v = VertexData;
+        const float span = HexMetrics.OuterRadius * HexMetrics.SolidFactor;
+        for (int i = 0; i < v.Length; i += FloatsPerVertex)
+        {
+            Vector3 p = new(v[i], 0f, v[i + 2]);
+            float r = new Vector2(p.X - center.X, p.Z - center.Z).Length();
+            if (r >= 4.3f) continue;
+            Vector3 dx = Vector3.UnitX * span, dz = Vector3.UnitZ * span;
+            Vector3 slope = new(HexMetrics.MountainRise(p - dx) - HexMetrics.MountainRise(p + dx),
+                2f * span, HexMetrics.MountainRise(p - dz) - HexMetrics.MountainRise(p + dz));
+            Vector3 n = new(v[i + 3], v[i + 4], v[i + 5]);
+            n = slope.Normalized().Lerp(n, Mathf.SmoothStep(2.5f, 4.3f, r)).Normalized();
+            v[i + 3] = n.X; v[i + 4] = n.Y; v[i + 5] = n.Z;
+        }
+    }
+
     public unsafe void SetSeamNormal(SeamPoint point, Vector3 normal)
     {
         point.Applied = normal;

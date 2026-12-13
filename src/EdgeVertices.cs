@@ -10,9 +10,9 @@ public struct EdgeVertices
     public Vector3 V1, VA, VA2, VA3, V2, V3, V4, VB3, VB2, VB, V5;
     public float Channel; // Wetness at V2..V4, fading to zero across a mouth.
 
-    public EdgeVertices(Vector3 corner1, Vector3 corner2)
+    public EdgeVertices(Vector3 corner1, Vector3 corner2, float channelWidth = 1f)
     {
-        const float b = HexMetrics.BankInset;
+        float b = 0.5f - (0.5f - HexMetrics.BankInset) * channelWidth;
         V1 = corner1;
         VA = corner1.Lerp(corner2, b * 0.25f);
         VA2 = corner1.Lerp(corner2, b * 0.5f);
@@ -41,13 +41,14 @@ public struct EdgeVertices
     /// with the neighbouring edges' fans, and moving them would tear the surface
     /// open along those seams.
     /// </summary>
-    public void CarveStreamBed(float streamBedY, float surfaceY)
+    public void CarveStreamBed(HexCell cell, float channelWidth)
     {
+        if (channelWidth < 1f) this = new EdgeVertices(V1, V5, channelWidth);
         // The water ends at V2/V4. Bury its edges in the bank, even after
         // the terrain's curved subdivision rounds the lip.
-        float shoulder = surfaceY + 0.18f;
-        Channel = 1f;
-        V3.Y = streamBedY;
+        float shoulder = cell.IsMountainSpring ? cell.Position.Y : cell.RiverSurfaceY + 0.18f;
+        Channel = cell.IsMountainSpring ? 0f : 1f;
+        V3.Y = cell.StreamBedY;
         V2.Y = shoulder;
         V4.Y = shoulder;
 

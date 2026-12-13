@@ -7,11 +7,6 @@
 // keeps UVs stable regardless of elevation, but smears the texels down every
 // steep face; blending the three world-axis projections by the surface
 // normal removes it.
-//
-// Drawn without back-face culling: Perturb can locally swap two adjacent
-// edge vertices and fold a sliver of a fan face-down. With culling on, every
-// such fold reads as a see-through slit in the ground; drawing both faces
-// closes it, and the position-welded smooth normals still point up there.
 
 in vec3 v_worldPos;
 in vec3 v_normal;
@@ -26,6 +21,7 @@ in vec4 v_resource;
 // channels and type 4 in u_terrain1.r, tinted by u_terrainTints.
 uniform sampler2D u_terrain0;
 uniform sampler2D u_terrain1;
+uniform sampler2D u_noise;
 uniform vec3 u_terrainTints[5];
 uniform sampler2D u_gridTex;
 uniform int u_showGrid;
@@ -37,18 +33,18 @@ uniform int u_showGrid;
 // the body, snow only the caps.
 const float ROCK_START = 16.5;
 const float ROCK_FULL = 21.0;
-const vec3 MOUNTAIN_ROCK = vec3(0.1473, 0.1329, 0.1473); // sRGB (0.42, 0.40, 0.42)
+const vec3 MOUNTAIN_ROCK = vec3(0.143, 0.139, 0.137);
 // Sheer faces read darker than ledges, which gives a peak its legible shape.
 const float CLIFF_DARKENING = 0.5;
 // Summits reach ~42 and the plains sit at ~12: the tallest peaks are capped,
 // the lesser ones stay bare rock.
-const float SNOW_START = 21.2;
-const float SNOW_FULL = 25.5;
+const float SNOW_START = 22.0;
+const float SNOW_FULL = 26.5;
 const vec3 SNOW = vec3(0.8900, 0.9331, 1.0); // sRGB (0.95, 0.97, 1.0)
 // Snow settles on ledges and gentle upper slopes and slides off anything
 // steeper: 1 = level ground, 0 = a sheer face.
-const float SNOW_SLOPE_MIN = 0.30;
-const float SNOW_SLOPE_MAX = 0.62;
+const float SNOW_SLOPE_MIN = 0.48;
+const float SNOW_SLOPE_MAX = 0.83;
 
 // Per terrain type (sand, grass, swamp, stone, snow): GGX roughness, so wet mud
 // and snow catch a sheen the dry ground doesn't, and the strength of the
@@ -110,12 +106,22 @@ void main() {
 	float up = N.y;
 
 	float rocky = smoothstep(ROCK_START, ROCK_FULL, v_worldPos.y);
-	vec3 rock = MOUNTAIN_ROCK * mix(1.0 - CLIFF_DARKENING, 1.0, clamp(up, 0.0, 1.0));
-	c = mix(c, rock * vis, rocky);
-
-	float snow_height = smoothstep(SNOW_START, SNOW_FULL, v_worldPos.y);
-	float snow_face = smoothstep(SNOW_SLOPE_MIN, SNOW_SLOPE_MAX, up);
-	c = mix(c, SNOW * vis, snow_height * snow_face);
+	float snow = 0.0;
+	// Stretch fractures down the rock face. Use the same ledges for colour
+	// and snow cover so the snowline catches on outcrops instead of a contour.
+	vec2 uv = (v_worldPos.xz + v_worldPos.y * vec2(0.18, -0.12)) * (4.0 * TILING_SCALE);
+	vec2 dx = dFdx(uv), dy = dFdy(uv);
+	if (rocky > 0.0) {
+		vec2 strata = textureGrad(u_noise, uv, dx, dy).rg - 0.5;
+		float grain = textureGrad(u_noise, uv * 3.0, dx * 3.0, dy * 3.0).b - 0.5;
+		float ledge = strata.r + 0.55 * grain;
+		vec3 rock = MOUNTAIN_ROCK + vec3(0.09, 0.035, -0.03) * strata.g;
+		rock *= (1.0 + 1.6 * ledge) * mix(1.0 - CLIFF_DARKENING, 1.0, clamp(up, 0.0, 1.0));
+		c = mix(c, rock * vis, rocky);
+		snow = smoothstep(SNOW_START, SNOW_FULL, v_worldPos.y + 9.0 * ledge)
+		     * smoothstep(SNOW_SLOPE_MIN, SNOW_SLOPE_MAX, up + 0.65 * ledge);
+		c = mix(c, SNOW * vis, snow);
+	}
 
 	// Damp earth follows the carved lip, broken up by the terrain's own grain.
 	float bank = 0.0;
@@ -144,9 +150,9 @@ void main() {
 	float detail = dot(vec3(Detail(types.x), Detail(types.y), Detail(types.z)), v_weights);
 	roughness = mix(roughness, ROCK_ROUGHNESS, rocky);
 	detail = mix(detail, ROCK_DETAIL, rocky);
-	roughness = mix(roughness, SNOW_ROUGHNESS, snow_height * snow_face);
+	roughness = mix(roughness, SNOW_ROUGHNESS, snow);
 	roughness = mix(roughness, 0.58, bank);
-	detail = mix(detail, SNOW_DETAIL, snow_height * snow_face);
+	detail = mix(detail, SNOW_DETAIL, snow);
 	if (u_detailOn == 0) {
 		detail = 0.0;
 		roughness = 0.9;

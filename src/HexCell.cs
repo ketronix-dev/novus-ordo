@@ -272,13 +272,17 @@ public class HexCell
                (_hasOutgoingRiver && _outgoingRiver == direction);
     }
 
-    public float StreamBedY => RiverSurfaceY - HexMetrics.StreamDepth;
+    public bool IsMountainSpring => HasRiverBeginOrEnd && !IsUnderwater && HexMetrics.IsMountainTerrain(_terrainTypeIndex);
+
+    public float RiverBankY => IsMountainSpring ? Position.Y : RiverSurfaceY + 0.38f;
+    public float StreamBedY => RiverSurfaceY - (IsMountainSpring ? 0.22f : HexMetrics.StreamDepth);
 
     public float RiverSurfaceY
     {
         get
         {
-            float y = Position.Y + HexMetrics.RiverElevationOffset * HexMetrics.ElevationStep;
+            // A narrow spring follows the rock face instead of cutting a full-depth trench.
+            float y = Position.Y + (IsMountainSpring ? -0.06f : HexMetrics.RiverElevationOffset * HexMetrics.ElevationStep);
             if (_hasOutgoingRiver)
             {
                 HexCell neighbor = GetNeighbor(_outgoingRiver);
@@ -398,8 +402,16 @@ public class HexCell
         _roads[index] = state;
         HexCell neighbor = _neighbors[index];
         neighbor._roads[(int)((HexDirection)index).Opposite()] = state;
-        neighbor.RefreshSelfOnly();
-        RefreshSelfOnly();
+        if (HasRiverThroughEdge((HexDirection)index))
+        {
+            neighbor.Refresh();
+            Refresh();
+        }
+        else
+        {
+            neighbor.RefreshSelfOnly();
+            RefreshSelfOnly();
+        }
     }
 
     public int TerrainTypeIndex
@@ -418,7 +430,7 @@ public class HexCell
                 if (wasSwamp != IsSwamp || wasMountain != HexMetrics.IsMountainTerrain(value))
                 {
                     RefreshPosition();
-                    Refresh();
+                    Refresh(wasMountain);
                 }
             }
         }
@@ -515,11 +527,11 @@ public class HexCell
             return;
         }
         _hasOutgoingRiver = false;
-        RefreshSelfOnly();
+        Refresh();
 
         HexCell neighbor = GetNeighbor(_outgoingRiver);
         neighbor._hasIncomingRiver = false;
-        neighbor.RefreshSelfOnly();
+        neighbor.Refresh();
     }
 
     public void RemoveIncomingRiver()
@@ -529,11 +541,11 @@ public class HexCell
             return;
         }
         _hasIncomingRiver = false;
-        RefreshSelfOnly();
+        Refresh();
 
         HexCell neighbor = GetNeighbor(_incomingRiver);
         neighbor._hasOutgoingRiver = false;
-        neighbor.RefreshSelfOnly();
+        neighbor.Refresh();
     }
 
     public void SetOutgoingRiver(HexDirection direction)
@@ -589,29 +601,29 @@ public class HexCell
         cell._neighbors[(int)direction.Opposite()] = this;
     }
 
-    /// <summary>Refresh this cell's chunk, plus neighbor chunks that share an edge.</summary>
-    private void Refresh()
+    private void Refresh(bool wasMountain = false)
     {
         if (Chunk == null)
         {
             return;
         }
-        Chunk.Refresh();
-        for (int i = 0; i < 6; i++)
-        {
-            HexCell neighbor = _neighbors[i];
-            if (neighbor != null && neighbor.Chunk != Chunk)
-            {
-                neighbor.Chunk.Refresh();
-            }
-        }
+        // Moving a summit affects the next ring's slopes (owned up to two
+        // cells away). Adding or removing one also changes adjacent summits.
+        int radius = HasRiver ? HexMetrics.RiverTaperCells : 1;
+        RefreshChunks(wasMountain || HexMetrics.IsMountainTerrain(_terrainTypeIndex) ? 3 : radius);
         if (Unit != null)
         {
             Unit.ValidateLocation();
         }
     }
 
-    /// <summary>Refresh only this cell's chunk (used for river-only changes).</summary>
+    private void RefreshChunks(int radius)
+    {
+        Chunk?.Refresh();
+        if (radius == 0) return;
+        foreach (HexCell neighbor in _neighbors) neighbor?.RefreshChunks(radius - 1);
+    }
+
     private void RefreshSelfOnly()
     {
         Chunk?.Refresh();
