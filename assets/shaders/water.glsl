@@ -117,13 +117,20 @@ float LakeFactor() {
 uniform sampler2D u_offshore;
 uniform vec4 u_offshoreRect;
 
-// Signed distance to the nearest lake outline (LakeShapes; negative inside,
-// 64 far from any lake). A lake's water is a flat lattice clipped to it here,
-// so the shore is smooth whatever the mesh under it.
+// Signed distance to the nearest lake or sea outline (negative inside).
 uniform sampler2D u_lakeField;
 uniform vec4 u_lakeRect;
 float LakeShore(vec2 xz) {
 	return texture(u_lakeField, (xz - u_lakeRect.xy) / u_lakeRect.zw).r;
+}
+
+// The surf crosses the open-water, beach and estuary meshes. Only swamps
+// still follow their own mesh edges.
+float ShoreBand() {
+	if (v_swamp >= 0.5) return v_uv.y;
+	float d = LakeShore(v_worldPos.xz);
+	if (d > 0.0) discard;
+	return smoothstep(-3.0, 0.0, d);
 }
 
 // 0 along the coast, 1 on the open sea from about three cells out; 0 on lakes.
@@ -357,7 +364,7 @@ vec3 WaveNormal(vec2 worldXZ, float t, float strength) {
 	return normalize(vec3(slope.x * strength, 1.0, slope.y * strength));
 }
 
-// Keep the softer, UV-driven fringe on lakes.
+// Keep the softer fringe on lakes.
 float LakeFoam(float shore, vec2 worldXZ, sampler2D noiseTex, float t) {
 	vec2 noiseUV = worldXZ * (3.0 * TILING_SCALE) + vec2(t * 0.035, -t * 0.045);
 	vec4 noise = texture(noiseTex, noiseUV);
@@ -432,10 +439,12 @@ float DepthIntersectionFoam(
 float ShoreFoam(float shore, float depthBelow, float foamDist) {
 	float contact = DepthIntersectionFoam(depthBelow, v_worldPos.xz, u_noise, u_time, foamDist)
 		* (1.0 - smoothstep(0.30, 0.75, shore));
+	if (shore <= 0.0) return contact;
 	if (LakeFactor() >= 1.0) {
 		return max(contact, LakeFoam(shore, v_worldPos.xz, u_noise, u_time));
 	}
 	float depth = depthBelow * (u_cameraPos.y - v_worldPos.y) / v_viewDepth;
+	depth = min(depth, 1.5 * (1.0 - shore));
 	vec2 p = v_worldPos.xz / CHUNK_WIDTH;
 	vec2 swell = texture(u_noise, p * 2.0 + vec2(0.009, -0.006) * u_time).rg;
 	vec2 lace = texture(u_noise, p * 17.0 + vec2(-0.031, 0.043) * u_time).ba;
@@ -448,6 +457,11 @@ float ShoreFoam(float shore, float depthBelow, float foamDist) {
 	float foam = (0.30 * fringe + 0.55 * crest * wash) * (0.15 + 0.85 * bubbles);
 	// Match the open-water contact term at the seam, then let the wash replace it.
 	return mix(contact, foam * (1.0 - g_swamp), smoothstep(0.0, 0.22, shore));
+}
+
+// Fade into the beach even where the outline clips a still-submerged bed.
+float ShoreOpacity(float thickness, float shore, float foam) {
+	return max(smoothstep(0.02, 0.40, thickness), foam) * (1.0 - smoothstep(0.92, 1.0, shore));
 }
 
 // Reconstruct the refracted bed once for both absorption and focused sunlight.

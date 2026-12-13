@@ -675,7 +675,7 @@ public static class HexMetrics
         return SampleGroundNoise(position, NoiseScale);
     }
 
-    private static Vector4 SampleGroundNoise(Vector3 position, float scale)
+    internal static Vector4 SampleGroundNoise(Vector3 position, float scale)
     {
         Vector4 sample = SampleBilinear(position.X * scale, position.Z * scale);
         // The first half-cell duplicates the east edge. Complete the entire

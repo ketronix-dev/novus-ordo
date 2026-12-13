@@ -1,4 +1,4 @@
-// A river mouth's fan: shore water (uv.y = shore gradient) blended with river
+// A river mouth's fan: shore water blended with river
 // water (uv.x = riverness), carrying silt and flow streaks out into the sea.
 
 const vec3 SILT = vec3(0.0732, 0.1706, 0.1473);    // sRGB (0.30, 0.45, 0.42)
@@ -9,7 +9,7 @@ void main() {
 	float visibility = mix(0.25, 1.0, v_cell0.x * v_weights.r + v_cell1.x * v_weights.g);
 	float explored = v_cell0.y * v_weights.r + v_cell1.y * v_weights.g;
 
-	float shore = v_uv.y;
+	float shore = ShoreBand();
 	float riverness = v_uv.x;
 	float surface_z = v_viewDepth;
 	float depth_below = max(0.0, SceneDepthAt(u_sceneDepth, screen_uv, u_invProj) - surface_z);
@@ -50,5 +50,5 @@ void main() {
 		max(surface, 0.0) * visibility, n,
 		mix(mix(0.4, 1.0, fresnel), 0.1, foam) * explored,
 		mix(mix(0.03, 0.12, absorbed), 0.65, foam),
-		explored * max(smoothstep(0.02, 0.40, thickness), foam));
+		explored * ShoreOpacity(thickness, shore, foam));
 }

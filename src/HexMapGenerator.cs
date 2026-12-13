@@ -352,7 +352,7 @@ public sealed class HexMapGenerator
         // behind it into a lake, which RemoveCoastalLakes then judges on its
         // distance from the sea like any other.
         FillCoastalPockets();
-        RemoveCoastalLakes();
+        int[] coastDistance = RemoveCoastalLakes();
         RemoveEdgeLakes();
         ClotheEmergedSeabed();
         // Last of the land passes: DrainCell repaints a biome onto every cell it
@@ -361,7 +361,7 @@ public sealed class HexMapGenerator
         // After the lake passes: draining a lake that a river ran through raises
         // its cells one at a time, and a link whose downstream cell rose first is
         // dropped as uphill, cutting the river in two.
-        GrowLakes(); // before JoinRiverEnds: draining a lake can cut a river through it
+        GrowLakes(coastDistance); // before JoinRiverEnds: draining a lake can cut a river through it
         JoinRiverEnds();
         CarveRiverValleys();
         ClearPlantsAlongRivers();
@@ -832,11 +832,11 @@ public sealed class HexMapGenerator
     /// ground, which is a state the grid already supports (HasRiverBeginOrEnd);
     /// a river that merely flowed *through* one carries on unaffected.
     /// </summary>
-    private void RemoveCoastalLakes()
+    private int[] RemoveCoastalLakes()
     {
         if (MinLakeDistanceFromCoast <= 0)
         {
-            return;
+            return null;
         }
 
         bool[] isOcean = MarkOcean();
@@ -880,6 +880,7 @@ public sealed class HexMapGenerator
 
             DrainCell(i);
         }
+        return toOcean;
     }
 
     /// <summary>
@@ -1080,7 +1081,7 @@ public sealed class HexMapGenerator
         {
             for (int x = 0; x < cellCountX; x++)
             {
-                if (z != 0 && z != cellCountZ - 1 && x != 0 && x != cellCountX - 1)
+                if (z != 0 && z != cellCountZ - 1 && (Grid.Wrapping || (x != 0 && x != cellCountX - 1)))
                 {
                     continue;
                 }
@@ -2292,6 +2293,14 @@ public sealed class HexMapGenerator
             }
 
             int limit = Mathf.Max(floor[i], cell.WaterLevel);
+            for (HexDirection dir = HexDirection.NE; dir <= HexDirection.NW; dir++)
+            {
+                HexCell bankWater = cell.GetNeighbor(dir);
+                if (bankWater != null && bankWater.IsUnderwater)
+                {
+                    limit = Mathf.Max(limit, bankWater.WaterLevel);
+                }
+            }
             int target = Mathf.Max(cell.Elevation - drop, limit);
             if (target < cell.Elevation)
             {
@@ -2445,7 +2454,7 @@ public sealed class HexMapGenerator
     /// no room to reach the minimum is drained. Own random stream, so the rest
     /// of a seeded map stays as it was.
     /// </summary>
-    private void GrowLakes()
+    private void GrowLakes(int[] coastDistance)
     {
         var rng = new Rng { Seed = (ulong)Seed ^ 0x1A4Eul };
         var lake = new List<HexCell>();
@@ -2599,8 +2608,15 @@ public sealed class HexMapGenerator
             }
         }
 
-        static bool CanFlood(HexCell cell, int level)
+        bool CanFlood(HexCell cell, int level)
         {
+            int x = cell.Index % Grid.CellCountXValue, z = cell.Index / Grid.CellCountXValue;
+            if (coastDistance?[cell.Index] <= MinLakeDistanceFromCoast ||
+                z <= LakeFreeEdgeCells || z >= Grid.CellCountZValue - 1 - LakeFreeEdgeCells ||
+                (!Grid.Wrapping && (x <= LakeFreeEdgeCells || x >= Grid.CellCountXValue - 1 - LakeFreeEdgeCells)))
+            {
+                return false;
+            }
             if (cell.IsUnderwater || cell.Elevation != level ||
                 HexMetrics.IsMountainTerrain(cell.TerrainTypeIndex))
             {
@@ -2613,7 +2629,7 @@ public sealed class HexMapGenerator
                 {
                     return false;
                 }
-                bool sameLake = n.IsUnderwater && n.WaterLevel == level;
+                bool sameLake = n.IsUnderwater && lake.Contains(n);
                 if (!sameLake && (n.IsUnderwater || n.Elevation < level))
                 {
                     return false;

@@ -620,7 +620,7 @@ public class HexCell
         }
     }
 
-    private void RefreshChunks(int radius)
+    internal void RefreshChunks(int radius)
     {
         Chunk?.Refresh();
         if (radius == 0) return;

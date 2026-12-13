@@ -337,9 +337,11 @@ public sealed class HexGridChunk
             center2.X -= HexMetrics.WrapSize * HexMetrics.InnerDiameter;
         }
         center2.Y = center.Y;
+        // Cover the furthest warped inlet; the fragment shader cuts the strip back.
+        float bank = cell.IsSwamp ? HexMetrics.SolidFactor : 0.2f;
         var e2 = new EdgeVertices(
-            center2 + HexMetrics.GetSecondSolidCorner(direction.Opposite()),
-            center2 + HexMetrics.GetFirstSolidCorner(direction.Opposite()));
+            center2 + HexMetrics.GetSecondCorner(direction.Opposite()) * bank,
+            center2 + HexMetrics.GetFirstCorner(direction.Opposite()) * bank);
 
         if (cell.HasRiverThroughEdge(direction))
         {
@@ -379,7 +381,7 @@ public sealed class HexGridChunk
             }
             Vector3 v3 = center3 + (nextNeighbor.IsUnderwater
                 ? HexMetrics.GetFirstWaterCorner(direction.Previous())
-                : HexMetrics.GetFirstSolidCorner(direction.Previous()));
+                : HexMetrics.GetFirstCorner(direction.Previous()) * bank);
             v3.Y = center.Y;
             _waterShore.AddTriangle(e1.V5, e2.V5, v3);
             _waterShore.AddTriangleUV(

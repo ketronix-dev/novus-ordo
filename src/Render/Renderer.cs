@@ -35,7 +35,7 @@ public sealed unsafe class Renderer : IDisposable
     private static readonly Vector3 Ambient = Background * 0.3f;
     private static readonly ColorF UnitColor = new(0f, 0f, 1f);
 
-    private readonly ShaderProgram _terrain, _road, _water, _shore, _estuary, _river, _lit;
+    private readonly ShaderProgram _terrain, _road, _water, _estuary, _river, _lit;
     private readonly ShaderProgram _sceneCopy, _tonemap, _overlay, _fxaa;
     private readonly ShaderProgram[] _sceneShaders;
 
@@ -113,7 +113,6 @@ public sealed unsafe class Renderer : IDisposable
         _terrain = new ShaderProgram("hex.vs", "terrain.fs");
         _road = new ShaderProgram("hex.vs", "road.fs");
         _water = new ShaderProgram("hex.vs", "water.fs", "water.glsl");
-        _shore = new ShaderProgram("hex.vs", "shore.fs", "water.glsl");
         _estuary = new ShaderProgram("hex.vs", "estuary.fs", "water.glsl");
         _river = new ShaderProgram("hex.vs", "river.fs", "water.glsl");
         _lit = new ShaderProgram("lit.vs", "lit.fs");
@@ -121,7 +120,7 @@ public sealed unsafe class Renderer : IDisposable
         _tonemap = new ShaderProgram("fullscreen.vs", "tonemap.fs");
         _fxaa = new ShaderProgram("fullscreen.vs", "fxaa.fs");
         _overlay = new ShaderProgram("overlay.vs", "overlay.fs");
-        _sceneShaders = new[] { _terrain, _road, _water, _shore, _estuary, _river, _lit, _overlay };
+        _sceneShaders = new[] { _terrain, _road, _water, _estuary, _river, _lit, _overlay };
 
         byte[][] shades = HexMetrics.BuildTerrainShadeData();
         _terrain0 = CreateTexture(shades[0], HexMetrics.TerrainTextureSize, HexMetrics.TerrainTextureSize, true, true);
@@ -492,7 +491,7 @@ public sealed unsafe class Renderer : IDisposable
         if (water)
         {
             DrawWater(_water, visible, c => c.Water);
-            DrawWater(_shore, visible, c => c.WaterShore);
+            DrawWater(_water, visible, c => c.WaterShore);
             DrawWater(_estuary, visible, c => c.Estuaries);
             DrawWater(_river, visible, c => c.Rivers);
         }
@@ -589,7 +588,7 @@ public sealed unsafe class Renderer : IDisposable
         _offshoreRect = grid.OffshoreRect;
     }
 
-    /// <summary>Re-upload the lake outlines' distance field (LakeShapes) after it was rebuilt.</summary>
+    /// <summary>Re-upload the shoreline distance field after it was rebuilt.</summary>
     private void UploadLakeField()
     {
         if (LakeShapes.Version == _lakeVersion || LakeShapes.GpuData.Length == 0)

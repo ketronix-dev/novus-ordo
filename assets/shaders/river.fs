@@ -32,7 +32,7 @@ const float WAVE_STRENGTH = 0.22;
 const float CAUSTIC_STRENGTH = 0.2;
 
 void main() {
-	// The stretch of a river under a lake's surface.
+	// Hide the reach under a lake or sea, leaving a small overlap at the mouth.
 	if (LakeShore(v_worldPos.xz) < -0.6) {
 		discard;
 	}

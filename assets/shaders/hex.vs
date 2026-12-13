@@ -36,9 +36,10 @@ void main() {
 	v_cell1 = hex_get_cell_data(a_cellIndices.y);
 	v_cell2 = hex_get_cell_data(a_cellIndices.z);
 	// In standing water, terrain 2 is a mud bed. Dry shore vertices (uv.y = 1)
-	// inherit the water cell's material, not the biome on the bank.
+	// inherit the water cell's material. The lake lattice (alpha 0) can
+	// extend over dry mud without picking up swamp shading.
 	vec3 mud = vec3(equal(round(vec3(v_cell0.w, v_cell1.w, v_cell2.w)), vec3(2.0)));
-	v_swamp = a_uv.y == 1.0 ? mud.x : dot(mud, v_weights);
+	v_swamp = a_cellWeights.a == 0.0 ? 0.0 : (a_uv.y == 1.0 ? mud.x : dot(mud, v_weights));
 	// Blended here: a triangle's three vertices share their cell indices, so this
 	// interpolates exactly like blending per fragment by v_weights.
 	v_resource = hex_get_resource(a_cellIndices.x) * a_cellWeights.x

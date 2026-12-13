@@ -5,16 +5,17 @@ using System.Numerics;
 namespace NovusOrdo;
 
 /// <summary>
-/// The shoreline of every lake, as a world-space field independent of the hex
+/// The shoreline of lakes and seas, as a world-space field independent of the hex
 /// grid. Lakes stay per-cell water in the data (rivers, pathfinding, owners
 /// and resources are unchanged); only what is drawn follows this field.
 ///
-/// A lake's outline is a smooth union of a disc on every lake cell and a band
+/// A small lake's outline is a smooth union of a disc on every lake cell and a band
 /// between neighbouring ones, bent by a broad noise warp and frayed by a fine
 /// one, plus a channel out to every edge a river crosses so rivers still reach
-/// the water. The field holds, per texel (InnerDiameter / 16
+/// the water. Seas and large lakes use the smoothed distance difference between
+/// water and land instead. The field holds, per texel (InnerDiameter / 16
 /// apart), the signed distance to that outline (negative inside), the lake's
-/// surface height and how much of the texel lies in a lake cell.
+/// surface height and how much of the texel lies in a water cell.
 ///
 /// Three things read it, all through pure functions of world position, so
 /// the terrain stays watertight:
@@ -38,7 +39,7 @@ public static class LakeShapes
     private const float BandBottom = 4f;
     private const float None = 64f;
     /// <summary>How far below the surface the ground sits at the waterline.</summary>
-    private const float Sink = 0.35f;
+    private const float Sink = 0.55f;
     /// <summary>Rise of the ground per world unit away from the waterline.</summary>
     private const float BankSlope = 0.6f;
     /// <summary>Deepest the shaping digs below the surface; the lake cell's own bed is about this deep.</summary>
@@ -60,6 +61,10 @@ public static class LakeShapes
 
     private readonly record struct Disc(Vector2 Center, float Radius);
     private readonly record struct Channel(Vector2 From, Vector2 To, float Radius);
+    private readonly record struct WaterCell(int? Level, HexDirection? In, HexDirection? Out);
+    private static WaterCell[] _previous = [];
+    private static HexCell _first;
+    private static int[] _layout = [];
 
     /// <summary>
     /// Mark lake cells and rebuild the field. A lake is a connected body of
@@ -69,13 +74,27 @@ public static class LakeShapes
     public static void Build(HexGrid grid)
     {
         int countX = grid.CellCountXValue, countZ = grid.CellCountZValue, cells = countX * countZ;
+        // Painting a road, biome or owner does not move the shoreline. A new map
+        // needs classification even when all its water matches the previous one.
+        var current = new WaterCell[cells];
+        for (int i = 0; i < cells; i++)
+        {
+            HexCell cell = grid.GetCellByIndex(i);
+            if (cell.IsUnderwater && !cell.IsSwamp)
+            {
+                current[i] = new(cell.WaterLevel, cell.HasIncomingRiver ? cell.IncomingRiver : null,
+                    cell.HasOutgoingRiver ? cell.OutgoingRiver : null);
+            }
+        }
+        bool sameMap = _first == grid.GetCellByIndex(0);
+        if (sameMap && current.AsSpan().SequenceEqual(_previous)) return;
+        if (!sameMap) _layout = new int[cells];
         _wrapping = grid.Wrapping;
         float mapWidth = countX * HexMetrics.InnerDiameter;
         _originX = _wrapping ? 0f : -HexMetrics.InnerDiameter;
         _originZ = -2f * HexMetrics.OuterRadius;
-        float width = _wrapping ? mapWidth : (countX + 2f) * HexMetrics.InnerDiameter;
         float height = (countZ * 1.5f + 4f) * HexMetrics.OuterRadius;
-        int w = (int)MathF.Ceiling(width / Texel), h = (int)MathF.Ceiling(height / Texel);
+        int w = (countX + (_wrapping ? 0 : 2)) * 16, h = (int)MathF.Ceiling(height / Texel);
         if (w != _width || h != _height)
         {
             _width = w;
@@ -90,20 +109,20 @@ public static class LakeShapes
 
         var lake = new List<HexCell>();
         var seen = new bool[cells];
+        var broad = new bool[cells];
         var discs = new List<Disc>();
         var channels = new List<Channel>();
         for (int i = 0; i < cells; i++)
         {
             HexCell start = grid.GetCellByIndex(i);
-            start.IsLake = false;
-        }
-        for (int i = 0; i < cells; i++)
-        {
-            HexCell start = grid.GetCellByIndex(i);
-            if (seen[i] || !start.IsUnderwater || start.IsSwamp)
+            if (current[i].Level == null)
             {
+                if (_layout[i] != 0) start.RefreshChunks(2);
+                start.IsLake = false;
+                _layout[i] = 0;
                 continue;
             }
+            if (seen[i]) continue;
             lake.Clear();
             lake.Add(start);
             seen[i] = true;
@@ -124,25 +143,109 @@ public static class LakeShapes
                     }
                 }
             }
-            if (sea)
-            {
-                continue;
-            }
+            // The local disc layout is ambiguous beyond half a wrap, and
+            // becomes quadratic for large basins.
+            bool useCoast = sea || lake.Count > 64 || (_wrapping && lake.Count * 2 >= countX);
+            int layout = sea ? -1 : useCoast ? -2 : i + 1;
             foreach (HexCell cell in lake)
             {
-                cell.IsLake = true;
+                // Closing a strait changes the whole basin; moving a small
+                // lake's first cell changes the noise offset around all its banks.
+                if (sameMap && (_layout[cell.Index] != layout || current[cell.Index] != _previous[cell.Index]))
+                {
+                    cell.RefreshChunks(2);
+                }
+                _layout[cell.Index] = layout;
+                cell.IsLake = !sea;
+                broad[cell.Index] = useCoast;
             }
-            AddLake(grid, lake, discs, channels, mapWidth);
+            if (!useCoast) AddLake(grid, lake, discs, channels, mapWidth);
         }
+        AddCoasts(grid, broad);
+        _first = grid.GetCellByIndex(0);
+        _previous = current;
 
         var data = new Half[w * h];
         for (int i = 0; i < data.Length; i++)
         {
             data[i] = (Half)Math.Clamp(_distance[i], -None, None);
         }
+        for (int i = 0; i < cells; i++)
+        {
+            HexCell cell = grid.GetCellByIndex(i);
+            if (!cell.IsUnderwater || cell.IsSwamp) continue;
+            System.Diagnostics.Debug.Assert(Sample(cell.Position.X, cell.Position.Z, out _, out _) < 0f);
+        }
         GpuData = data;
         Rect = new Vector4(_originX, _originZ, w * Texel, h * Texel);
         Version++;
+    }
+
+    // A sea can span the wrap seam in every row. Work in a local window instead
+    // of unwrapping the whole body around one cell and testing every disc per texel.
+    private static void AddCoasts(HexGrid grid, bool[] water)
+    {
+        const float dx = HexMetrics.InnerDiameter, dz = 1.5f * HexMetrics.OuterRadius;
+        int cols = grid.CellCountXValue, rows = grid.CellCountZValue;
+        System.Threading.Tasks.Parallel.For(0, _height, z =>
+        {
+            float pz = _originZ + (z + 0.5f) * Texel;
+            for (int x = 0; x < _width; x++)
+            {
+                float px = _originX + (x + 0.5f) * Texel;
+                Vector3 p = new(px, 0f, pz);
+                Vector4 warp = HexMetrics.SampleGroundNoise(p, HexMetrics.NoiseScale * 6f);
+                Vector2 q = new(px + (warp.X - 0.5f) * 10f, pz + (warp.Z - 0.5f) * 10f);
+                float wet = None, dry = None, mouth = None, surface = 0f;
+                int row = (int)MathF.Round(q.Y / dz);
+                for (int j = row - 2; j <= row + 2; j++)
+                {
+                    float shift = (j & 1) * 0.5f;
+                    int col = (int)MathF.Round(q.X / dx - shift);
+                    for (int i = col - 2; i <= col + 2; i++)
+                    {
+                        Vector2 center = new((i + shift) * dx, j * dz);
+                        float r = Vector2.Distance(center, q);
+                        if (r >= 37f) continue;
+                        int ix = _wrapping ? Mathf.PosMod(i, cols) : Math.Clamp(i, 0, cols - 1);
+                        int index = Math.Clamp(j, 0, rows - 1) * cols + ix;
+                        if (!water[index])
+                        {
+                            dry = SmoothMin(dry, r, 6f);
+                            continue;
+                        }
+                        HexCell cell = grid.GetCellByIndex(index);
+                        if (r < wet) surface = cell.WaterSurfaceY;
+                        wet = SmoothMin(wet, r, 6f);
+                        if (!cell.HasRiver || r > 20f) continue;
+                        for (HexDirection d = HexDirection.NE; d <= HexDirection.NW; d++)
+                        {
+                            if (!cell.HasRiverThroughEdge(d) || cell.GetNeighbor(d).IsUnderwater) continue;
+                            Vector2 end = center + MouthOffset(cell, d);
+                            mouth = MathF.Min(mouth, Segment(new Vector2(px, pz), center, end) - 3f);
+                        }
+                    }
+                }
+                if (wet >= 30f) continue;
+                float fine = HexMetrics.SampleGroundNoise(p, HexMetrics.NoiseScale * 24f).Y;
+                // Half the distance difference is zero on the shore. Cap the
+                // inland reach before joining the unwarped mouth, never after.
+                float s = (wet - MathF.Min(dry, 30f)) * 0.5f + (fine - 0.5f) * 2.6f;
+                s = Mathf.Lerp(s, wet - 10f, Mathf.SmoothStep(14f, 28f, wet));
+                s = SmoothMin(s, mouth, 2f);
+                int t = z * _width + x;
+                if (s >= _distance[t]) continue;
+                _distance[t] = s;
+                _surface[t] = surface;
+                _bed[t] = Mathf.SmoothStep(-4f, 4f, dry - wet);
+            }
+        });
+    }
+
+    private static Vector2 MouthOffset(HexCell cell, HexDirection d)
+    {
+        Vector3 edge = HexMetrics.Perturb(cell.Position + HexMetrics.GetSolidEdgeMiddle(d) / HexMetrics.SolidFactor);
+        return new Vector2(edge.X - cell.Position.X, edge.Z - cell.Position.Z);
     }
 
     private static void AddLake(HexGrid grid, List<HexCell> lake, List<Disc> discs, List<Channel> channels, float mapWidth)
@@ -183,10 +286,9 @@ public static class LakeShapes
                 {
                     channels.Add(new Channel(c, Local(n.Position), 7.5f));
                 }
-                if (cell.HasRiverThroughEdge(d))
+                if (cell.HasRiverThroughEdge(d) && !n.IsUnderwater)
                 {
-                    Vector3 edge = (HexMetrics.GetFirstCorner(d) + HexMetrics.GetSecondCorner(d)) * 0.5f;
-                    channels.Add(new Channel(c, c + new Vector2(edge.X, edge.Z) * 1.08f, 3f));
+                    channels.Add(new Channel(c, c + MouthOffset(cell, d), 3f));
                 }
             }
         }
@@ -276,7 +378,7 @@ public static class LakeShapes
 
     private static int Index(int x, int z) => z * _width + (_wrapping ? Mathf.PosMod(x, _width) : x);
 
-    /// <summary>Signed distance to the nearest lake outline (negative inside), its surface height and lake-cell weight.</summary>
+    /// <summary>Signed distance to the nearest shoreline (negative inside), surface height and water-cell weight.</summary>
     public static float Sample(float x, float z, out float surface, out float bed)
     {
         surface = 0f;
@@ -324,7 +426,9 @@ public static class LakeShapes
         // within 1e-3, so the height may change by at most ~3 per unit (the
         // outline's noise steepens the distance by up to ~2x).
         float y = p.Y;
-        float cap = MathF.Max(surface - Sink + BankSlope * s, surface - MaxDepth);
+        // Leave room for the unsplit terrace edges to bridge a small inlet.
+        float slope = Mathf.Lerp(0.38f, BankSlope, Mathf.SmoothStep(0f, 8f, s));
+        float cap = MathF.Max(surface - Sink + slope * s, surface - MaxDepth);
         float hold = 1f - Mathf.SmoothStep(surface + BandBottom, surface + BandTop, y);
         y = Mathf.Lerp(y, MathF.Min(y, cap), hold);
         if (s > 0f && bed > 0f)
@@ -344,9 +448,12 @@ public static class LakeShapes
     public static void AddSurface(HexCell cell, HexMesh water)
     {
         Vector3 c = cell.Position;
-        if (Sample(c.X, c.Z, out _, out _) > HexMetrics.OuterRadius + Reach)
+        if (!cell.IsLake)
         {
-            return;
+            bool nearLake = false;
+            for (HexDirection d = HexDirection.NE; d <= HexDirection.NW; d++)
+                nearLake |= cell.GetNeighbor(d)?.IsLake == true;
+            if (!nearLake) return;
         }
         float r = HexMetrics.OuterRadius + Step;
         int i0 = (int)MathF.Floor((c.X - r) / Step), i1 = (int)MathF.Ceiling((c.X + r) / Step);
@@ -377,8 +484,7 @@ public static class LakeShapes
                 var v01 = new Vector3(x0, s01 < Reach ? y01 : y, z1);
                 var v11 = new Vector3(x1, s11 < Reach ? y11 : y, z1);
                 var indices = new Vector3(cell.Index, cell.Index, cell.Index);
-                // Weight alpha 0 marks the lattice for the shader's clip (other
-                // water has 1), so sea and swamp water near a lake stays whole.
+                // Weight alpha 0 keeps the lattice over dry mud from shading as swamp.
                 water.AddTriangleUnperturbed(v00, v01, v11);
                 water.AddTriangleCellData(indices, LatticeWeights);
                 water.AddTriangleUnperturbed(v00, v11, v10);

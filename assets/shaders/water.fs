@@ -5,10 +5,7 @@
 //   - Crisp, aerated white seafoam
 
 void main() {
-	// Lake lattice (weight alpha 0) beyond its outline.
-	if (v_bank < 0.5 && LakeShore(v_worldPos.xz) > 0.0) {
-		discard;
-	}
+	float shore = ShoreBand();
 	WaterMaterial m = StandingWater(v_swamp);
 	vec2 screen_uv = ScreenUV();
 	float visibility = mix(0.25, 1.0, dot(vec3(v_cell0.x, v_cell1.x, v_cell2.x), v_weights));
@@ -17,12 +14,12 @@ void main() {
 	float surface_z = v_viewDepth;
 	float depth_below = max(0.0, SceneDepthAt(u_sceneDepth, screen_uv, u_invProj) - surface_z);
 
-	vec3 n = OceanSurfaceNormal(v_worldPos.xz, u_noise, u_time, m.waveStrength);
+	vec3 n = OceanSurfaceNormal(v_worldPos.xz, u_noise, u_time, m.waveStrength * (1.0 - shore * 0.75));
 	vec3 world_view = normalize(u_cameraPos - v_worldPos);
 
 	// Refract the floor, easing the offset off as the water thins so the
 	// distortion can't drag the beach out over the waterline.
-	float ref_fade = smoothstep(0.0, 0.5, depth_below);
+	float ref_fade = smoothstep(0.0, 0.5, depth_below) * (1.0 - shore);
 	vec2 refract_uv = screen_uv + n.xz * m.refraction * ref_fade;
 	float refract_depth = SceneDepthAt(u_sceneDepth, refract_uv, u_invProj) - surface_z;
 	if (refract_depth <= 0.0) {
@@ -43,16 +40,12 @@ void main() {
 	float fresnel = SeaFresnel(n, world_view);
 	vec3 surface = mix(body, SeaReflection(n, world_view), fresnel);
 
-	// Foam only where geometry breaks the surface. Whitecaps on a sea this
-	// small read as dust scattered over the water, not as waves.
-	float foam = DepthIntersectionFoam(depth_below, v_worldPos.xz, u_noise, u_time, m.foamDistance);
+	float foam = ShoreFoam(shore, depth_below, m.foamDistance);
 	surface = mix(surface, FoamLit(m.foam, n), foam);
 
-	// Opaque where explored: the floor arrives through the screen sample above,
-	// so alpha is free to carry the fog of war alone.
 	fragColor = WaterOutput(
 		max(surface, 0.0) * visibility, n,
 		mix(mix(0.4, 1.0, fresnel), 0.1, foam) * explored,
 		mix(mix(0.03, 0.12, absorbed), 0.65, foam),
-		explored);
+		explored * ShoreOpacity(thickness, shore, foam));
 }
