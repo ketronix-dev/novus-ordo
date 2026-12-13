@@ -338,7 +338,7 @@ public sealed class HexGridChunk
         }
         center2.Y = center.Y;
         // Cover the furthest warped inlet; the fragment shader cuts the strip back.
-        float bank = cell.IsSwamp ? HexMetrics.SolidFactor : 0.2f;
+        const float bank = 0.2f;
         var e2 = new EdgeVertices(
             center2 + HexMetrics.GetSecondCorner(direction.Opposite()) * bank,
             center2 + HexMetrics.GetFirstCorner(direction.Opposite()) * bank);

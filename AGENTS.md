@@ -188,7 +188,10 @@ log` on `src/HexMapGenerator.cs` shows the pattern.
   lake. Territory borders run over the water (`HexGrid.GroundHeight`), and
   no props stand within 2.5 units of the outline. The generator's
   `GrowLakes` makes every lake 3-4 cells and lowers its banks to the water
-  level.
+  level. Swamp pools get the same disc outline but keep their hex water
+  and shore meshes (`IsLake` stays false; they carry the mud shading); the
+  shore mesh reaches 0.2 of the land cell's corner for every water cell, and
+  `ShoreBand()` clips swamps to the field like lakes and sea.
 - `HexTerritory.cs`: faction territory. Each cell has an `Owner` (0 means no
   one, at most `MaxFactions`). The generator's `CreateTerritories` founds 3
   capitals on a default-size map, scaled with area: a house (special feature

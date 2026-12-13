@@ -124,10 +124,9 @@ float LakeShore(vec2 xz) {
 	return texture(u_lakeField, (xz - u_lakeRect.xy) / u_lakeRect.zw).r;
 }
 
-// The surf crosses the open-water, beach and estuary meshes. Only swamps
-// still follow their own mesh edges.
+// The surf crosses the open-water, beach and estuary meshes; swamps are
+// clipped to their outline the same way.
 float ShoreBand() {
-	if (v_swamp >= 0.5) return v_uv.y;
 	float d = LakeShore(v_worldPos.xz);
 	if (d > 0.0) discard;
 	return smoothstep(-3.0, 0.0, d);

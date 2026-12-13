@@ -61,7 +61,8 @@ public static class LakeShapes
 
     private readonly record struct Disc(Vector2 Center, float Radius);
     private readonly record struct Channel(Vector2 From, Vector2 To, float Radius);
-    private readonly record struct WaterCell(int? Level, HexDirection? In, HexDirection? Out);
+    // Surface carries a swamp's lift (FitSwampsToBanks), so refitting a pool rebuilds the field.
+    private readonly record struct WaterCell(int? Level, HexDirection? In, HexDirection? Out, float Surface);
     private static WaterCell[] _previous = [];
     private static HexCell _first;
     private static int[] _layout = [];
@@ -69,7 +70,7 @@ public static class LakeShapes
     /// <summary>
     /// Mark lake cells and rebuild the field. A lake is a connected body of
     /// non-swamp water at one level that never reaches the map's rim (that is
-    /// the sea).
+    /// the sea). Swamp pools get an outline like a small lake's.
     /// </summary>
     public static void Build(HexGrid grid)
     {
@@ -80,10 +81,10 @@ public static class LakeShapes
         for (int i = 0; i < cells; i++)
         {
             HexCell cell = grid.GetCellByIndex(i);
-            if (cell.IsUnderwater && !cell.IsSwamp)
+            if (cell.IsUnderwater)
             {
                 current[i] = new(cell.WaterLevel, cell.HasIncomingRiver ? cell.IncomingRiver : null,
-                    cell.HasOutgoingRiver ? cell.OutgoingRiver : null);
+                    cell.HasOutgoingRiver ? cell.OutgoingRiver : null, cell.WaterSurfaceY);
             }
         }
         bool sameMap = _first == grid.GetCellByIndex(0);
@@ -136,7 +137,7 @@ public static class LakeShapes
                     {
                         sea = true;
                     }
-                    else if (!seen[n.Index] && n.IsUnderwater && !n.IsSwamp && n.WaterLevel == start.WaterLevel)
+                    else if (!seen[n.Index] && n.IsUnderwater && n.IsSwamp == start.IsSwamp && n.WaterLevel == start.WaterLevel)
                     {
                         seen[n.Index] = true;
                         lake.Add(n);
@@ -156,7 +157,9 @@ public static class LakeShapes
                     cell.RefreshChunks(2);
                 }
                 _layout[cell.Index] = layout;
-                cell.IsLake = !sea;
+                // A swamp keeps its hex water meshes (they carry the mud
+                // shading); the field only clips them to the ragged outline.
+                cell.IsLake = !sea && !start.IsSwamp;
                 broad[cell.Index] = useCoast;
             }
             if (!useCoast) AddLake(grid, lake, discs, channels, mapWidth);
@@ -282,7 +285,7 @@ public static class LakeShapes
             for (HexDirection d = HexDirection.NE; d <= HexDirection.NW; d++)
             {
                 HexCell n = cell.GetNeighbor(d);
-                if (d <= HexDirection.SE && n != null && n.IsLake && lake.Contains(n))
+                if (d <= HexDirection.SE && n != null && lake.Contains(n))
                 {
                     channels.Add(new Channel(c, Local(n.Position), 7.5f));
                 }
