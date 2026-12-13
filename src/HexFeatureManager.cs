@@ -13,6 +13,7 @@ namespace NovusOrdo;
 public sealed class HexFeatureManager
 {
     private readonly HexMesh _mesh = new() { UseCellData = true, UseUv = true };
+    private readonly List<(Vector3 Position, Vector3 Size, float Yaw, Material Material)> _props = new();
 
     private readonly struct Material
     {
@@ -67,7 +68,28 @@ public sealed class HexFeatureManager
 
     public void Clear() => _mesh.Clear();
 
-    public void Apply() => _mesh.Apply();
+    public void Apply(HexMesh terrain)
+    {
+        // The shore and river banks only have their final heights after terrain.Apply().
+        foreach (var (p, size, yaw, material) in _props)
+        {
+            if (terrain.HeightAt(p.X, p.Z) is not float ground) continue;
+            (Vector3 right, Vector3 back) = YawAxes(yaw);
+            float bottom = ground;
+            for (int i = -1; i <= 1; i += 2)
+            for (int j = -1; j <= 1; j += 2)
+            {
+                Vector3 corner = p + right * (i * size.X * 0.5f) + back * (j * size.Z * 0.5f);
+                bottom = MathF.Min(bottom, terrain.HeightAt(corner.X, corner.Z) ?? ground);
+            }
+            // Extend the downhill side into the slope without lowering the crown.
+            float top = ground + size.Y;
+            AddBox(new Vector3(p.X, (bottom + top) * 0.5f, p.Z),
+                Box(size.X, top - bottom, size.Z), right, back, material);
+        }
+        _props.Clear();
+        _mesh.Apply();
+    }
 
     public void Release() => _mesh.Release();
 
@@ -125,15 +147,12 @@ public sealed class HexFeatureManager
             return;
         }
 
-        Vector3 size = mesh.Value;
         Vector3 p = HexMetrics.Perturb(position);
         if (LakeShapes.Sample(p.X, p.Z, out _, out _) < 2.5f)
         {
             return; // in a lake, or on the bank sloping into one
         }
-        p.Y += size.Y * 0.5f; // origin at bottom
-        (Vector3 right, Vector3 back) = YawAxes(360f * hash.E);
-        AddBox(p, size, right, back, material);
+        _props.Add((p, mesh.Value, 360f * hash.E, material));
     }
 
     /// <summary>
@@ -457,7 +476,7 @@ public sealed class HexFeatureManager
             default: // megaflora: a cluster of tall trees
                 foreach (var t in new[] { (0f, 10f, 0f, 2f), (2.5f, 7f, 1.5f, 1.5f), (-2f, 8f, -2f, 1.75f), (1.5f, 6f, -2.5f, 1.25f) })
                 {
-                    AddBox(At(t.Item1, t.Item2 * 0.5f, t.Item3), Box(t.Item4, t.Item2, t.Item4), right, back, PlantMaterial);
+                    _props.Add((At(t.Item1, 0f, t.Item3), Box(t.Item4, t.Item2, t.Item4), 360f * hash.E, PlantMaterial));
                 }
                 break;
         }

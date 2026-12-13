@@ -366,22 +366,8 @@ public sealed class HexGrid
             {
                 continue;
             }
-            foreach (int t in terrain.CollisionTrianglesNear(x, z))
+            if (terrain.HeightAt(x, z) is float y)
             {
-                terrain.CollisionTriangle(t, out Vector3 a, out Vector3 b, out Vector3 c);
-                // Barycentric weights in XZ; either winding.
-                float det = (b.Z - c.Z) * (a.X - c.X) + (c.X - b.X) * (a.Z - c.Z);
-                if (MathF.Abs(det) < 1e-9f)
-                {
-                    continue;
-                }
-                float u = ((b.Z - c.Z) * (x - c.X) + (c.X - b.X) * (z - c.Z)) / det;
-                float v = ((c.Z - a.Z) * (x - c.X) + (a.X - c.X) * (z - c.Z)) / det;
-                if (u < 0f || v < 0f || u + v > 1f)
-                {
-                    continue;
-                }
-                float y = u * a.Y + v * b.Y + (1f - u - v) * c.Y;
                 best = best == null ? y : MathF.Max(best.Value, y);
             }
         }

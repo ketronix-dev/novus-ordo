@@ -62,7 +62,7 @@ public static class LakeShapes
     private readonly record struct Disc(Vector2 Center, float Radius);
     private readonly record struct Channel(Vector2 From, Vector2 To, float Radius);
     // Surface carries a swamp's lift (FitSwampsToBanks), so refitting a pool rebuilds the field.
-    private readonly record struct WaterCell(int? Level, HexDirection? In, HexDirection? Out, float Surface);
+    private readonly record struct WaterCell(int? Level, HexDirection? In, HexDirection? Out, float Surface, bool Swamp);
     private static WaterCell[] _previous = [];
     private static HexCell _first;
     private static int[] _layout = [];
@@ -84,7 +84,7 @@ public static class LakeShapes
             if (cell.IsUnderwater)
             {
                 current[i] = new(cell.WaterLevel, cell.HasIncomingRiver ? cell.IncomingRiver : null,
-                    cell.HasOutgoingRiver ? cell.OutgoingRiver : null, cell.WaterSurfaceY);
+                    cell.HasOutgoingRiver ? cell.OutgoingRiver : null, cell.WaterSurfaceY, cell.IsSwamp);
             }
         }
         bool sameMap = _first == grid.GetCellByIndex(0);

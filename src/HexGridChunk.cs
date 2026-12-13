@@ -166,7 +166,7 @@ public sealed class HexGridChunk
         _water.Apply();
         _waterShore.Apply();
         _estuaries.Apply();
-        _features.Apply();
+        _features.Apply(_terrain);
     }
 
     private void Triangulate(HexCell cell)

@@ -154,6 +154,25 @@ public sealed class HexMesh
         return BucketTriangles(bx, bz);
     }
 
+    /// <summary>Highest point of this chunk's full-detail terrain at local XZ.</summary>
+    public float? HeightAt(float x, float z)
+    {
+        float? best = null;
+        foreach (int t in CollisionTrianglesNear(x, z))
+        {
+            CollisionTriangle(t, out Vector3 a, out Vector3 b, out Vector3 c);
+            // Barycentric weights in XZ; either winding.
+            float det = (b.Z - c.Z) * (a.X - c.X) + (c.X - b.X) * (a.Z - c.Z);
+            if (MathF.Abs(det) < 1e-9f) continue;
+            float u = ((b.Z - c.Z) * (x - c.X) + (c.X - b.X) * (z - c.Z)) / det;
+            float v = ((c.Z - a.Z) * (x - c.X) + (a.X - c.X) * (z - c.Z)) / det;
+            if (u < 0f || v < 0f || u + v > 1f) continue;
+            float y = u * a.Y + v * b.Y + (1f - u - v) * c.Y;
+            best = best == null ? y : MathF.Max(best.Value, y);
+        }
+        return best;
+    }
+
     private void BuildBuckets()
     {
         _bucketsX = (int)((BoundsMax.X - BoundsMin.X) / BucketSize) + 1;
