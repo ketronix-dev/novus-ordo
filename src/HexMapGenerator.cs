@@ -2475,12 +2475,7 @@ public sealed class HexMapGenerator
                     }
                 }
             }
-            if (lake.Count >= MinLakeCells)
-            {
-                continue; // the sea, or a lake big enough already
-            }
-
-            int target = MinLakeCells + rng.RandiRange(0, 1);
+            int target = lake.Count < MinLakeCells ? MinLakeCells + rng.RandiRange(0, 1) : 0;
             while (lake.Count < target)
             {
                 shore.Clear();
@@ -2531,6 +2526,75 @@ public sealed class HexMapGenerator
                 foreach (HexCell cell in lake)
                 {
                     DrainCell(cell.Index);
+                }
+            }
+            else if (level != WaterLevel)
+            {
+                LowerLakeBanks(lake, level);
+            }
+        }
+
+        // A hill on the shore (or a foothill) stood two steps over the lake
+        // bed, so the lake looked sunk into a pit. Bring every bank above the
+        // water down to it, one step over the bed. Land behind a lowered bank
+        // follows, a step per ring, so no cliff opens behind it; mountains
+        // stay (their own rise covers the step). A bank is left as it was if
+        // that would make any river run uphill.
+        static void LowerLakeBanks(List<HexCell> lake, int level)
+        {
+            var plan = new Dictionary<HexCell, int>();
+            var queue = new Queue<HexCell>();
+            int Height(HexCell c) => plan.TryGetValue(c, out int e) ? e : c.Elevation;
+            foreach (HexCell cell in lake)
+            {
+                for (HexDirection d = HexDirection.NE; d <= HexDirection.NW; d++)
+                {
+                    HexCell bank = cell.GetNeighbor(d);
+                    if (bank == null || bank.IsUnderwater || bank.Elevation <= level ||
+                        HexMetrics.IsMountainTerrain(bank.TerrainTypeIndex))
+                    {
+                        continue;
+                    }
+                    plan.Clear();
+                    plan[bank] = level;
+                    queue.Enqueue(bank);
+                    while (queue.Count > 0)
+                    {
+                        HexCell c = queue.Dequeue();
+                        for (HexDirection e = HexDirection.NE; e <= HexDirection.NW; e++)
+                        {
+                            HexCell n = c.GetNeighbor(e);
+                            if (n != null && !n.IsUnderwater && !HexMetrics.IsMountainTerrain(n.TerrainTypeIndex) &&
+                                Height(n) > plan[c] + 1)
+                            {
+                                plan[n] = plan[c] + 1;
+                                queue.Enqueue(n);
+                            }
+                        }
+                    }
+                    bool rivers = true;
+                    foreach ((HexCell c, int e) in plan)
+                    {
+                        if (c.HasOutgoingRiver)
+                        {
+                            HexCell to = c.GetNeighbor(c.OutgoingRiver);
+                            rivers &= e >= Height(to) || c.WaterLevel == Height(to);
+                        }
+                        if (c.HasIncomingRiver)
+                        {
+                            HexCell from = c.GetNeighbor(c.IncomingRiver);
+                            rivers &= Height(from) >= e || from.WaterLevel == e;
+                        }
+                    }
+                    if (!rivers)
+                    {
+                        continue;
+                    }
+                    foreach ((HexCell c, int e) in plan)
+                    {
+                        c.Elevation = e;
+                        c.IsHill = false;
+                    }
                 }
             }
         }
