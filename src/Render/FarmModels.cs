@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Linq;
 
 namespace NovusOrdo;
 
@@ -87,17 +88,21 @@ public sealed class FarmModels : IDisposable
                     top = MathF.Max(top, Ground(x, z));
             return top;
         }
-        float house = Platform(-4f, 0f, -1.5f, 1.5f);
-        float barn = Platform(-4.5f, -1f, -5.25f, -2.75f);
+        // Every building (any group but ground and prop) stands level on the
+        // highest ground under its own footprint.
+        var platforms = new Dictionary<string, float>();
+        foreach (IGrouping<string, Part> building in _parts
+            .Where(p => p.Group != "ground" && p.Group != "prop").GroupBy(p => p.Group))
+        {
+            IEnumerable<float[]> points = building.SelectMany(p => p.Vertices);
+            platforms[building.Key] = Platform(points.Min(v => v[0]), points.Max(v => v[0]),
+                points.Min(v => v[2]), points.Max(v => v[2]));
+        }
         foreach (Part part in _parts)
         {
             HexMesh mesh = meshes[part.Stage];
-            float height = part.Group switch
-            {
-                "house" => house,
-                "barn" => barn,
-                _ => Ground(part.Anchor[0], part.Anchor[1])
-            };
+            float height = platforms.TryGetValue(part.Group, out float level)
+                ? level : Ground(part.Anchor[0], part.Anchor[1]);
             var vertices = new Vector3[part.Vertices.Length];
             for (int i = 0; i < vertices.Length; i++)
             {

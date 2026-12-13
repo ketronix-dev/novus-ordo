@@ -250,9 +250,16 @@ log` on `src/HexMapGenerator.cs` shows the pattern.
   territory (and a resource or grassland for most kinds). Costs and yields
   are placeholders from the UI mockup; none of it is saved with the map.
 - `Render/FarmModels.cs`: completed economy farms use the Blender asset in
-  `assets/models/`. `create_farm.py` generates the editable blend, GLB, preview
-  and per-part JSON used by the renderer. Buildings sit level on sampled
-  terrain, foundations extend down, and fields follow terrain vertices.
+  `assets/models/` (`blender -b --python assets/models/create_farm.py`
+  regenerates the blend, GLB, preview and per-part JSON). A hex is
+  kilometres across, so the farm is a strategy-game tile: a patchwork of
+  crop fields over the whole hex (rows of wheat, barley, greens, sprouts,
+  furrows; an orchard, a pasture with sheep), a miniature farmstead
+  (house, gambrel barn, silo, shed, haystacks, fence) and a track to the
+  hex edge. Each part's `group` is `ground` (every vertex follows the
+  terrain), `prop` (rigid, on the ground under its origin) or a building
+  name: all of a building's parts stand level on the highest ground under
+  its footprint, and foundations extend down.
   Construction reveals four cached stages as queue progress advances; only
   finished farms enter the static shadow bake. Farm placement rejects water,
   rivers, roads and slopes over 4 units; the mesh

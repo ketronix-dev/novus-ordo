@@ -1,14 +1,28 @@
-"""Build the farm asset with: blender -b --python assets/models/create_farm.py"""
+"""Build the farm asset with: blender -b --python assets/models/create_farm.py
+
+A hex is several kilometres across, so the farm reads like a strategy-game
+tile: a patchwork of fields over the whole hex, crops in rows, a miniature
+farmstead in the middle and a track out to the edge. Every object carries
+custom properties the renderer reads from farm.json:
+- group: "ground" (each vertex follows the terrain), "prop" (rigid, set on
+  the ground under its origin) or a building name (rigid, all its parts on
+  one level platform at the highest ground under the building);
+- stage: 0 ground and foundations, 1 walls, 2 roofs, 3 crops and props,
+  revealed in that order while the farm is built;
+- foundation: its bottom vertices reach down to the ground.
+"""
 import bpy
 import bmesh
 import math
 import json
-from mathutils import Vector
+import random
+from mathutils import Matrix, Vector
 from pathlib import Path
 
 out = Path(__file__).resolve().parent
 bpy.ops.object.select_all(action="SELECT")
 bpy.ops.object.delete(use_global=False)
+rng = random.Random(1820)
 
 
 def material(name, color, roughness=0.85):
@@ -18,232 +32,464 @@ def material(name, color, roughness=0.85):
     shader = mat.node_tree.nodes.get("Principled BSDF")
     shader.inputs["Base Color"].default_value = (*color, 1)
     shader.inputs["Roughness"].default_value = roughness
+    mat.roughness = roughness  # the viewport value is what farm.json exports
     return mat
 
 
-plaster = material("Warm lime plaster", (0.72, 0.64, 0.48))
-timber = material("Weathered timber", (0.22, 0.12, 0.065))
-roof = material("Terracotta roof", (0.40, 0.12, 0.065))
-roof_trim = material("Roof ridge", (0.27, 0.075, 0.035))
-stone = material("Foundation stone", (0.34, 0.31, 0.25))
-soil = material("Ploughed earth", (0.27, 0.16, 0.085))
-furrow = material("Raised furrows", (0.36, 0.22, 0.11))
-wheat = material("Wheat", (0.64, 0.52, 0.21))
-window = material("Window glass", (0.13, 0.19, 0.19), 0.5)
+plaster = material("Lime plaster", (0.74, 0.66, 0.50))
+timber = material("Dark timber", (0.20, 0.11, 0.06))
+roof_red = material("Terracotta roof", (0.42, 0.11, 0.06))
+barn_red = material("Barn red", (0.46, 0.09, 0.05))
+barn_roof = material("Slate roof", (0.20, 0.19, 0.19), 0.6)
+trim = material("White trim", (0.80, 0.78, 0.72))
+stone = material("Field stone", (0.36, 0.33, 0.27))
+silo_metal = material("Silo", (0.52, 0.53, 0.50), 0.45)
+yard = material("Packed earth", (0.44, 0.33, 0.20))
+road = material("Cart track", (0.50, 0.40, 0.26))
+hay = material("Hay", (0.70, 0.52, 0.20))
+bark = material("Bark", (0.22, 0.13, 0.07))
+leaves = material("Orchard leaves", (0.16, 0.34, 0.09))
+fruit_leaves = material("Orchard leaves light", (0.24, 0.40, 0.11))
+wool = material("Wool", (0.80, 0.78, 0.70))
+crops = {
+    # base colour, row colour, row spacing, row width, row height
+    "wheat": (material("Stubble", (0.52, 0.40, 0.14)), material("Wheat", (0.80, 0.62, 0.18)), 0.42, 0.30, 0.20),
+    "barley": (material("Barley ground", (0.50, 0.44, 0.18)), material("Barley", (0.72, 0.66, 0.30)), 0.40, 0.28, 0.16),
+    "greens": (material("Bed soil", (0.30, 0.19, 0.10)), material("Green crop", (0.22, 0.46, 0.10)), 0.55, 0.34, 0.18),
+    "young": (material("Young field", (0.36, 0.26, 0.13)), material("Sprouts", (0.42, 0.58, 0.16)), 0.38, 0.16, 0.08),
+    "ploughed": (material("Ploughed earth", (0.30, 0.18, 0.09)), material("Furrow ridge", (0.40, 0.25, 0.13)), 0.34, 0.18, 0.07),
+    "orchard": (material("Orchard grass", (0.27, 0.44, 0.13)), None, 0, 0, 0),
+    "pasture": (material("Pasture", (0.34, 0.52, 0.17)), None, 0, 0, 0),
+}
 
 
-def box(name, location, size, mat):
+def tag(obj, group, stage, foundation=False):
+    obj["group"] = group
+    obj["stage"] = stage
+    obj["foundation"] = foundation
+    return obj
+
+
+def box(name, location, size, mat, group, stage, rotation=0.0, foundation=False):
     bpy.ops.mesh.primitive_cube_add(size=1, location=location)
     obj = bpy.context.object
     obj.name = name
     obj.dimensions = size
+    obj.rotation_euler.z = rotation
     bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
     obj.data.materials.append(mat)
-    return obj
+    return tag(obj, group, stage, foundation)
 
 
-def beam(name, a, b, width, mat):
-    delta = Vector(b) - Vector(a)
-    obj = box(name, (Vector(a) + Vector(b)) / 2, (width, width, delta.length), mat)
-    obj.rotation_euler = delta.to_track_quat("Z", "Y").to_euler()
-    return obj
-
-
-def mesh(name, vertices, faces, mat):
+def mesh(name, vertices, faces, mat, group, stage, closed=True):
+    """A mesh object with its origin at the middle of its footprint, on z = 0."""
+    cx = sum(v[0] for v in vertices) / len(vertices)
+    cy = sum(v[1] for v in vertices) / len(vertices)
     data = bpy.data.meshes.new(name)
-    data.from_pydata(vertices, [], faces)
+    data.from_pydata([(v[0] - cx, v[1] - cy, v[2]) for v in vertices], [], faces)
+    if closed:
+        bm = bmesh.new()
+        bm.from_mesh(data)
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        bm.to_mesh(data)
+        bm.free()
     data.update()
     obj = bpy.data.objects.new(name, data)
+    obj.location = (cx, cy, 0)
     bpy.context.collection.objects.link(obj)
     obj.data.materials.append(mat)
-    return obj
+    return tag(obj, group, stage)
 
 
-# Dimensions are world units; the farm occupies most of a 17.3-unit hex.
-box("Stone foundation", (-2.0, 0, 0.16), (4.4, 3.2, 0.32), stone)
-box("Farmhouse walls", (-2.0, 0, 1.38), (4.1, 2.9, 2.15), plaster)
-mesh("Gable ends", [
-    (-4.05, -1.45, 2.455), (-4.05, 1.45, 2.455), (-4.05, 0, 3.65),
-    (0.05, -1.45, 2.455), (0.05, 1.45, 2.455), (0.05, 0, 3.65),
-], [(0, 1, 2), (5, 4, 3)], plaster)
-mesh("Roof", [
-    (-4.32, -1.72, 2.36), (0.32, -1.72, 2.36),
-    (-4.32, 0, 3.78), (0.32, 0, 3.78),
-    (-4.32, 1.72, 2.36), (0.32, 1.72, 2.36),
-    (-4.32, -1.72, 2.28), (0.32, -1.72, 2.28),
-    (-4.32, 0, 3.70), (0.32, 0, 3.70),
-    (-4.32, 1.72, 2.28), (0.32, 1.72, 2.28),
-], [(0, 1, 3, 2), (2, 3, 5, 4), (6, 8, 9, 7), (8, 10, 11, 9),
-    (0, 6, 7, 1), (4, 5, 11, 10), (0, 2, 8, 6), (2, 4, 10, 8),
-    (1, 7, 9, 3), (3, 9, 11, 5)], roof)
-beam("Ridge cap", (-4.35, 0, 3.78), (0.35, 0, 3.78), 0.11, roof_trim)
-box("Chimney", (-3.1, 0.6, 3.25), (0.42, 0.42, 1.25), stone)
-box("Chimney cap", (-3.1, 0.6, 3.90), (0.54, 0.54, 0.12), stone)
+def prism(name, profile, x0, x1, mat, group, stage, along_y=False):
+    """Extrude a convex (horizontal, height) profile from x0 to x1 (or along y)."""
+    n = len(profile)
+    if not along_y:
+        def point(a, h, x):
+            return (x, a, h)
+    else:
+        def point(a, h, x):
+            return (a, x, h)
+    vertices = [point(a, h, x0) for a, h in profile] + [point(a, h, x1) for a, h in profile]
+    faces = [tuple(range(n)), tuple(range(2 * n - 1, n - 1, -1))]
+    faces += [(i, (i + 1) % n, n + (i + 1) % n, n + i) for i in range(n)]
+    return mesh(name, vertices, faces, mat, group, stage)
 
-# Front faces negative Y, visible from the usual oblique camera.
-box("Barn door", (-1.25, -1.47, 1.08), (1.12, 0.10, 1.52), timber)
-beam("Door cross brace", (-1.78, -1.54, 0.37), (-0.72, -1.54, 1.76), 0.075, furrow)
-for x in (-3.25,):
-    box("Window recess", (x, -1.48, 1.48), (0.72, 0.11, 0.72), timber)
-    box("Window glass", (x, -1.55, 1.48), (0.53, 0.04, 0.53), window)
-    box("Window mullion vertical", (x, -1.58, 1.48), (0.055, 0.04, 0.58), timber)
-    box("Window mullion horizontal", (x, -1.58, 1.48), (0.58, 0.04, 0.055), timber)
-for x in (-3.97, -2.05, -0.03):
-    box("Wall post", (x, -1.47, 1.38), (0.13, 0.12, 2.15), timber)
-box("Wall sill", (-2.0, -1.47, 0.40), (4.1, 0.12, 0.14), timber)
-box("Wall beam", (-2.0, -1.47, 2.35), (4.1, 0.12, 0.14), timber)
-house_parts = set(bpy.context.scene.objects)
 
-# Separate field and fence pieces keep the asset useful without a terrain slab.
-box("Field earth", (3.1, 0.8, 0.05), (5.2, 8.0, 0.10), soil)
-for i in range(7):
-    x = 1.05 + i * 0.68
-    box("Furrow", (x, 0.8, 0.13), (0.40, 7.7, 0.15), furrow)
-    for j in range(10):
-        y = -2.55 + j * 0.72
-        # Crossed flat sheaves read as crops without textures.
-        for angle in (0, math.pi / 2):
-            crop = box("Wheat sheaf", (x, y, 0.34), (0.28, 0.045, 0.38), wheat)
-            crop.rotation_euler.z = angle
-for x in (0.35, 1.65, 2.95, 4.25, 5.75):
-    box("Fence post", (x, -3.34, 0.48), (0.12, 0.12, 0.96), timber)
-for z in (0.37, 0.72):
-    box("Fence rail", (3.05, -3.34, z), (5.5, 0.09, 0.10), timber)
+def strip(name, a, b, width, z0, height, mat, group="ground", stage=3, step=0.6):
+    """A low bar from a to b, cut into short sections so it can bend over terrain."""
+    a, b = Vector((*a, 0)), Vector((*b, 0))
+    d = b - a
+    length = d.length
+    if length < 0.05:
+        return None
+    side = Vector((-d.y, d.x, 0)).normalized() * (width / 2)
+    count = max(1, math.ceil(length / step))
+    vertices, faces = [], []
+    for k in range(count + 1):
+        c = a + d * (k / count)
+        for s, h in ((-1, z0), (1, z0), (1, z0 + height), (-1, z0 + height)):
+            p = c + side * s
+            vertices.append((p.x, p.y, h))
+    for k in range(count):
+        o = 4 * k
+        for i in range(4):
+            faces.append((o + i, o + (i + 1) % 4, o + 4 + (i + 1) % 4, o + 4 + i))
+    faces += [(0, 3, 2, 1), (4 * count, 4 * count + 1, 4 * count + 2, 4 * count + 3)]
+    return mesh(name, vertices, faces, mat, group, stage)
 
-# Outbuilding behind the house, with a lower pitched roof and broad doors.
-box("Barn foundation", (-2.7, 4.05, 0.13), (4.0, 2.65, 0.26), stone)
-box("Barn walls", (-2.7, 4.05, 1.10), (3.8, 2.45, 1.95), timber)
-for x in (-4.45, -3.95, -3.45, -2.95, -2.45, -1.95, -1.45, -0.95):
-    box("Barn plank", (x, 2.81, 1.10), (0.035, 0.04, 1.85), furrow)
-mesh("Barn roof", [
-    (-4.8, 2.62, 2.05), (-0.6, 2.62, 2.05),
-    (-4.8, 4.05, 3.04), (-0.6, 4.05, 3.04),
-    (-4.8, 5.48, 2.05), (-0.6, 5.48, 2.05),
-    (-4.8, 2.62, 1.98), (-0.6, 2.62, 1.98),
-    (-4.8, 4.05, 2.97), (-0.6, 4.05, 2.97),
-    (-4.8, 5.48, 1.98), (-0.6, 5.48, 1.98),
-], [(0, 1, 3, 2), (2, 3, 5, 4), (6, 8, 9, 7), (8, 10, 11, 9),
-    (0, 6, 7, 1), (4, 5, 11, 10), (0, 2, 8, 6), (2, 4, 10, 8),
-    (1, 7, 9, 3), (3, 9, 11, 5)], roof)
-mesh("Barn gables", [
-    (-4.60, 2.825, 2.075), (-4.60, 5.275, 2.075), (-4.60, 4.05, 2.92),
-    (-0.80, 2.825, 2.075), (-0.80, 5.275, 2.075), (-0.80, 4.05, 2.92),
-], [(0, 1, 2), (5, 4, 3)], timber)
-box("Barn double doors", (-2.7, 2.79, 0.90), (1.65, 0.12, 1.55), roof_trim)
-box("Door seam", (-2.7, 2.72, 0.90), (0.06, 0.04, 1.5), timber)
-beam("Left door brace", (-3.48, 2.70, 0.20), (-2.73, 2.70, 1.57), 0.07, furrow)
-beam("Right door brace", (-1.92, 2.70, 0.20), (-2.67, 2.70, 1.57), 0.07, furrow)
-barn_parts = set(bpy.context.scene.objects) - house_parts
-barn_parts = {obj for obj in barn_parts if obj.name.startswith(("Barn", "Door seam", "Left door", "Right door"))}
 
-# Yard and kitchen garden on the other side of the house.
-path = material("Packed earth", (0.43, 0.34, 0.23))
-garden = material("Garden foliage", (0.25, 0.38, 0.12))
-hay = material("Hay bales", (0.65, 0.48, 0.20))
-box("Farmyard", (-2.4, 2.0, 0.035), (5.7, 1.55, 0.07), path)
-box("Doorstep", (-1.25, -1.82, 0.12), (1.35, 0.55, 0.24), stone)
-box("Kitchen garden", (-3.1, -4.3, 0.05), (4.1, 2.4, 0.10), soil)
-for row in range(4):
-    y = -5.14 + row * 0.56
-    box("Garden bed", (-3.1, y, 0.12), (3.95, 0.38, 0.13), furrow)
-    for col in range(6):
-        x = -4.7 + col * 0.62
-        box("Garden plants", (x, y, 0.24), (0.30, 0.28, 0.19), garden)
-for x in (-5.25, -3.9, -2.55, -1.2, -0.95):
-    box("Garden fence post", (x, -5.6, 0.42), (0.11, 0.11, 0.84), timber)
-for z in (0.30, 0.62):
-    box("Garden fence rail", (-3.1, -5.6, z), (4.4, 0.08, 0.09), timber)
+def patch(name, polygon, z, mat, stage=0, levels=2):
+    """A flat polygon, fan-triangulated and subdivided so it can follow terrain."""
+    area = sum(polygon[i][0] * polygon[i - 1][1] - polygon[i - 1][0] * polygon[i][1] for i in range(len(polygon)))
+    if area > 0:
+        polygon = polygon[::-1]  # make it counter-clockwise from above
+    c = (sum(p[0] for p in polygon) / len(polygon), sum(p[1] for p in polygon) / len(polygon))
+    tris = [(c, polygon[i], polygon[(i + 1) % len(polygon)]) for i in range(len(polygon))]
+    for _ in range(levels):
+        split = []
+        for p, q, r in tris:
+            pq = ((p[0] + q[0]) / 2, (p[1] + q[1]) / 2)
+            qr = ((q[0] + r[0]) / 2, (q[1] + r[1]) / 2)
+            rp = ((r[0] + p[0]) / 2, (r[1] + p[1]) / 2)
+            split += [(p, pq, rp), (pq, q, qr), (rp, qr, r), (pq, qr, rp)]
+        tris = split
+    vertices, faces = [], []
+    for t in tris:
+        faces.append(tuple(range(len(vertices), len(vertices) + 3)))
+        vertices += [(x, y, z) for x, y in t]
+    return mesh(name, vertices, faces, mat, "ground", stage, closed=False)
 
-for x, y in ((-5.55, 0.4), (-5.55, 1.35), (-5.55, 2.3)):
-    box("Hay bale", (x, y, 0.36), (0.78, 0.72, 0.72), hay)
-    for offset in (-0.22, 0.22):
-        box("Bale binding", (x, y + offset, 0.725), (0.80, 0.04, 0.02), timber)
-for x, y in ((-0.7, -1.9), (-0.15, -2.15)):
-    bpy.ops.mesh.primitive_cylinder_add(vertices=8, radius=0.25, depth=0.64, location=(x, y, 0.32))
-    bpy.context.object.name = "Wooden barrel"
+
+def clip(polygon, a, b):
+    """Keep the part of a convex polygon left of the line a -> b."""
+    result = []
+    def side(p):
+        return (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
+    for i, p in enumerate(polygon):
+        q = polygon[(i + 1) % len(polygon)]
+        sp, sq = side(p), side(q)
+        if sp >= 0:
+            result.append(p)
+        if sp * sq < 0:
+            t = sp / (sp - sq)
+            result.append((p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t))
+    return result
+
+
+def clip_to(polygon, convex):
+    for i in range(len(convex)):
+        polygon = clip(polygon, convex[i], convex[(i + 1) % len(convex)])
+        if len(polygon) < 3:
+            return []
+    return polygon
+
+
+def line_through(convex, origin, direction):
+    """The stretch of the line origin + t * direction inside a convex polygon, or None."""
+    lo, hi = -1e9, 1e9
+    for i in range(len(convex)):
+        a, b = convex[i], convex[(i + 1) % len(convex)]
+        nx, ny = -(b[1] - a[1]), b[0] - a[0]  # inward normal of a counter-clockwise edge
+        num = nx * (origin[0] - a[0]) + ny * (origin[1] - a[1])
+        den = nx * direction[0] + ny * direction[1]
+        if abs(den) < 1e-9:
+            if num < 0:
+                return None
+            continue
+        t = -num / den
+        if den > 0:
+            lo = max(lo, t)
+        else:
+            hi = min(hi, t)
+    if hi - lo < 0.3:
+        return None
+    return ((origin[0] + direction[0] * lo, origin[1] + direction[1] * lo),
+            (origin[0] + direction[0] * hi, origin[1] + direction[1] * hi))
+
+
+def ccw(polygon):
+    area = sum(polygon[i - 1][0] * polygon[i][1] - polygon[i][0] * polygon[i - 1][1] for i in range(len(polygon)))
+    return polygon if area > 0 else polygon[::-1]
+
+
+def shrink(polygon, inset):
+    """Move every edge of a convex counter-clockwise polygon inwards."""
+    polygon = ccw(polygon)
+    edges = list(zip(polygon, polygon[1:] + polygon[:1]))
+    for a, b in edges:
+        nx, ny = -(b[1] - a[1]), b[0] - a[0]
+        length = math.hypot(nx, ny)
+        nx, ny = nx / length * inset, ny / length * inset
+        polygon = clip(polygon, (a[0] + nx, a[1] + ny), (b[0] + nx, b[1] + ny))
+        if len(polygon) < 3:
+            return []
+    return polygon
+
+
+def inside(convex, p, margin):
+    """Whether p lies in a convex counter-clockwise polygon, at least margin from its edges."""
+    for i in range(len(convex)):
+        a, b = convex[i], convex[(i + 1) % len(convex)]
+        length = math.dist(a, b)
+        if ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])) / length < margin:
+            return False
+    return True
+
+
+def tree(name, x, y, scale, mat):
+    bpy.ops.mesh.primitive_cylinder_add(vertices=6, radius=0.09 * scale, depth=0.55 * scale,
+                                        location=(x, y, 0.27 * scale))
+    trunk = bpy.context.object
+    trunk.name = name + " trunk"
+    trunk.data.materials.append(bark)
+    tag(trunk, "prop", 3)
+    bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=1, radius=0.42 * scale, location=(x, y, 0.82 * scale))
+    crown = bpy.context.object
+    crown.name = name + " crown"
+    crown.scale.z = 0.85
+    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+    crown.data.materials.append(mat)
+    # The crown sits over the trunk, so it shares the trunk's ground height.
+    crown.location = (x, y, 0)
+    crown.data.transform(Matrix.Translation((0, 0, 0.82 * scale)))
+    tag(crown, "prop", 3)
+
+
+# Layout is in a frame turned by TURN, so the fields run at an angle to the
+# hex instead of parallel to its edges; everything is turned back at the end.
+TURN = math.radians(18)
+HEX = [(9.4 * math.cos(math.radians(90 + 60 * k) - TURN), 9.4 * math.sin(math.radians(90 + 60 * k) - TURN))
+       for k in range(6)]
+YARD = (-4.3, 0.7, -1.9, 2.5)  # u0, u1, v0, v1: the farmstead, with the track leaving east along v = 0
+
+# --- Farmstead --------------------------------------------------------------
+patch("Farmyard", [(YARD[0], YARD[2]), (YARD[1], YARD[2]), (YARD[1], YARD[3]), (YARD[0], YARD[3])], 0.03, yard)
+
+# Farmhouse, front to -v (the usual camera side).
+hx, hy = -2.9, -0.7
+box("Foundation house", (hx, hy, 0.12), (2.5, 1.7, 0.24), stone, "house", 0, foundation=True)
+box("House walls", (hx, hy, 0.85), (2.3, 1.5, 1.25), plaster, "house", 1)
+prism("House gables", [(hy - 0.75, 1.47), (hy + 0.75, 1.47), (hy, 2.27)], hx - 1.15, hx + 1.15, plaster, "house", 1)
+for s in (-1, 1):
+    # Each roof pitch is a slab from the eave to the ridge.
+    prism("House roof", [(hy + s * 0.98, 1.30), (hy + s * 0.98, 1.42), (hy, 2.40), (hy, 2.28)],
+          hx - 1.32, hx + 1.32, roof_red, "house", 2)
+box("Chimney", (hx - 0.6, hy + 0.35, 2.25), (0.32, 0.32, 0.9), stone, "house", 2)
+box("Front door", (hx + 0.45, hy - 0.76, 0.65), (0.42, 0.06, 0.75), timber, "house", 1)
+for x in (hx - 0.65, hx - 0.05):
+    box("Window", (x, hy - 0.76, 0.98), (0.36, 0.05, 0.36), timber, "house", 1)
+    box("Window sill", (x, hy - 0.79, 0.78), (0.44, 0.06, 0.06), trim, "house", 1)
+
+# Barn with a gambrel roof, gable to the front.
+bx, by = -0.75, 1.15
+box("Foundation barn", (bx, by, 0.12), (2.2, 3.0, 0.24), stone, "barn", 0, foundation=True)
+box("Barn walls", (bx, by, 0.92), (2.0, 2.8, 1.40), barn_red, "barn", 1)
+prism("Barn gables", [(bx - 1.0, 1.60), (bx - 0.72, 2.18), (bx, 2.55), (bx + 0.72, 2.18), (bx + 1.0, 1.60)],
+      by - 1.4, by + 1.4, barn_red, "barn", 1, along_y=True)
+for s in (-1, 1):
+    prism("Barn roof lower", [(bx + s * 1.18, 1.50), (bx + s * 1.18, 1.62), (bx + s * 0.80, 2.30), (bx + s * 0.80, 2.18)],
+          by - 1.55, by + 1.55, barn_roof, "barn", 2, along_y=True)
+    prism("Barn roof upper", [(bx + s * 0.86, 2.18), (bx + s * 0.86, 2.30), (bx, 2.68), (bx, 2.56)],
+          by - 1.55, by + 1.55, barn_roof, "barn", 2, along_y=True)
+box("Barn door", (bx, by - 1.42, 0.78), (1.0, 0.06, 1.12), timber, "barn", 1)
+for angle in (0.84, -0.84):
+    box("Barn door brace", (bx, by - 1.46, 0.78), (0.07, 0.04, 1.45), trim, "barn", 1, rotation=0)
+    bpy.context.object.rotation_euler.y = angle
+box("Barn door lintel", (bx, by - 1.46, 1.37), (1.1, 0.05, 0.08), trim, "barn", 1)
+box("Hayloft door", (bx, by - 1.42, 1.92), (0.5, 0.06, 0.42), timber, "barn", 1)
+
+# Silo beside the barn.
+sx, sy = 0.25, 1.85
+box("Foundation silo", (sx, sy, 0.10), (1.05, 1.05, 0.20), stone, "silo", 0, foundation=True)
+bpy.ops.mesh.primitive_cylinder_add(vertices=14, radius=0.45, depth=2.6, location=(sx, sy, 1.5))
+bpy.context.object.name = "Silo body"
+bpy.context.object.data.materials.append(silo_metal)
+tag(bpy.context.object, "silo", 1)
+for z in (0.7, 1.4, 2.1):
+    bpy.ops.mesh.primitive_torus_add(major_segments=14, minor_segments=4, location=(sx, sy, z),
+                                     major_radius=0.46, minor_radius=0.035)
+    bpy.context.object.name = "Silo hoop"
     bpy.context.object.data.materials.append(timber)
-    for z in (0.13, 0.51):
-        bpy.ops.mesh.primitive_torus_add(major_segments=8, minor_segments=4,
-                                       location=(x, y, z), major_radius=0.245, minor_radius=0.025)
-        bpy.context.object.name = "Barrel hoop"
-        bpy.context.object.data.materials.append(stone)
+    tag(bpy.context.object, "silo", 1)
+bpy.ops.mesh.primitive_uv_sphere_add(segments=14, ring_count=6, radius=0.47, location=(sx, sy, 2.8))
+dome = bpy.context.object
+dome.name = "Silo dome"
+dome.scale.z = 0.6
+bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+dome.data.materials.append(barn_roof)
+tag(dome, "silo", 2)
 
-# Subdivide broad ground pieces so their vertices can follow curved terrain.
+# Woodshed with a lean-to roof.
+wx, wy = -3.75, 1.65
+box("Foundation shed", (wx, wy, 0.10), (1.1, 0.95, 0.20), stone, "shed", 0, foundation=True)
+box("Shed walls", (wx, wy, 0.58), (1.0, 0.85, 0.80), timber, "shed", 1)
+prism("Shed roof", [(wy - 0.58, 0.95), (wy - 0.58, 1.05), (wy + 0.58, 1.30), (wy + 0.58, 1.20)],
+      wx - 0.62, wx + 0.62, roof_red, "shed", 2)
+
+# Haystacks and a fence round the yard.
+for x, y, r in ((-1.0, -1.25, 0.42), (-0.25, -1.4, 0.36), (0.25, -0.75, 0.40), (-4.0, 0.35, 0.34)):
+    bpy.ops.mesh.primitive_cone_add(vertices=10, radius1=r, radius2=r * 0.25, depth=r * 2.1,
+                                    location=(x, y, r * 1.05))
+    bpy.context.object.name = "Haystack"
+    bpy.context.object.data.materials.append(hay)
+    tag(bpy.context.object, "prop", 3)
+fence = [(YARD[0], YARD[2]), (YARD[1], YARD[2]), (YARD[1], -0.45), None, (YARD[1], 0.95), (YARD[1], YARD[3]),
+         (YARD[0], YARD[3]), (YARD[0], YARD[2])]
+for a, b in zip(fence, fence[1:]):
+    if a is None or b is None:
+        continue  # the gate onto the track
+    for z in (0.22, 0.42):
+        strip("Fence rail", a, b, 0.06, z, 0.05, timber, stage=3)
+    length = math.dist(a, b)
+    for k in range(int(length / 0.9) + 1):
+        t = k * 0.9 / length if length else 0
+        box("Fence post", (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, 0.26), (0.08, 0.08, 0.52),
+            timber, "prop", 3)
+
+# The cart track, from the gate to the edge of the hex.
+track = line_through(ccw(HEX), (YARD[1], 0.25), (1, 0))
+strip("Cart track", (YARD[1] - 0.2, 0.25), track[1], 0.75, 0.02, 0.03, road, stage=0)
+
+def area_of(polygon):
+    return abs(sum(polygon[k - 1][0] * polygon[k][1] - polygon[k][0] * polygon[k - 1][1]
+                   for k in range(len(polygon)))) / 2 if len(polygon) >= 3 else 0
+
+
+# --- Fields -----------------------------------------------------------------
+PLOT_U, PLOT_V, GAP = 3.3, 2.6, 0.32
+kinds = ["orchard", "pasture"] + ["wheat"] * 4 + ["barley"] * 2 + ["greens"] * 2 + ["young"] * 2 + ["ploughed"] * 3
+rng.shuffle(kinds)
+plots = []
+for i in range(-4, 4):
+    for j in range(-4, 4):
+        u0, u1 = i * PLOT_U + 0.6, (i + 1) * PLOT_U + 0.6
+        v0, v1 = j * PLOT_V, (j + 1) * PLOT_V
+        # Leave the track its own lane along v = 0.
+        v0 += GAP / 2 + (0.32 if j == 0 else 0)
+        v1 -= GAP / 2 + (0.32 if j == -1 else 0)
+        rect = [(u0 + GAP / 2, v0), (u1 - GAP / 2, v0), (u1 - GAP / 2, v1), (u0 + GAP / 2, v1)]
+        polygon = clip_to(rect, ccw(HEX))
+        if len(polygon) < 3:
+            continue
+        m = 0.35
+        if u0 < YARD[1] + m and u1 > YARD[0] - m and v0 < YARD[3] + m and v1 > YARD[2] - m:
+            # Cut a field the yard overlaps back to its biggest piece clear of it.
+            pieces = [clip(polygon, (0, YARD[3] + m), (-1, YARD[3] + m)), clip(polygon, (0, YARD[2] - m), (1, YARD[2] - m)),
+                      clip(polygon, (YARD[1] + m, 0), (YARD[1] + m, 1)), clip(polygon, (YARD[0] - m, 0), (YARD[0] - m, -1))]
+            polygon = max(pieces, key=area_of)
+        if len(polygon) >= 3 and area_of(polygon) > 1.6:
+            plots.append((polygon, (i + j) % 2 == 0))
+for n, (polygon, along_u) in enumerate(plots):
+    kind = kinds[n % len(kinds)]
+    base, row, spacing, width, height = crops[kind]
+    patch(f"Field {kind}", polygon, 0.05, base)
+    inner = shrink(polygon, 0.18)
+    if not inner:
+        continue
+    xs = [p[0] for p in inner]
+    ys = [p[1] for p in inner]
+    direction = (1, 0) if along_u else (0, 1)
+    if kind == "orchard":
+        y = min(ys) + 0.3
+        while y < max(ys):
+            x = min(xs) + 0.3
+            while x < max(xs):
+                if inside(inner, (x, y), 0.15):
+                    tree("Orchard tree", x + rng.uniform(-0.08, 0.08), y + rng.uniform(-0.08, 0.08),
+                         rng.uniform(0.75, 0.95), leaves if rng.random() < 0.6 else fruit_leaves)
+                x += 0.8
+            y += 0.8
+        continue
+    if kind == "pasture":
+        cx, cy = sum(xs) / len(xs), sum(ys) / len(ys)
+        for k in range(5):
+            x, y = cx + rng.uniform(-0.9, 0.9), cy + rng.uniform(-0.6, 0.6)
+            angle = rng.uniform(0, math.tau)
+            box("Sheep", (x, y, 0.2), (0.38, 0.22, 0.22), wool, "prop", 3, rotation=angle)
+            box("Sheep head", (x + math.cos(angle) * 0.22, y + math.sin(angle) * 0.22, 0.27), (0.12, 0.11, 0.12),
+                timber, "prop", 3, rotation=angle)
+        continue
+    lo = min(ys) if along_u else min(xs)
+    hi = max(ys) if along_u else max(xs)
+    t = lo + spacing / 2
+    while t < hi:
+        origin = (0, t) if along_u else (t, 0)
+        span = line_through(ccw(inner), origin, direction)
+        if span:
+            strip(f"Row {kind}", span[0], span[1], width, 0.05, height, row)
+        t += spacing
+
+# Turn the layout frame back, so the fields sit at an angle to the hex.
+turn = Matrix.Rotation(TURN, 4, "Z")
+bpy.context.view_layer.update()  # matrix_world is stale for objects placed since the last update
 for obj in bpy.context.scene.objects:
-    if obj.name.startswith(("Field earth", "Furrow", "Farmyard", "Kitchen garden", "Garden bed",
-                            "Fence rail", "Garden fence rail")):
-        bm = bmesh.new()
-        bm.from_mesh(obj.data)
-        bmesh.ops.subdivide_edges(bm, edges=list(bm.edges), cuts=6, use_grid_fill=True)
-        bm.to_mesh(obj.data)
-        bm.free()
-
-# Keep rigid buildings and individual props separate for terrain placement.
-parts = []
+    obj.matrix_world = turn @ obj.matrix_world
 bpy.context.view_layer.update()
+
+# --- Export -----------------------------------------------------------------
+parts = []
 for obj in bpy.context.scene.objects:
     if obj.type != "MESH":
         continue
     obj.data.calc_loop_triangles()
     mat = obj.data.materials[0]
-    group = "house" if obj in house_parts else "barn" if obj in barn_parts else "ground" if obj.name.startswith(
-        ("Field earth", "Furrow", "Farmyard", "Kitchen garden", "Garden bed",
-         "Fence rail", "Garden fence rail")) else "prop"
     points = [obj.matrix_world @ v.co for v in obj.data.vertices]
-    if obj.name.startswith(("Roof", "Barn roof", "Ridge cap", "Chimney", "Gable", "Barn gables")):
-        stage = 2
-    elif group in ("house", "barn") and not obj.name.startswith(("Stone foundation", "Barn foundation")):
-        stage = 1
-    elif group == "ground" or obj.name.startswith(("Stone foundation", "Barn foundation")):
-        stage = 0
-    else:
-        stage = 3
+    location = obj.matrix_world.translation
     parts.append({
-        "group": group,
-        "stage": stage,
-        "foundation": obj.name.startswith(("Stone foundation", "Barn foundation")),
-        "anchor": [obj.location.x, -obj.location.y],
+        "group": obj["group"],
+        "stage": obj["stage"],
+        "foundation": bool(obj["foundation"]),
+        "anchor": [location.x, -location.y],
         "color": list(mat.diffuse_color[:3]),
         "roughness": mat.roughness,
-        "vertices": [[v.x, v.z, -v.y] for v in points],
+        "vertices": [[round(v.x, 4), round(v.z, 4), round(-v.y, 4)] for v in points],
         "triangles": [list(t.vertices) for t in obj.data.loop_triangles],
     })
 (out / "farm.json").write_text(json.dumps(parts, separators=(",", ":")))
 
 # Group everything into one object with material slots for convenient import.
 bpy.ops.object.select_all(action="SELECT")
-bpy.context.view_layer.objects.active = bpy.data.objects["Farmhouse walls"]
+bpy.context.view_layer.objects.active = bpy.data.objects["House walls"]
 bpy.ops.object.convert(target="MESH")
 bpy.ops.object.join()
 farm = bpy.context.object
 farm.name = "Farm"
 bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
-assert len(farm.data.polygons) < 12000
+assert len(farm.data.polygons) < 40000, len(farm.data.polygons)
 bpy.context.preferences.filepaths.save_version = 0
 bpy.ops.wm.save_as_mainfile(filepath=str(out / "farm.blend"))
 bpy.ops.export_scene.gltf(filepath=str(out / "farm.glb"), export_format="GLB",
                           use_selection=True, export_apply=True)
 
-# Preview is not part of the exported asset.
+# Preview is not part of the exported asset: the farm on a hex of grass.
+grass = material("Preview grass", (0.30, 0.48, 0.16))
+corners = [(10 * math.cos(math.radians(90 + 60 * k)), 10 * math.sin(math.radians(90 + 60 * k)), -0.01) for k in range(6)]
+data = bpy.data.meshes.new("Preview hex")
+data.from_pydata(corners, [], [tuple(range(6))])
+hexagon = bpy.data.objects.new("Preview hex", data)
+bpy.context.collection.objects.link(hexagon)
+hexagon.data.materials.append(grass)
 world = bpy.context.scene.world
 world.color = (0.32, 0.32, 0.32)
-bpy.ops.object.light_add(type="AREA", location=(-4, -6, 10))
-bpy.context.object.data.energy = 1200
-bpy.context.object.data.shape = "DISK"
-bpy.context.object.data.size = 7
-bpy.ops.object.camera_add(location=(11, -15, 12))
+bpy.ops.object.light_add(type="SUN", location=(0, 0, 10))
+bpy.context.object.data.energy = 3.5
+bpy.context.object.rotation_euler = (math.radians(40), 0, math.radians(30))
+bpy.ops.object.camera_add(location=(12, -17, 16))
 camera = bpy.context.object
-camera.rotation_euler = (Vector((0.4, 0, 0.8)) - camera.location).to_track_quat("-Z", "Y").to_euler()
+camera.rotation_euler = (Vector((0, 0, 0)) - camera.location).to_track_quat("-Z", "Y").to_euler()
 camera.data.type = "ORTHO"
-camera.data.ortho_scale = 19
+camera.data.ortho_scale = 23
 scene = bpy.context.scene
 scene.camera = camera
-scene.render.engine = "CYCLES"
-scene.cycles.samples = 32
+try:
+    scene.render.engine = "BLENDER_EEVEE"
+except TypeError:
+    scene.render.engine = "BLENDER_EEVEE_NEXT"
 scene.render.resolution_x = 1000
 scene.render.resolution_y = 800
 scene.render.resolution_percentage = 100
 scene.render.image_settings.file_format = "PNG"
 scene.render.filepath = str(out / "farm-preview.png")
 bpy.ops.render.render(write_still=True)
-print(f"FARM_OK vertices={len(farm.data.vertices)} polygons={len(farm.data.polygons)}")
+print(f"FARM_OK parts={len(parts)} vertices={len(farm.data.vertices)} polygons={len(farm.data.polygons)}")
