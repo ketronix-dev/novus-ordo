@@ -362,6 +362,7 @@ public sealed class HexMapGenerator
         // its cells one at a time, and a link whose downstream cell rose first is
         // dropped as uphill, cutting the river in two.
         JoinRiverEnds();
+        GrowLakes();
         CarveRiverValleys();
         ClearPlantsAlongRivers();
         NormalizeSeabed();
@@ -2421,6 +2422,106 @@ public sealed class HexMapGenerator
                 $"Rivers cover {totalBudget - riverBudget} of the {totalBudget} cells " +
                 $"RiverPercentage asked for; RiverOriginSpacing ({RiverOriginSpacing}) " +
                 "left too few legal sources. Lower it or lower RiverPercentage.");
+        }
+    }
+
+    /// <summary>
+    /// Widen every small lake to a few cells of irregular outline.
+    ///
+    /// A river pools into a single hollow cell, and smoothed shores turn a
+    /// single cell into a round pond. Each lake of one or two cells floods a
+    /// random walk of its shore up to 2-5 cells, so lakes come out long, bent
+    /// or lobed, but stay small. A shore cell floods only when it stands exactly
+    /// at the water level (its bed then drops one step, no pit) and every one of
+    /// its neighbours either joins this lake or stands at least that high, so the
+    /// water never touches the sea or a lake at another level and never spills.
+    /// Rivers and mountains are left dry. Own random stream, so the rest of the
+    /// map stays as it was for a given seed.
+    /// </summary>
+    private void GrowLakes()
+    {
+        var rng = new Rng { Seed = (ulong)Seed ^ 0x1A4Eul };
+        var lake = new List<HexCell>();
+        var shore = new List<HexCell>();
+        var seen = new bool[_cellCount];
+        for (int i = 0; i < _cellCount; i++)
+        {
+            HexCell start = Grid.GetCellByIndex(i);
+            if (seen[i] || !start.IsUnderwater)
+            {
+                continue;
+            }
+
+            int level = start.WaterLevel;
+            lake.Clear();
+            lake.Add(start);
+            seen[i] = true;
+            for (int head = 0; head < lake.Count; head++)
+            {
+                for (HexDirection d = HexDirection.NE; d <= HexDirection.NW; d++)
+                {
+                    HexCell n = lake[head].GetNeighbor(d);
+                    if (n != null && !seen[n.Index] && n.IsUnderwater && n.WaterLevel == level)
+                    {
+                        seen[n.Index] = true;
+                        lake.Add(n);
+                    }
+                }
+            }
+            if (lake.Count > 2)
+            {
+                continue; // the sea, or a lake that already has a shape
+            }
+
+            int target = rng.RandiRange(2, 5);
+            while (lake.Count < target)
+            {
+                shore.Clear();
+                foreach (HexCell cell in lake)
+                {
+                    for (HexDirection d = HexDirection.NE; d <= HexDirection.NW; d++)
+                    {
+                        HexCell n = cell.GetNeighbor(d);
+                        if (n != null && !shore.Contains(n) && CanFlood(n, level))
+                        {
+                            shore.Add(n);
+                        }
+                    }
+                }
+                if (shore.Count == 0)
+                {
+                    break;
+                }
+
+                HexCell flooded = shore[rng.RandiRange(0, shore.Count - 1)];
+                flooded.WaterLevel = level;
+                flooded.Elevation = level - 1;
+                seen[flooded.Index] = true;
+                lake.Add(flooded);
+            }
+        }
+
+        static bool CanFlood(HexCell cell, int level)
+        {
+            if (cell.IsUnderwater || cell.Elevation != level || cell.HasRiver ||
+                HexMetrics.IsMountainTerrain(cell.TerrainTypeIndex))
+            {
+                return false;
+            }
+            for (HexDirection d = HexDirection.NE; d <= HexDirection.NW; d++)
+            {
+                HexCell n = cell.GetNeighbor(d);
+                if (n == null)
+                {
+                    return false;
+                }
+                bool sameLake = n.IsUnderwater && n.WaterLevel == level;
+                if (!sameLake && (n.IsUnderwater || n.Elevation < level))
+                {
+                    return false;
+                }
+            }
+            return true;
         }
     }
 
